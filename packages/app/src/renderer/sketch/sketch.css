@@ -1,0 +1,115 @@
+/* Sketch tab (Sand Atelier tokens). One workspace card over the canvas area: header tabs, tools left, canvas, layers right, thin context bar. */
+.body > .skWS { position:absolute; left:calc(12px + 62px + 12px); right:12px; top:12px; bottom:6px; z-index:3; display:flex; flex-direction:column; min-width:0; background:var(--s1); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow); overflow:hidden; pointer-events:auto; }
+.skWS.hidden { display:none !important; }
+.skWS .chips { display:flex; flex-wrap:wrap; gap:5px; }
+
+/* header: sketch tabs */
+.skHead { display:flex; align-items:center; gap:8px; padding:7px 10px; min-height:48px; flex:none; border-bottom:1px solid var(--line); }
+.skTabs { display:flex; align-items:center; gap:4px; min-width:0; overflow-x:auto; scrollbar-width:thin; }
+.skTab { display:inline-flex; align-items:center; gap:7px; height:30px; padding:0 5px 0 11px; border-radius:var(--r-sm); border:1px solid transparent; background:var(--s2); color:var(--dim); cursor:pointer; flex:none; max-width:210px; font-size:12.5px; }
+.skTab:hover { background:var(--s3); color:var(--text); }
+.skTab.on { background:var(--select-soft); border-color:color-mix(in srgb, var(--select) 50%, transparent); color:var(--text); font-weight:600; }
+.skTn { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.skDirty { width:7px; height:7px; border-radius:50%; background:var(--warn); flex:none; }
+.skX { width:20px; height:20px; padding:0; margin:0; border:0; border-radius:6px; background:none; color:var(--faint); display:grid; place-items:center; cursor:pointer; }
+.skX:hover { background:var(--s4); color:var(--text); }
+
+/* body */
+.skMain { flex:1; min-height:0; display:flex; position:relative; }
+.skTools { width:56px; flex:none; display:flex; flex-direction:column; align-items:center; gap:3px; padding:8px 0; border-right:1px solid var(--line); background:var(--s1); overflow-y:auto; scrollbar-width:none; }
+.skGroup { display:flex; flex-direction:column; align-items:center; gap:3px; width:100%; }
+.skSep { display:block; width:26px; height:1px; background:var(--line); margin:5px 0; }
+.skSep.v { width:1px; height:18px; margin:0 2px; }
+.skTools button { width:42px; height:36px; margin:0; padding:0; border:0; border-radius:12px; background:none; color:var(--dim); display:grid; place-items:center; cursor:pointer; flex:none; }
+.skTools button:hover { background:var(--s3); color:var(--text); }
+.skTools button.on { background:var(--select-soft); color:var(--text); box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--select) 55%, transparent); }
+.skTools .sp { min-height:8px; }
+.skColor span { display:block; width:24px; height:24px; border-radius:7px; border:2px solid var(--s1); box-shadow:0 0 0 1px var(--line2); }
+.skCenter { flex:1; min-width:0; position:relative; background:var(--canvas); }
+.skView { position:absolute; inset:0; overflow:hidden; }
+.skDoc, .skOv { position:absolute; left:0; top:0; width:100%; height:100%; display:block; touch-action:none; }
+.skEmpty { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; text-align:center; padding:24px; color:var(--dim); }
+.skEmpty .dim { max-width:420px; line-height:1.5; }
+.skEmpty b { font-family:var(--font-display); font-size:20px; color:var(--text); }
+
+/* layers */
+.skLayers { width:264px; flex:none; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line); background:var(--s1); }
+.skPh { display:flex; align-items:center; gap:8px; padding:10px 12px 8px; flex:none; }
+.skPh b { font-family:var(--font-display); font-size:14px; }
+.skOp { display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:8px; padding:0 12px 9px; border-bottom:1px solid var(--line); }
+.skOp input[type=range], .skOpt input[type=range] { accent-color:var(--select); min-width:0; width:100%; margin:0; padding:0; border:0; background:none; box-shadow:none; height:20px; }
+.skList { flex:1; min-height:0; overflow:auto; padding:6px 8px; display:flex; flex-direction:column; gap:3px; }
+.skRow { display:flex; align-items:center; gap:7px; padding:4px 6px 4px 3px; border-radius:var(--r-sm); border:1px solid transparent; cursor:pointer; position:relative; }
+.skRow:hover { background:var(--s2); }
+.skRow.on { background:var(--select-soft); border-color:color-mix(in srgb, var(--select) 50%, transparent); }
+.skRow.off .skName, .skRow.off .skThumb { opacity:.45; }
+.skRow.over { box-shadow:0 -2px 0 0 var(--select); }
+.skEye { width:26px; height:26px; flex:none; margin:0; padding:0; border:0; border-radius:7px; background:none; color:var(--dim); display:grid; place-items:center; cursor:pointer; }
+.skEye:hover { background:var(--s3); color:var(--text); }
+.skThumb { width:40px; height:40px; flex:none; border-radius:6px; border:1px solid var(--line2); background:var(--s2); }
+.skName { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12.5px; }
+.skRename { height:26px; flex:1; min-width:0; }
+.skFoot { display:flex; align-items:center; gap:2px; padding:7px 8px; border-top:1px solid var(--line); flex:none; }
+
+/* thin context bar */
+.skBar { display:flex; align-items:center; gap:12px; padding:4px 12px; min-height:40px; flex:none; border-top:1px solid var(--line); font-size:12px; color:var(--dim); overflow:hidden; white-space:nowrap; }
+.skHint { flex:1 1 140px; min-width:60px; overflow:hidden; text-overflow:ellipsis; }
+.skHint b { color:var(--text); font-weight:600; }
+.skOpt { display:inline-flex; align-items:center; gap:6px; margin:0; font-size:11.5px; color:var(--dim); flex:none; }
+.skOpt input[type=range] { width:84px; }
+.skOpt .inp { width:56px; height:26px; padding:0 6px; font-size:11.5px; }
+.skOpt em { font-style:normal; color:var(--faint); }
+.skPos { min-width:68px; text-align:right; }
+.skExtra { color:var(--text); }
+.skZoom { min-width:48px; height:26px; margin:0; padding:0 4px; border:0; border-radius:7px; background:none; color:var(--text); cursor:pointer; font-size:11.5px; }
+.skZoom:hover { background:var(--s3); }
+.skSwatchDot { width:16px; height:16px; border-radius:5px; border:1px solid var(--line2); display:inline-block; }
+
+/* sketch library: slides in beside the tools */
+.skLib { position:absolute; left:56px; top:0; bottom:0; width:392px; z-index:6; display:flex; flex-direction:column; background:var(--s1); border-right:1px solid var(--line); box-shadow:var(--shadow); animation:skSlide .16s ease-out; }
+@keyframes skSlide { from { transform:translateX(-18px); opacity:0; } to { transform:none; opacity:1; } }
+.skLibBody { flex:1; min-height:0; overflow:auto; padding:2px 12px 14px; display:flex; flex-direction:column; gap:10px; }
+.skLib .tags { display:flex; flex-wrap:wrap; gap:4px; margin:0; }
+.skGrid { display:grid; grid-template-columns:repeat(auto-fill, minmax(108px, 1fr)); gap:8px; }
+.skCard { border-radius:var(--r-sm); overflow:hidden; border:1px solid var(--line); background:var(--s1); cursor:pointer; position:relative; }
+.skCard:hover { border-color:var(--line2); }
+.skCard.sel { border-color:var(--select); box-shadow:0 0 0 1px var(--select); }
+.skCard.drop { border-color:var(--select); background:var(--select-soft); }
+.skTh { aspect-ratio:1; background:#ececec; position:relative; display:grid; place-items:center; color:var(--faint); }
+.skCard.folder .skTh { background:var(--s2); }
+.skTh img { width:100%; height:100%; object-fit:contain; display:block; }
+.skTh.skCheck { background-color:#f4f4f4; background-image:conic-gradient(#d9d9d9 25%, transparent 0 50%, #d9d9d9 0 75%, transparent 0); background-size:16px 16px; }
+.skCard .bd { padding:5px 7px; font-size:11.5px; display:flex; flex-direction:column; min-width:0; }
+.skCard .bd b { font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.skCard .flag { position:absolute; left:5px; top:5px; display:flex; gap:3px; right:28px; }
+.skCard .flag i { font-style:normal; height:18px; padding:0 5px; border-radius:5px; background:var(--media-chip); color:var(--on-media); font-size:10px; display:flex; align-items:center; gap:3px; white-space:nowrap; }
+.skCard .ck { position:absolute; right:5px; top:5px; width:18px; height:18px; border-radius:5px; border:1.5px solid rgba(255,255,255,.75); background:rgba(8,14,24,.4); display:grid; place-items:center; color:#fff; }
+.skCard.sel .ck { background:var(--select); border-color:var(--select); }
+
+/* dialogs and popovers */
+.skAnchor { display:grid; grid-template-columns:repeat(3, 30px); gap:4px; }
+.skAnchor button { width:30px; height:30px; margin:0; padding:0; border:1px solid var(--line2); border-radius:7px; background:var(--s2); cursor:pointer; }
+.skAnchor button.on { background:var(--select); border-color:var(--select); }
+.skSwatches { display:flex; flex-wrap:wrap; gap:6px; }
+.skSw { width:24px; height:24px; margin:0; padding:0; border-radius:7px; border:1px solid var(--line2); cursor:pointer; }
+.skSw.on { box-shadow:0 0 0 2px var(--s1), 0 0 0 4px var(--select); }
+.skBigSw { width:38px; height:34px; flex:none; margin:0; padding:0; border-radius:var(--r-sm); border:1px solid var(--line2); cursor:pointer; }
+
+@media (max-width:1100px) { .skLayers { width:210px; } .skHint { display:none; } }
+
+/* sketching takes the whole working area: the timeline steps aside (it stays mounted) */
+.app.sketchMode > .timelineWrap, .app.sketchMode > .gut.y { display:none; }
+
+.skText { position:absolute; z-index:4; margin:0; padding:0; box-sizing:content-box; min-width:60px; min-height:24px; border:1px dashed var(--select); border-radius:2px; background:rgba(255,255,255,.4); outline:1px solid color-mix(in srgb, var(--select) 40%, transparent); outline-offset:2px; resize:both; overflow:auto; white-space:pre-wrap; word-break:normal; caret-color:currentColor; scrollbar-width:none; }
+.skText::placeholder { color:var(--faint); font:12px var(--font-ui, inherit); }
+
+/* right-click tool options */
+.skPop { position:fixed; z-index:80; width:272px; background:var(--s1); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow); padding:10px 12px 8px; display:flex; flex-direction:column; gap:9px; animation:skSlide .12s ease-out; }
+.skPopH { display:flex; align-items:center; gap:8px; color:var(--text); }
+.skPopH b { font-family:var(--font-display); font-size:14px; }
+.skPopS { display:flex; flex-direction:column; gap:7px; padding-top:9px; border-top:1px solid var(--line); }
+.skPopRow { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.skPopF { display:flex; flex-wrap:wrap; gap:2px; padding-top:7px; border-top:1px solid var(--line); margin:0 -4px; }
+.skPop .skOpt { display:grid; grid-template-columns:62px 1fr 56px 14px; gap:6px; width:100%; }
+.skPopRow .skOpt { display:inline-flex; width:auto; }
+.skPop .skOpt input[type=range] { width:100%; }

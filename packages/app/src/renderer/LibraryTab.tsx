@@ -2,6 +2,7 @@ import { hit } from './keys.ts';
 import { takeLibraryView } from './goto.ts';
 import { assetName } from './Canvas.tsx';
 import { sendToStory } from './sendToStory.ts';
+import { sketchOnAssets } from './sketch/SketchWorkspace.tsx';
 import { showToast, Button, Dialog, Empty, Field as FieldBox, IconButton, Notice, Seg, Tile } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { ViewBar, useView } from './View.tsx';
@@ -145,6 +146,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
       { label: 'Move to folder…', icon: 'folder', onClick: () => askMove([...sel]) },
       { header: 'Canvas' },
       { label: sel.length === 1 ? (onCanvas.has(sel[0]!) ? 'Show on canvas' : 'Add to canvas') : 'Add to canvas', icon: 'views', onClick: () => void api.boardAddAssets([...sel], 0, 0).then(() => { if (sel.length === 1) focus(sel[0]!); }) },
+      ...(sel.some((id) => assets.get(id)?.kind === 'image') ? [{ label: 'Sketch on this…', icon: 'sketch' as const, sub: 'Opens it as a layer in the Sketch tab', onClick: () => sketchOnAssets(sel.filter((id) => assets.get(id)?.kind === 'image')) }] : []),
       ...(sel.some((id) => assets.get(id)?.kind !== 'audio') ? [{ header: 'Story' }, { label: `Send ${sel.length > 1 ? sel.length + ' ' : ''}to the Story`, icon: 'story' as const, sub: 'Each becomes a shot with it picked', onClick: () => void sendToStory([...sel], assets, (a) => assetName(a, story.meta)).then((r) => notify(r.error ?? `Sent ${r.shots} shot${r.shots === 1 ? '' : 's'} to the Story`)) }] : []),
       { header: 'File' },
       ...(sel.length === 1 ? [{ label: 'Open in Explorer', icon: 'ext' as const, onClick: () => void api.assetReveal(sel[0]!) }] : []),

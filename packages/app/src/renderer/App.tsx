@@ -24,6 +24,7 @@ import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
 import { PickBanner } from './AddSource.tsx';
 import { StoryManual } from './StoryManual.tsx';
+import { SketchWorkspace } from './sketch/SketchWorkspace.tsx';
 import { TopBar, Rail, StatusBar, PanelTools, Gutter, type PanelId, type SettingsPane } from './Shell.tsx';
 import { ActivityPanel, type ActivityTab, type Note } from './Activity.tsx';
 import { CommandPaletteHost, type PaletteHost } from './CommandPalette.tsx';
@@ -33,7 +34,7 @@ interface Layout { leftW: number; rightW: number; tlH: number; tlOpen: boolean; 
 const DEFAULT_LAYOUT: Layout = { leftW: 360, rightW: 420, tlH: 260, tlOpen: true, rightOpen: true };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 /** Which panel is open and which story view: remembered like the panel sizes. */
-const loadPanel = (): PanelId | null => { try { const v = localStorage.getItem('driftboard.panel'); return v === 'none' ? null : (['create', 'story', 'auto', 'assistant', 'library', 'activity'].includes(v ?? '') ? v as PanelId : 'create'); } catch { return 'create'; } };
+const loadPanel = (): PanelId | null => { try { const v = localStorage.getItem('driftboard.panel'); return v === 'none' ? null : (['create', 'story', 'sketch', 'auto', 'assistant', 'library', 'activity'].includes(v ?? '') ? v as PanelId : 'create'); } catch { return 'create'; } };
 const loadLayout = (): Layout => { try { return { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem('driftboard.layout') ?? '{}') }; } catch { return DEFAULT_LAYOUT; } };
 
 export function App() {
@@ -179,7 +180,7 @@ export function App() {
   const clickPanel = (p: PanelId) => setPanel(panel === p ? null : p);
   const panelW = panel === 'auto' || panel === 'story' ? Math.max(layout.leftW, 460) : layout.leftW;
   // the canvas runs under the floating panels: tell it how much of it they cover, so Fit and its tools stay in the free part
-  const insetL = 12 + 62 + 12 + (panel ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
+  const insetL = 12 + 62 + 12 + (panel && panel !== 'sketch' ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
   useEffect(() => { setCanvasInsets(insetL, insetR); }, [insetL, insetR]);
   const sideRef = useRef<HTMLDivElement>(null);
   const scroller = useCallback(() => (panel === 'auto' ? document.querySelector<HTMLElement>('.fpanel .stageScroll, .fpanel .storyHome') : sideRef.current), [panel]);
@@ -190,13 +191,14 @@ export function App() {
     <C.Provider value={ctx}>
       <EditorCtx.Provider value={editor}>
       <PickBanner selected={selAssetIds} />
-      <div className="app">
+      <div className={'app' + (panel === 'sketch' ? ' sketchMode' : '')}>
         <TopBar project={project} comfy={comfy} refreshComfy={() => void refreshComfy()} openProjects={() => setShowProjects(true)} openSettings={openSettings} notify={notify} />
         {!project ? <ProjectsScreen hasProject={false} comfy={comfy} notify={notify} onClose={() => {}} onNew={() => void choose(api.projectNew)} onOpenFolder={() => void choose(api.projectOpen)} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } return r.project; }); }} /> : <>
           <div className="body" style={{ ['--panelW' as string]: panelW + 'px', ['--rightW' as string]: layout.rightW + 'px', ['--insetL' as string]: insetL + 'px', ['--insetR' as string]: insetR + 'px' }}>
             <div className="cvLayer" data-undo="project" data-area="canvas"><ReactFlowProvider><Canvas act={act} selected={selected} focus={focus} /></ReactFlowProvider></div>
             <Rail panel={panel} onPanel={clickPanel} openSettings={() => openSettings()} />
-            {panel && <>
+            {panel === 'sketch' && project && <SketchWorkspace projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} onLeave={() => setPanel(null)} />}
+            {panel && panel !== 'sketch' && <>
               <section className="fpanel" aria-label={panel} data-area={panel} data-undo="project">
                 {panel === 'activity'
                   ? <ActivityPanel tab={activityTab} setTab={(t) => { setActivityTab(t); if (t === 'messages') setUnread(0); }} notes={notes} clearNotes={() => { setNotes([]); setUnread(0); }} openDraft={openDraft} notify={notify} focus={focusAsset} />

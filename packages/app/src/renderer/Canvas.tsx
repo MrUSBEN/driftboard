@@ -1,4 +1,5 @@
 import { sendToStory } from './sendToStory.ts';
+import { sketchOnAssets } from './sketch/SketchWorkspace.tsx';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from './theme/theme.ts';
 import {
@@ -388,6 +389,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     ...(videos.length === 2 && selAssets.length === 2 ? [{ header: 'Chain' },
       ...(heldProfile ? [{ label: 'Bridge with held frames', icon: 'bridge' as IconName, recommended: true, sub: 'The end of the first and the start of the second anchor the new clip', onClick: () => void heldDraft(true) }] : []),
       { label: 'Bridge with first/last frame only', icon: 'bridge' as IconName, onClick: doBridge }] : []),
+    ...(selAssets.some((x) => x.asset.kind === 'image') ? [{ header: 'Sketch' }, { label: 'Sketch on this…', icon: 'sketch' as IconName, sub: 'Opens it as a layer in the Sketch tab to draw over', onClick: () => sketchOnAssets(selAssets.filter((x) => x.asset.kind === 'image').map((x) => x.asset.id)) }] : []),
     ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Story' }, { label: `Send ${selAssets.filter((x) => x.asset.kind !== 'audio').length > 1 ? selAssets.filter((x) => x.asset.kind !== 'audio').length + ' ' : ''}to the Story`, icon: 'story' as IconName, sub: 'Each becomes a shot with it picked; add a prompt or references later if you want', onClick: () => void sendToStory(selAssets.filter((x) => x.asset.kind !== 'audio').map((x) => x.asset.id), new Map(selAssets.map((x) => [x.asset.id, x.asset])), (x) => assetName(x, story.meta)).then((r) => act.notify(r.error ?? `Sent ${r.shots} shot${r.shots === 1 ? '' : 's'} to the Story`)) }] : []),
     ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Timeline' }, { label: 'Add to timeline', icon: 'film' as IconName, onClick: addToTimeline },
       ...(one && one.asset.kind !== 'audio' && tlSel().length ? [{ label: 'Replace the selected timeline clip with this', icon: 'restore' as IconName, title: 'The clip selected on the timeline is swapped for this one (same spot, its audio too). The old one stays on the canvas and in the Library.', onClick: replaceTl }] : [])] : []),

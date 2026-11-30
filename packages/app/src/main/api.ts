@@ -141,6 +141,13 @@ export interface AppApi {
   frameExtract(clipAssetId: string, which: 'first' | 'last' | { frame: number }, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** The part of a clip that plays on the timeline (source seconds start..end, speed) as a new file on the canvas. */
   clipToCanvas(assetId: string, cut: { start: number; end: number; speed?: number; mode: 'both' | 'video' | 'audio' }, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  /** Sketch tab storage: files of one sketch or cutout as base64 (replaces the folder's contents). */
+  sketchSave(id: string, files: Record<string, string>): Promise<void>;
+  sketchLoad(id: string): Promise<Record<string, string>>;
+  sketchRemove(ids: string[]): Promise<void>;
+  /** A flattened sketch (PNG) becomes a project asset and lands on the canvas. */
+  assetData(id: string): Promise<{ mime: string; b64: string } | null>;
+  sketchToCanvas(pngBase64: string, name: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   onBoard(cb: () => void): () => void;
   /** Film blocks of a story (or the project default / starter set when it has none of its own). */
   storyBlocks(storyId?: string): Promise<{ blocks: PromptBlock[]; source: 'story' | 'project' | 'starter' }>;

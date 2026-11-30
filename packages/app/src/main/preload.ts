@@ -25,6 +25,7 @@ const api: AppApi = {
   llmStatus: call('llmStatus'), llmSettings: call('llmSettings'), llmSet: call('llmSet'), guides: call('guides'), guideSave: call('guideSave'), guideReset: call('guideReset'), llmEnhance: call('llmEnhance'), llmWritePrompts: call('llmWritePrompts'), llmCancel: call('llmCancel'), llmReadLook: call('llmReadLook'), llmTasks: call('llmTasks'), onLlmTasks: sub('llmTasks'), onLlmProgress: sub('llmProgress'), chatState: call('chatState'), chatSend: call('chatSend'), chatClear: call('chatClear'), chatToNote: call('chatToNote'), llmUnload: call('llmUnload'), llmDistil: call('llmDistil'), sbGet: call('sbGet'), sbSet: call('sbSet'), sbDescribe: call('sbDescribe'), sbStory: call('sbStory'), sbPrompts: call('sbPrompts'), sbToStory: call('sbToStory'), promptsToStory: call('promptsToStory'), blobGet: call('blobGet'), blobSet: call('blobSet'), directorState: call('directorState'), directorSetScript: call('directorSetScript'),
   directorSetTarget: call('directorSetTarget'), directorUpdate: call('directorUpdate'), directorRun: call('directorRun'), directorCancel: call('directorCancel'),
   directorAccept: call('directorAccept'), directorImportFile: call('directorImportFile'), onDirectorProgress: sub('directorProgress'),
+  sketchSave: call('sketchSave'), sketchLoad: call('sketchLoad'), sketchRemove: call('sketchRemove'), sketchToCanvas: call('sketchToCanvas'), assetData: call('assetData'),
   onJob: sub('job'), onProgress: sub('progress'), onBoard: sub('board'),
 } as AppApi;
 contextBridge.exposeInMainWorld('driftboard', api);

@@ -74,6 +74,7 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     add('Actions', 'Fit the canvas in view', 'fit', () => canvasAct('fitAll'), 'zoom all');
     add('Actions', 'Arrange the canvas by lineage', 'lineage', () => canvasAct('arrangeLineage'), 'tidy');
     add('Actions', 'Open the Story', 'story', () => host.setPanel('story'), 'script scenes shots');
+    add('Actions', 'Open Sketch', 'sketch', () => host.setPanel('sketch'), 'draw sketch paint brush layers cutout');
     add('Actions', 'Open Auto (experimental: script, bible, board, shots, LLM director)', 'auto', () => host.setPanel('auto'), 'story director script bible board shots automatic');
     add('Actions', 'Ask the Assistant', 'assistant', () => host.setPanel('assistant'), 'chat llm');
     add('Actions', 'Open the Library', 'library', () => host.setPanel('library'), 'files assets');

@@ -997,6 +997,40 @@ function register() {
     for (const f of r.filePaths) { const i = await probe(f); out.push(await project.assets.importFile(f, { width: i.width, height: i.height, durationMs: i.durationMs, fps: i.fps, hasAudio: i.hasAudio })); }
     return out;
   });
+  /* Sketch tab: sketches and cutouts live in <project>/sketches/<id>/ (layer PNGs + doc.json); the index is the blob "sketch_lib".
+     Only a sketch the user sends to the canvas becomes a project asset. */
+  const sketchDir = (id: string) => { if (!project || !/^[\w-]{1,64}$/.test(id)) throw new Error('Bad sketch id'); return path.join(project.dir, 'sketches', id); };
+  h('sketchSave', async (id: string, files: Record<string, string>) => {
+    const fsp = await import('node:fs/promises'); const dir = sketchDir(id);
+    await fsp.mkdir(dir, { recursive: true });
+    const keep = new Set(Object.keys(files));
+    for (const f of keep) if (!/^[\w.-]{1,80}$/.test(f)) throw new Error('Bad file name');
+    for (const old of await fsp.readdir(dir)) if (!keep.has(old)) await fsp.rm(path.join(dir, old), { force: true });
+    for (const [f, b64] of Object.entries(files)) await fsp.writeFile(path.join(dir, f), Buffer.from(b64, 'base64'));
+  });
+  h('sketchLoad', async (id: string) => {
+    const fsp = await import('node:fs/promises'); const dir = sketchDir(id); const out: Record<string, string> = {};
+    try { for (const f of await fsp.readdir(dir)) out[f] = (await fsp.readFile(path.join(dir, f))).toString('base64'); } catch { /* none */ }
+    return out;
+  });
+  h('sketchRemove', async (ids: string[]) => { const fsp = await import('node:fs/promises'); for (const id of ids) await fsp.rm(sketchDir(id), { recursive: true, force: true }); });
+  /** A picture of the project as base64 (the custom file protocol would taint a canvas, so the sketch tab reads pictures through here). */
+  h('assetData', async (id: string) => {
+    if (!project) return null; const a = project.assets.get(id); if (!a || a.kind !== 'image') return null;
+    const fsp = await import('node:fs/promises'); const ext = a.ext.toLowerCase();
+    return { mime: ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png', b64: (await fsp.readFile(project.assets.pathFor(a))).toString('base64') };
+  });
+  h('sketchToCanvas', async (b64: string, name: string) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try {
+      const a = await project.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {});
+      await probeAsset(project, a.id);
+      const item = project.board.addAsset(a.id, 0, 0);
+      if (name) project.story.setMeta(a.id, { name });
+      send('board');
+      return { ok: true, assetId: a.id, itemId: item.id };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
   h('blobGet', (k: string) => project?.loadBlob(k) ?? null);
   h('blobSet', (k: string, v: string) => { project?.saveBlob(k, v); });
   h('jobs', () => (project ? project.jobs.list().map(jobView).reverse() : []));
@@ -1090,7 +1124,9 @@ app.whenReady().then(async () => {
   if (process.env.DRIFTBOARD_SMOKE) {
     await new Promise((r) => setTimeout(r, 2500));
     const fs = await import('node:fs/promises');
-    await fs.writeFile(process.env.DRIFTBOARD_SMOKE + '.png', (await win.webContents.capturePage()).toPNG());
+    win.show(); win.webContents.invalidate();   // a hidden or occluded window may never produce a frame to capture
+    const shot = await Promise.race([win.webContents.capturePage(), new Promise<null>((r) => setTimeout(() => r(null), 8000))]);
+    if (shot) await fs.writeFile(process.env.DRIFTBOARD_SMOKE + '.png', shot.toPNG());
     if (process.env.DRIFTBOARD_PERF) await fs.writeFile(process.env.DRIFTBOARD_SMOKE + '.perf.json', JSON.stringify(await win.webContents.executeJavaScript('window.__perf()'), null, 2));
     await fs.writeFile(process.env.DRIFTBOARD_SMOKE + '.txt', await win.webContents.executeJavaScript('document.body.innerText'));
     app.quit();
