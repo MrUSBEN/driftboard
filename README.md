@@ -195,15 +195,15 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 <summary><b>0.3.0</b> (1 Dec 2026): Edit area, your own workflows, Script panel, LoRAs, Sketch</summary>
 
 - **Your own ComfyUI workflows:** *Settings › ComfyUI › Add a ComfyUI workflow…* takes a JSON (both formats), a picture or clip ComfyUI made, one of ComfyUI's saved workflows, or a paste. It finds the prompt, size, pictures, seed, models and LoRA place; you tick, name and order what the form shows. Built-in workflows can be copied and changed.
-- **Edit area:** paint over a part of a picture, say what should change, and only that part changes: the model edits the whole picture, the app lines the result up, fits its colours and blends it in. From the canvas, Library, viewer, inputs and Sketch (there as a new layer).
+- **Edit area:** paint over a part of a picture, say what should change, and only that part changes: the model edits the whole picture, the app lines the result up, fits its colours and blends it in. From the canvas, Library, viewer, inputs and Sketch (there as a new layer). It is a tab of the Sketch workspace with the model's full form: it keeps running while you work elsewhere, and a closed one comes back as a draft.
 - **Story › Script:** paste a script; the LLM plans the shots, you tick the ones that become cards, and pictures of its characters and places go to the shelf. The old **Auto** panel is off unless switched on in *Settings › Appearance*.
 - **LoRA cards** for every model, with strength, on/off and saved defaults.
 - **Inputs:** one References strip; one picture means first frame, two or more mean reference video; inputs stay when the model changes; **@** works in every prompt box; every Continue shows the last frame to enhance, pin or mention.
 - **Sizes:** draft to 10 MP choices, rounding to 8/16/32/64; Enhance and Prepare work at the size you choose.
 - **Timeline:** clips go on whole with a mark where held frames end (no cut ends, no smoothing copies); proxy or full quality; no black frames; export cannot stick at 100 %, exports are listed in Activity; a zip of the source files in timeline order, with sound options.
-- **Continuity:** colour match looks at the whole row of clips; Undo works after reopening.
+- **Continuity:** clip by clip, with measurements kept (no check on opening), values before and after each fix, a before/after line to drag, and separate controls for brightness, contrast, colour, warmth and tint; Undo works after reopening.
 - **Canvas:** new results land beside what they came from, in grids; borders by kind, a glow on the newest, a *Latest* button; Show on canvas everywhere; full-screen controls; Alt shows a silent preview of any picture or clip.
-- **Sketch:** draw and paint with layers, text, selections, scale and rotate.
+- **Sketch:** draw and paint with layers, text, selections, scale and rotate. Sending to the canvas saves the sketch; sending again can replace the picture.
 </details>
 
 <details>

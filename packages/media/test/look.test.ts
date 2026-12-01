@@ -42,3 +42,16 @@ test('the check looks at the cut, not the file', async () => {
   const whole = await analyzeChain([{ file: a, to: 1 }, c], dir), cut = await analyzeChain([{ file: a, to: 1 }, { file: c, from: 24 }], dir);
   assert.ok(Math.abs(whole.clips[1]!.seamBrightness!) > 20); assert.ok(Math.abs(cut.clips[1]!.seamBrightness!) < 6, String(cut.clips[1]!.seamBrightness));
 });
+test('rows for clips that are not measured yet, and the whole clip against one of your choice', async () => {
+  const { chainReport } = await import('../src/index.ts'); const f = { y: 120, u: 128, v: 128, sat: 30, spread: 200, edge: 20 };
+  const c = (y: number, spread = 40) => ({ first: f, last: f, whole: { y, u: 128, v: 128, spread, contrast: 150 } });
+  assert.deepEqual(chainReport([c(100), null, c(120)]).map((r) => r?.ref ?? null), [null, null, null]);
+  assert.equal(chainReport([c(100), c(100), c(120)], 'prev')[2]!.brightnessPct, 20); assert.equal(chainReport([c(80), c(100), c(120)], 'first')[2]!.brightnessPct, 50);
+  assert.equal(chainReport([c(100), c(100, 60), c(100)], 2)[1]!.saturationPct, 50); assert.equal(chainReport([c(100), c(100)], 0)[0]!.ref, undefined);
+});
+test('light and colour apart, and by hand', () => {
+  const l: Look = { y: [20, 60, 110, 160, 230], u: 128, v: 128, spread: 40 }, o: Look = { y: [30, 80, 130, 180, 240], u: 120, v: 140, spread: 60 };
+  const light = lookMap(l, o, { light: 1, color: 0 }), color = lookMap(l, o, { light: 0, color: 1 });
+  assert.deepEqual([light.du, light.dv, light.gain], [0, 0, 1]); assert.ok(light.curve[2]![1] > 125); assert.deepEqual([color.du, color.dv, color.gain], [-8, 12, 1.5]); assert.ok(color.curve.every(([x, y]) => x === y));
+  const by = lookMap(l, l, 1, { brightness: 10, warmth: 50, saturation: 20 }); assert.equal(by.curve[2]![1], 116); assert.ok(by.du < 0 && by.dv > 0); assert.equal(by.gain, 1.2);
+});

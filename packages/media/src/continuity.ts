@@ -109,19 +109,34 @@ export async function audioLevel(clip: string, startSec: number, lenSec: number)
 /** Length of the stretch compared at a join, seconds. */
 export const AUDIO_PROBE_S = 0.5;
 
-export interface ClipDrift { index: number; first: FrameStats; last: FrameStats; brightnessPct: number; saturationPct: number; sharpnessPct: number; seamBrightness?: number; seamColor?: number; /** seamSharpness: edge strength of this clip's first frame against the previous clip's last frame, in percent (a soft join shows as a big negative) */ seamSharpness?: number; /** brightness change from the first frame to a frame a moment later, in percent: exposure that settles during the start */ startShiftPct?: number; /** what is wrong, for choosing a fix */ /** loudness change at the join (this clip's start minus the previous clip's end), dB */ audioJumpDb?: number; /** short brightness pulses inside the clip (frame numbers) */ flashes?: { from: number; to: number; peak: number }[]; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flags: string[] }
+export interface ClipDrift { index: number; first: FrameStats; last: FrameStats; brightnessPct: number; saturationPct: number; sharpnessPct: number; seamBrightness?: number; seamColor?: number; /** seamSharpness: edge strength of this clip's first frame against the previous clip's last frame, in percent (a soft join shows as a big negative) */ seamSharpness?: number; /** brightness change from the first frame to a frame a moment later, in percent: exposure that settles during the start */ startShiftPct?: number; /** what is wrong, for choosing a fix */ /** loudness change at the join (this clip's start minus the previous clip's end), dB */ audioJumpDb?: number; /** short brightness pulses inside the clip (frame numbers) */ flashes?: { from: number; to: number; peak: number }[]; /** the clip it is compared with (1-based) */ ref?: number; /** colour cast against it: levels of U / V */ cast?: number; contrastPct?: number; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flags: string[] }
 export interface DriftReport { clips: ClipDrift[]; worst: string; ok: boolean }
 
 /** Thresholds for "visible": brightness and saturation off by more than 8 % of the first clip, a seam jump above 6 levels of 255, a join that loses more than 35 % of the edge strength. Sharpness is only judged at joins, never against clip 1: different scenes and camera moves have different edge content, so that comparison would flag everything. */
-export const DRIFT_LIMITS = { audioJumpDb: 3, startShiftPct: 8, brightnessPct: 8, saturationPct: 8, seamSharpnessPct: 35, seamLevels: 6, seamChroma: 5 };
+export const DRIFT_LIMITS = { cast: 5, audioJumpDb: 3, startShiftPct: 8, brightnessPct: 8, saturationPct: 8, seamSharpnessPct: 35, seamLevels: 6, seamChroma: 5 };
+
+/** One clip measured by itself: where the film starts and ends it, and all of it (the middle of every frame's brightness and colour, how strong its colours and contrast are). */
+export interface ClipMeasure { first: FrameStats; after?: FrameStats; last: FrameStats; headDb?: number | null; tailDb?: number | null; flashes?: { from: number; to: number; peak: number }[]; whole?: { y: number; u: number; v: number; spread: number; contrast: number } }
+/** What a clip is compared with: the clip before it, the first one, or one of your choice (0-based). */
+export type DriftRef = 'prev' | 'first' | number;
 
 /** Compare every clip with the first one and every join with its neighbour. Pure: takes measured stats. */
-export function driftReport(ends: { first: FrameStats; after?: FrameStats; last: FrameStats; headDb?: number | null; tailDb?: number | null; flashes?: { from: number; to: number; peak: number }[] }[]): DriftReport {
-  // clip 1's look half a second in: its very first frame can be a flicker or still settling
-  const ref = ends[0]?.after ?? ends[0]?.first;
-  const clips: ClipDrift[] = ends.map((e, i) => {
+export function driftReport(ends: ClipMeasure[]): DriftReport {
+  const clips = chainReport(ends, 'first') as ClipDrift[];
+  const bad = clips.filter((c) => c.flags.length);
+  return { clips, ok: !bad.length, worst: bad.length ? `clip ${bad[0]!.index}: ${bad[0]!.flags.join(', ')}` : 'no visible drift' };
+}
+/** The same for any set of clips, some of which may not be measured yet (null). Pure. */
+export function chainReport(ends: (ClipMeasure | null | undefined)[], to: DriftRef = 'prev'): (ClipDrift | null)[] {
+  return ends.map((e, i): ClipDrift | null => {
+    if (!e) return null;
+    const ri = to === 'prev' ? i - 1 : to === 'first' ? 0 : to, re = ri === i ? undefined : ends[ri];
+    // the whole clip against the whole of the other; measurements without that use the last frame against the other's look half a second in (its very first frame can be a flicker or still settling)
+    const ref = re ? re.after ?? re.first : undefined, wa = e.whole, wb = re?.whole;
     const pct = (v: number, base: number) => Math.round(((v - base) / Math.max(1e-6, base)) * 1000) / 10;
-    const c: ClipDrift = { index: i + 1, first: e.first, last: e.last, brightnessPct: ref ? pct(e.last.y, ref.y) : 0, saturationPct: ref ? pct(e.last.sat, ref.sat) : 0, sharpnessPct: ref ? pct(e.last.edge, ref.edge) : 0, problems: [], flags: [] };
+    const c: ClipDrift = { index: i + 1, first: e.first, last: e.last, brightnessPct: wa && wb ? pct(wa.y, wb.y) : ref ? pct(e.last.y, ref.y) : 0, saturationPct: wa && wb ? pct(Math.max(2, wa.spread), Math.max(2, wb.spread)) : ref ? pct(e.last.sat, ref.sat) : 0, sharpnessPct: ref ? pct(e.last.edge, ref.edge) : 0, problems: [], flags: [] };
+    if (re) c.ref = ri + 1;
+    if (wa && wb) { c.cast = Math.round(Math.hypot(wa.u - wb.u, wa.v - wb.v) * 10) / 10; c.contrastPct = pct(Math.max(4, wa.contrast), Math.max(4, wb.contrast)); }
     if (e.after) c.startShiftPct = pct(e.after.y, e.first.y);
     const pv = ends[i - 1];
     if (pv && typeof e.headDb === 'number' && typeof pv.tailDb === 'number') {
@@ -132,36 +147,38 @@ export function driftReport(ends: { first: FrameStats; after?: FrameStats; last:
     if (prev) { c.seamSharpness = pct(e.first.edge, prev.last.edge); c.seamBrightness = Math.round((e.first.y - prev.last.y) * 10) / 10; c.seamColor = Math.round(Math.hypot(e.first.u - prev.last.u, e.first.v - prev.last.v) * 10) / 10; }
     if (c.startShiftPct !== undefined && Math.abs(c.startShiftPct) > DRIFT_LIMITS.startShiftPct) { c.flags.push(`exposure shifts ${c.startShiftPct > 0 ? '+' : ''}${c.startShiftPct}% during the first half second`); c.problems.push('start'); }
     if (e.flashes?.length) { c.flashes = e.flashes; c.flags.push(`${e.flashes.length === 1 ? 'a flash' : e.flashes.length + ' flashes'} inside the clip (${e.flashes.map((f) => `${(f.from / 24).toFixed(1)} s, ${f.peak > 0 ? '+' : ''}${f.peak}`).join('; ')})`); c.problems.push('flash'); }
-    if (i > 0) {   // clip 1 is the reference: its own light changes are not drift
+    if (re) {
       if (Math.abs(c.brightnessPct) > DRIFT_LIMITS.brightnessPct) c.flags.push(`brightness ${c.brightnessPct > 0 ? '+' : ''}${c.brightnessPct}%`);
-      if (Math.abs(c.saturationPct) > DRIFT_LIMITS.saturationPct) c.flags.push(`colour saturation ${c.saturationPct > 0 ? '+' : ''}${c.saturationPct}%`);
-      if (Math.abs(c.brightnessPct) > DRIFT_LIMITS.brightnessPct || Math.abs(c.saturationPct) > DRIFT_LIMITS.saturationPct) c.problems.push('drift');
+      if (Math.abs(c.saturationPct) > DRIFT_LIMITS.saturationPct) c.flags.push(`colour strength ${c.saturationPct > 0 ? '+' : ''}${c.saturationPct}%`);
+      if ((c.cast ?? 0) > DRIFT_LIMITS.cast) c.flags.push(`colour cast ${c.cast}`);
+      if ((c.cast ?? 0) > DRIFT_LIMITS.cast || Math.abs(c.brightnessPct) > DRIFT_LIMITS.brightnessPct || Math.abs(c.saturationPct) > DRIFT_LIMITS.saturationPct) c.problems.push('drift');
     }
     if (c.seamSharpness !== undefined && c.seamSharpness < -DRIFT_LIMITS.seamSharpnessPct) { c.flags.push(`soft join (${c.seamSharpness}% edge strength)`); c.problems.push('soft'); }
     if (c.seamBrightness !== undefined && Math.abs(c.seamBrightness) > DRIFT_LIMITS.seamLevels) { c.flags.push(`join jump in brightness ${c.seamBrightness}`); c.problems.push('join'); }
     if (c.seamColor !== undefined && c.seamColor > DRIFT_LIMITS.seamChroma) { c.flags.push(`join jump in colour ${c.seamColor}`); if (!c.problems.includes('join')) c.problems.push('join'); }
     return c;
   });
-  const bad = clips.filter((c) => c.flags.length);
-  return { clips, ok: !bad.length, worst: bad.length ? `clip ${bad[0]!.index}: ${bad[0]!.flags.join(', ')}` : 'no visible drift' };
 }
 
 /** A clip as the film shows it: frames from..to-1 of the file (the whole file when left out). */
 export interface ClipCut { file: string; from?: number; to?: number; fps?: number }
 
-/** Measure every clip where the film really starts and ends it, then build the report. */
+/** Measure one clip where the film really starts and ends it. */
+export async function measureClip(c: ClipCut, tmpDir: string): Promise<ClipMeasure> {
+  const series = await clipSeries(c.file), fps = c.fps ?? 24;
+  const lo = Math.min(series.length - 1, Math.max(0, c.from ?? 0)), hi = Math.min(series.length, Math.max(lo + 1, c.to ?? series.length)) - 1;
+  const at = (f: number) => clipFrameStats(c.file, f, tmpDir, fps);
+  const part = series.slice(lo, hi + 1), look = await clipLook(c.file, lo, hi - lo + 1);
+  return {
+    flashes: findFlashes(series.map((f) => f.y), lo, hi), first: await at(lo), after: hi - lo > START_SAMPLE_FRAME + 12 ? await at(lo + START_SAMPLE_FRAME) : undefined, last: await at(hi),
+    headDb: await audioLevel(c.file, lo / fps, AUDIO_PROBE_S), tailDb: await audioLevel(c.file, Math.max(0, (hi + 1) / fps - AUDIO_PROBE_S), AUDIO_PROBE_S),
+    whole: { y: r4(med(part.map((f) => f.y))), u: r4(med(part.map((f) => f.u))), v: r4(med(part.map((f) => f.v))), spread: r4(look.spread), contrast: r4(look.y.at(-1)! - look.y[0]!) },
+  };
+}
+/** Measure every clip, then build the report. */
 export async function analyzeChain(clips: (string | ClipCut)[], tmpDir: string): Promise<DriftReport> {
-  const ends: Parameters<typeof driftReport>[0] = [];
-  for (const x of clips) {
-    const c: ClipCut = typeof x === 'string' ? { file: x } : x;
-    const series = await clipSeries(c.file), fps = c.fps ?? 24;
-    const lo = Math.min(series.length - 1, Math.max(0, c.from ?? 0)), hi = Math.min(series.length, Math.max(lo + 1, c.to ?? series.length)) - 1;
-    const at = (f: number) => clipFrameStats(c.file, f, tmpDir, fps);
-    ends.push({
-      flashes: findFlashes(series.map((f) => f.y), lo, hi), first: await at(lo), after: hi - lo > START_SAMPLE_FRAME + 12 ? await at(lo + START_SAMPLE_FRAME) : undefined, last: await at(hi),
-      headDb: await audioLevel(c.file, lo / fps, AUDIO_PROBE_S), tailDb: await audioLevel(c.file, Math.max(0, (hi + 1) / fps - AUDIO_PROBE_S), AUDIO_PROBE_S),
-    });
-  }
+  const ends: ClipMeasure[] = [];
+  for (const x of clips) ends.push(await measureClip(typeof x === 'string' ? { file: x } : x, tmpDir));
   return driftReport(ends);
 }
 
@@ -391,13 +408,17 @@ export async function clipLook(clip: string, from: number, count: number): Promi
 
 /** What turns one look into another: brightness curve points [from, to], a colour shift and a colour strength. `strength` 0-1 scales all of it. Capped, so a different subject in the frame cannot pull the picture apart. Pure. */
 export interface LookMap { curve: [number, number][]; du: number; dv: number; gain: number; mid: [number, number] }
-export function lookMap(from: Look, to: Look, strength = 1): LookMap {
-  const s = clamp(strength, 0, 1), cap = 48;
+/** By hand on top, all -100..100 (0 = nothing): brightness, contrast, colour strength, warmth (blue to orange), tint (green to magenta). */
+export interface LookManual { brightness: number; contrast: number; saturation: number; warmth: number; tint: number }
+export function lookMap(from: Look, to: Look, strength: number | { light: number; color: number } = 1, by?: Partial<LookManual>): LookMap {
+  const light = clamp(typeof strength === 'number' ? strength : strength.light, 0, 1), color = clamp(typeof strength === 'number' ? strength : strength.color, 0, 1), cap = 64;
   const curve: [number, number][] = [];
-  from.y.forEach((x, k) => { const y = x + clamp(to.y[k]! - x, -cap, cap) * s; const last = curve.at(-1); if (last && x - last[0] < 4) return; curve.push([x, y]); });
+  from.y.forEach((x, k) => { const y = x + clamp(to.y[k]! - x, -cap, cap) * light; const last = curve.at(-1); if (last && x - last[0] < 4) return; curve.push([x, y]); });
   // neighbouring points may not squeeze or stretch the picture more than about half / double
   for (let k = 1; k < curve.length; k++) { const dx = curve[k]![0] - curve[k - 1]![0]; curve[k]![1] = clamp(curve[k]![1], curve[k - 1]![1] + dx * 0.5, curve[k - 1]![1] + dx * 1.8); }
-  return { curve: curve.map(([x, y]) => [r4(x), r4(clamp(y, 0, 255))]), du: r4(clamp(to.u - from.u, -24, 24) * s), dv: r4(clamp(to.v - from.v, -24, 24) * s), gain: r4(1 + (clamp(to.spread / Math.max(2, from.spread), 0.7, 1.45) - 1) * s), mid: [r4(from.u), r4(from.v)] };
+  const b = (by?.brightness ?? 0) * 0.6, ct = 1 + (by?.contrast ?? 0) / 150, sat = 1 + (by?.saturation ?? 0) / 100, w = (by?.warmth ?? 0) * 0.16, t = (by?.tint ?? 0) * 0.12;
+  if (ct !== 1) { if (curve.length && curve[0]![0] > 8) curve.unshift([0, curve[0]![1] - curve[0]![0]]); if (curve.length && curve.at(-1)![0] < 247) curve.push([255, curve.at(-1)![1] + 255 - curve.at(-1)![0]]); }   // contrast reaches from black to white
+  return { curve: curve.map(([x, y]) => [r4(x), r4(clamp((y - 128) * ct + 128 + b, 0, 255))]), du: r4(clamp(to.u - from.u, -24, 24) * color - w + t), dv: r4(clamp(to.v - from.v, -24, 24) * color + w + t), gain: r4((1 + (clamp(to.spread / Math.max(2, from.spread), 0.5, 2) - 1) * color) * sat), mid: [r4(from.u), r4(from.v)] };
 }
 
 /** The ffmpeg filter for a LookMap. With `fade` the correction is full up to a frame time and fades out after it (or fades in up to it, for matching the end of a clip). Pure. */

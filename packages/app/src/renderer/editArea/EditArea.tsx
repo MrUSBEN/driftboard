@@ -80,6 +80,9 @@ function EditArea({ sess, active, selected, notify, onClose }: { sess: AreaSessi
   const model = models.find((m) => m.id === profileId) ?? models[0];
   const nameOf = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta) : 'picture'; };
 
+  const title = !source ? 'Edit area' : req.onPatch ? 'Edit: sketch' : `Edit: ${nameOf(source)}`;
+  useEffect(() => { if (sess.title !== title) { sess.title = title; areaChanged(); } }, [title]);   // eslint-disable-line react-hooks/exhaustive-deps
+
   /* ---------- the mask ---------- */
   const readMask = () => { const m = mask.current!; const d = g2(m).getImageData(0, 0, m.width, m.height).data, o = new Uint8Array(m.width * m.height); for (let i = 0; i < o.length; i++) o[i] = d[i * 4 + 3]! > 127 ? 1 : 0; return o; };
   const writeMask = (a: Uint8Array) => { const m = mask.current!, g = g2(m), im = g.createImageData(m.width, m.height); for (let i = 0; i < a.length; i++) if (a[i]) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = im.data[i * 4 + 3] = 255; } g.putImageData(im, 0, 0); };
@@ -99,7 +102,7 @@ function EditArea({ sess, active, selected, notify, onClose }: { sess: AreaSessi
         const k = Math.min(1, 1280 / Math.max(c.width, c.height)); const m = mk(c.width * k, c.height * k); mask.current = m;
         if (dr) {
           const i = new Image(); await new Promise<void>((res) => { i.onload = () => res(); i.onerror = () => res(); i.src = 'data:image/png;base64,' + dr.mask; }); g2(m).drawImage(i, 0, 0, m.width, m.height);
-          setPrompt(dr.prompt); setKeep(dr.keep); setRefs(dr.refs.filter((x) => assets.get(x))); setSt(dr.settings); setZoom(dr.zoom); setOutSize(dr.out ?? {}); setVals(dr.values ?? {}); if (models.some((x) => x.id === dr.profileId)) setProfileId(dr.profileId);
+          setPrompt(dr.prompt); setKeep(dr.keep); setRefs(dr.refs); setSt(dr.settings); setZoom(dr.zoom); setOutSize(dr.out ?? {}); setVals(dr.values ?? {}); if (models.some((x) => x.id === dr.profileId)) setProfileId(dr.profileId);
           const rs = await freshResults(dr.results); if (!live) return; setResults(rs); setCur(dr.cur && rs.some((r) => r.asset === dr.cur) ? dr.cur : null);
           if (sess.note) { notify(sess.note); sess.note = undefined; }
         } else if (rec && base === rec.source) {
@@ -111,7 +114,7 @@ function EditArea({ sess, active, selected, notify, onClose }: { sess: AreaSessi
           setSt((s) => ({ ...s, feather: defFeather(Math.min(c.width, c.height)) }));
         }
         setBrush(Math.round(Math.max(16, Math.min(c.width, c.height) * 0.08)));
-        sess.title = req.onPatch ? 'Edit: sketch' : `Edit: ${nameOf(base)}`; sess.ready = true; areaChanged();
+        sess.ready = true;
         remember(); setSource(base); setSize({ W: c.width, H: c.height }); setRev((r) => r + 1);
       } catch (e) { if (live) setErr((e as Error).message); }
     })();

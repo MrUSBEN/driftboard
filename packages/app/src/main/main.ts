@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Project, projectFile } from '@driftboard/core';
 import { applySlots, loadProfileSet, type Profile } from '@driftboard/profiles';
 import { ComfyPrefs } from './comfyPrefs.ts';
-import { analyzeChain, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
+import { chainReport, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
 import { existsSync, createReadStream, statSync, cpSync, renameSync, rmSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
@@ -913,45 +913,63 @@ function register() {
   /** A clip as the film shows it. */
   type Cut = { assetId: string; start?: number; end?: number };
   const framesOf = (c: Cut) => { const a = project!.assets.get(c.assetId)!; const fps = a.fps ?? 24; return { file: project!.assets.pathFor(a), fps, from: c.start ? Math.round(c.start * fps) : 0, to: c.end ? Math.round(c.end * fps) : undefined }; };
-  h('driftCheck', async (list: (string | Cut)[]) => {
+  /* Measurements are kept in the project (a clip's file never changes), so opening the popup shows them at once and only new clips are measured. */
+  type Kept = { at: number; m: ClipMeasure };
+  let kept: { p: Project; map: Map<string, Kept> } | null = null;
+  const keptMap = () => {
+    const p = project!; if (kept?.p === p) return kept.map;
+    let o: Record<string, Kept> = {}; try { const d = JSON.parse(p.loadBlob('drift_measures') ?? '{}') as { v?: number; items?: Record<string, Kept> }; if (d.v === 2) o = d.items ?? {}; } catch { /* measured again */ }
+    kept = { p, map: new Map(Object.entries(o)) }; return kept.map;
+  };
+  const cutKey = (c: Cut) => { const f = framesOf(c); return `${c.assetId}|${f.from}|${f.to ?? ''}`; };
+  const keep = (k: string, m: ClipMeasure) => { const map = keptMap(); map.set(k, { at: Date.now(), m }); const list = [...map].sort((x, y) => x[1].at - y[1].at).slice(-600); project!.saveBlob('drift_measures', JSON.stringify({ v: 2, items: Object.fromEntries(list) })); };
+  const lastFix = (assetId: string) => { const j = project!.jobs.list().map(jobView).find((x) => x.kind === 'edit' && x.status === 'done' && x.outputs.some((o) => o.assetId === assetId)); if (!j) return undefined; const q = JSON.parse(j.params) as { op?: string }; return q.op && FIX_OPS.has(q.op) ? q as Record<string, unknown> & { op: string } : undefined; };
+  /** Rows of the continuity popup. `measure`: which clips to measure now (none = only what is known), `again`: also the ones already known. */
+  h('driftCheck', async (list: Cut[], o: { measure?: number[]; again?: boolean; ref?: DriftRef } = {}) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
-    const p = project; const fsp = await import('node:fs/promises');
+    const p = project;
     try {
-      const cuts = list.map((x) => (typeof x === 'string' ? { assetId: x } : x)).filter((c) => p.assets.get(c.assetId)?.kind === 'video');
-      if (cuts.length < 1) return { ok: false, error: 'Select one or more video clips.' };
-      const rep = await analyzeChain(cuts.map(framesOf), path.join(p.dir, 'thumbs'));
-      const lines = [
-        'Clip | brightness vs clip 1 | colour vs clip 1 | sharpness vs clip 1 | join jump (bright / colour) | flags',
-        ...rep.clips.map((c, i) => `${c.index} (${cuts[i]!.assetId.slice(0, 6)}) | ${c.brightnessPct}% | ${c.saturationPct}% | ${c.sharpnessPct}% | ${c.seamBrightness ?? '-'} / ${c.seamColor ?? '-'} | ${c.flags.join('; ') || 'ok'}`),
-        rep.ok ? 'Result: no visible drift.' : 'Result: ' + rep.worst + ' (first problem).',
-      ];
-      const dir = path.join(p.dir, 'exports'); await fsp.mkdir(dir, { recursive: true });
-      const file = path.join(dir, `drift-check-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`);
-      await fsp.writeFile(file, lines.join('\n') + '\n');
-      const rows = rep.clips.map((c, i) => ({ history: fixHistory(cuts[i]!.assetId), flashes: c.flashes, index: c.index, assetId: cuts[i]!.assetId, problems: c.problems, flags: c.flags, brightnessPct: c.brightnessPct, saturationPct: c.saturationPct, startShiftPct: c.startShiftPct, audioJumpDb: c.audioJumpDb, seamBrightness: c.seamBrightness, seamColor: c.seamColor, seamSharpness: c.seamSharpness }));
-      return { ok: true, lines, clean: rep.ok, file, rows };
+      const cuts = list.filter((c) => p.assets.get(c.assetId)?.kind === 'video');
+      if (cuts.length !== list.length || !cuts.length) return { ok: false, error: cuts.length ? 'A clip is not in the project any more.' : 'Select one or more video clips.' };
+      for (const i of o.measure ?? []) { const c = cuts[i]; if (!c) continue; const k = cutKey(c); if (o.again || !keptMap().has(k)) keep(k, await measureClip(framesOf(c), path.join(p.dir, 'thumbs'))); }
+      const of = (c: Cut) => keptMap().get(cutKey(c))?.m ?? null;
+      const ends = cuts.map(of), to = o.ref ?? 'prev', rep = chainReport(ends, to);
+      const rows = cuts.map((c, i) => {
+        const history = fixHistory(c.assetId), r = rep[i];
+        // how it was before any fix, against the same neighbours
+        const orig = history.length ? of({ ...c, assetId: history[0]! }) : null;
+        const was = orig ? chainReport(ends.map((e, k) => (k === i ? orig : e)), to)[i] : null;
+        const nums = (x: ClipDrift | null | undefined) => (x ? { brightnessPct: x.brightnessPct, saturationPct: x.saturationPct, contrastPct: x.contrastPct, cast: x.cast, startShiftPct: x.startShiftPct, audioJumpDb: x.audioJumpDb, seamBrightness: x.seamBrightness, seamColor: x.seamColor, seamSharpness: x.seamSharpness } : undefined);
+        return { index: i + 1, assetId: c.assetId, measured: !!ends[i], ref: r?.ref, history, fix: history.length ? lastFix(c.assetId) : undefined, problems: r?.problems ?? [], flags: r?.flags ?? [], flashes: r?.flashes, now: nums(r), was: nums(was) };
+      });
+      return { ok: true, rows };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
-  /* Colour match: about a second of this clip against about a second of another (the frames that meet at the join), or the whole of both. */
-  type LookReq = { clip: Cut; ref: Cut; side: 'prev' | 'next' | 'other'; strength: number; whole: boolean; fadeSec: number };
+  /* Light and colour of one clip: matched to another (the frames that meet at the join, or the whole of both) and / or set by hand. */
+  type LookReq = { clip: Cut; ref?: Cut; side: 'prev' | 'next' | 'other'; measure: 'join' | 'whole'; light: number; color: number; manual?: Partial<LookManual>; whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number };
+  const lookCache = new Map<string, Promise<Look>>(), totals = new Map<string, Promise<number>>();
+  const lookAt = (file: string, from: number, count: number) => { const k = `${file}|${from}|${count}`; let v = lookCache.get(k); if (!v) { v = clipLook(file, from, count); v.catch(() => lookCache.delete(k)); lookCache.set(k, v); if (lookCache.size > 200) lookCache.delete(lookCache.keys().next().value!); } return v; };
+  const totalOf = (file: string) => { let v = totals.get(file); if (!v) { v = clipSeries(file).then((s) => s.length); v.catch(() => totals.delete(file)); totals.set(file, v); } return v; };
   const lookPlan = async (r: LookReq) => {
-    const p = project!; const c = framesOf(r.clip), q = framesOf(r.ref);
-    const N = 24, cTotal = (await clipSeries(c.file)).length, qTotal = (await clipSeries(q.file)).length;
+    const c = framesOf(r.clip), q = r.ref ? framesOf(r.ref) : c, N = 24;
+    const cTotal = await totalOf(c.file), qTotal = await totalOf(q.file);
     const cTo = Math.min(cTotal, c.to ?? cTotal), qTo = Math.min(qTotal, q.to ?? qTotal);
+    const join = r.measure === 'join' && r.side !== 'other' && !!r.ref;
     const n = Math.max(1, Math.min(N, cTo - c.from)), m = Math.max(1, Math.min(N, qTo - q.from));
-    const mine = r.side === 'other' ? { from: c.from, count: Math.max(1, cTo - c.from) } : r.side === 'prev' ? { from: c.from, count: n } : { from: cTo - n, count: n };
-    const other = r.side === 'other' ? { from: q.from, count: Math.max(1, qTo - q.from) } : r.side === 'prev' ? { from: qTo - m, count: m } : { from: q.from, count: m };
-    const map = lookMap(await clipLook(c.file, mine.from, mine.count), await clipLook(q.file, other.from, other.count), r.strength);
+    const mine = !join ? { from: c.from, count: Math.max(1, cTo - c.from) } : r.side === 'prev' ? { from: c.from, count: n } : { from: cTo - n, count: n };
+    const other = !join ? { from: q.from, count: Math.max(1, qTo - q.from) } : r.side === 'prev' ? { from: qTo - m, count: m } : { from: q.from, count: m };
+    const a = await lookAt(c.file, mine.from, mine.count), b = r.ref ? await lookAt(q.file, other.from, other.count) : a;
+    const map = lookMap(a, b, { light: r.light, color: r.color }, r.manual);
     const fade = r.whole || r.side === 'other' ? undefined : r.side === 'prev' ? { atSec: c.from / c.fps, overSec: r.fadeSec, side: 'start' as const } : { atSec: cTo / c.fps, overSec: r.fadeSec, side: 'end' as const };
-    void p;
-    return { file: c.file, filter: lookFilter(map, fade), still: lookFilter(map), meet: r.side === 'next' ? cTo - 1 : r.side === 'prev' ? c.from : c.from + Math.floor((cTo - c.from) / 2), refFile: q.file, refFrame: r.side === 'next' ? q.from : r.side === 'prev' ? qTo - 1 : q.from + Math.floor((qTo - q.from) / 2) };
+    const meet = r.side === 'next' ? cTo - 1 : r.side === 'prev' ? c.from : c.from + Math.floor((cTo - c.from) / 2);
+    return { file: c.file, filter: lookFilter(map, fade), frame: r.at === undefined ? meet : Math.min(cTo - 1, c.from + Math.round(r.at * (cTo - 1 - c.from))), refFile: q.file, refFrame: r.side === 'next' ? q.from : r.side === 'prev' ? qTo - 1 : q.from + Math.floor((qTo - q.from) / 2) };
   };
   h('lookPreview', async (r: LookReq) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     try {
       const x = await lookPlan(r); const url = (b: Buffer) => 'data:image/jpeg;base64,' + b.toString('base64');
-      const [ref, before, after] = await Promise.all([previewFrame(x.refFile, x.refFrame), previewFrame(x.file, x.meet), previewFrame(x.file, x.meet, x.still)]);
-      return { ok: true, ref: url(ref), before: url(before), after: url(after) };
+      const [ref, before, after] = await Promise.all([r.ref ? previewFrame(x.refFile, x.refFrame, undefined, 900) : Promise.resolve(null), previewFrame(x.file, x.frame, undefined, 900), previewFrame(x.file, x.frame, x.filter, 900)]);
+      return { ok: true, ref: ref ? url(ref) : null, before: url(before), after: url(after) };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
   h('lookMatch', async (r: LookReq, opts?: { place?: boolean }) => {
@@ -962,7 +980,7 @@ function register() {
       const tmp = path.join(thumbs, `look-${Date.now()}.mp4`);
       await lookApply(x.file, tmp, x.filter);
       const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
-      p.jobs.recordDone('edit', [{ assetId: r.clip.assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'lookMatch', ref: r.ref.assetId, side: r.side, strength: r.strength, whole: r.whole, fadeSec: r.fadeSec });
+      p.jobs.recordDone('edit', [{ assetId: r.clip.assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'lookMatch', ref: r.ref?.assetId, side: r.side, measure: r.measure, light: r.light, color: r.color, manual: r.manual, whole: r.whole, fadeSec: r.fadeSec });
       if (opts?.place !== false) placeCopy(r.clip.assetId, out.id);
       send('board');
       return { ok: true, assetId: out.id };

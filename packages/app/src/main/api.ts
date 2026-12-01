@@ -19,12 +19,13 @@ export type { LlmSettings, ChatMsg, Proposal, Frame, Storyboard };
 type Batch<T> = Promise<{ ok: true; value: T } | { ok: false; error: string }>;
 export interface LlmStatus { ok: boolean; /** what the server can do: LM Studio and Ollama load/unload, others only chat */ caps?: import('@driftboard/adapter-llm').BackendCaps; url: string; model: string; models: { id: string; loaded: boolean; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[] }[]; error?: string }
 export interface GuideInfo { id: string; title: string; custom: boolean; body: string; durationLine?: string }
-/** One clip of an analysis: what is wrong with it (problems: drift, start, join, soft) and the measurements. */
-export interface DriftRow { index: number; assetId: string; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flashes?: { from: number; to: number; peak: number }[]; /** the versions this clip had before each continuity fix, oldest first (from the project's edit history) */ history: string[]; flags: string[]; audioJumpDb?: number; brightnessPct: number; saturationPct: number; startShiftPct?: number; seamBrightness?: number; seamColor?: number; seamSharpness?: number }
+/** One clip of the continuity popup. `now` / `was`: measured now, and before any fix (against the same neighbours). */
+export interface DriftNums { brightnessPct: number; saturationPct: number; contrastPct?: number; cast?: number; startShiftPct?: number; audioJumpDb?: number; seamBrightness?: number; seamColor?: number; seamSharpness?: number }
+export interface DriftRow { index: number; assetId: string; measured: boolean; /** the clip it is compared with (1-based) */ ref?: number; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flags: string[]; flashes?: { from: number; to: number; peak: number }[]; /** the versions this clip had before each continuity fix, oldest first (from the project's edit history) */ history: string[]; /** the newest fix and its settings */ fix?: Record<string, unknown> & { op: string }; now?: DriftNums; was?: DriftNums }
 /** A clip as the film shows it: source seconds start..end (the whole clip when left out). */
 export interface ClipCut { assetId: string; start?: number; end?: number }
 /** Colour match: about a second of `clip` against about a second of `ref` where they meet (prev / next), or the whole of both (other). */
-export interface LookReq { clip: ClipCut; ref: ClipCut; side: 'prev' | 'next' | 'other'; /** 0-1 */ strength: number; /** the whole clip, or fading out over fadeSec from the join */ whole: boolean; fadeSec: number }
+export interface LookReq { clip: ClipCut; /** nothing: only by hand */ ref?: ClipCut; side: 'prev' | 'next' | 'other'; /** what is measured: about a second where the two meet, or the whole of both */ measure: 'join' | 'whole'; /** 0-1 */ light: number; color: number; manual?: Partial<import('@driftboard/media').LookManual>; /** the whole clip, or fading out over fadeSec from the join */ whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number }
 /** One export of the project. */
 export interface ExportRec { id: string; kind: 'film' | 'clips'; path: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; finished?: number; clips: number; error?: string; /** the file is no longer there */ missing?: boolean }
 export interface EnhanceInput { n: number; tag?: 'Picture' | 'Video' | 'Audio'; role: string; name?: string }
@@ -148,10 +149,10 @@ export interface AppApi {
   generateAfter(prevShotId: string, profileId: string, values: Record<string, unknown>, shotId: string, count?: number, useExisting?: boolean): Promise<{ ok: true; waiting: boolean } | { ok: false; error: string }>;
   /** Cut a frame out of a clip, store it as an asset (lineage: clip -> frame) and put it beside the clip on the board. */
   mediaEdit(assetId: string, op: import('@driftboard/media').MediaOp, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
-  /** Measure brightness, colour and sharpness of clips (in the order given) and report drift and join jumps. Also saved as a text file in the exports folder. */
-  driftCheck(clips: (string | ClipCut)[]): Promise<{ ok: true; lines: string[]; clean: boolean; file: string; rows: DriftRow[] } | { ok: false; error: string }>;
+  /** The continuity rows of clips in playing order. Only the clips in `measure` are measured (and kept); the others show what is known. */
+  driftCheck(clips: ClipCut[], o?: { measure?: number[]; again?: boolean; ref?: import('@driftboard/media').DriftRef }): Promise<{ ok: true; rows: DriftRow[] } | { ok: false; error: string }>;
   /** Colour match, shown on one frame before it is made: the reference, this clip now, this clip after (data URLs). */
-  lookPreview(r: LookReq): Promise<{ ok: true; ref: string; before: string; after: string } | { ok: false; error: string }>;
+  lookPreview(r: LookReq): Promise<{ ok: true; ref: string | null; before: string; after: string } | { ok: false; error: string }>;
   /** A colour-matched copy of a clip. The original stays. */
   lookMatch(r: LookReq, opts?: { place?: boolean }): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
   /** Cut the last (tail) or first (head) frames of a clip into a new clip for the "held frames" inputs. Frames snap to 17k+5. matchColor pulls it toward the look of the chain's very first picture. */
