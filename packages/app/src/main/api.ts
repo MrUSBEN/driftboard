@@ -170,12 +170,16 @@ export interface AppApi {
   /** The part of a clip that plays on the timeline (source seconds start..end, speed) as a new file on the canvas. */
   clipToCanvas(assetId: string, cut: { start: number; end: number; speed?: number; mode: 'both' | 'video' | 'audio' }, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** Sketch tab storage: files of one sketch or cutout as base64 (replaces the folder's contents). */
-  sketchSave(id: string, files: Record<string, string>): Promise<void>;
+  sketchSave(id: string, files: Record<string, string>, all?: string[]): Promise<void>;
   sketchLoad(id: string): Promise<Record<string, string>>;
   sketchRemove(ids: string[]): Promise<void>;
   /** A flattened sketch (PNG) becomes a project asset and lands on the canvas. */
   assetData(id: string): Promise<{ mime: string; b64: string } | null>;
-  sketchToCanvas(pngBase64: string, name: string, replace?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  /** Pictures from files, into the Library only. */
+  importPaths(paths: string[]): Promise<string[]>;
+  editAsset(pngBase64: string, name: string, origin?: string): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
+  partsPurge(ids: string[]): Promise<number>;
+  sketchToCanvas(pngBase64: string, name: string, replace?: string, origin?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** Your own ComfyUI workflows (see main/workflows.ts). */
   workflowPick(): Promise<import('./workflows.ts').WorkflowRead | { ok: false; error: string; cancelled: true }>;
   workflowFile(file: string): Promise<import('./workflows.ts').WorkflowRead>;
@@ -187,8 +191,7 @@ export interface AppApi {
   workflowDelete(profileId: string): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Edit area (see renderer/editArea). */
   areaCrop(pngBase64: string, sourceId?: string): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
-  areaSave(pngBase64: string, rec: import('../renderer/editArea/open.ts').AreaRecord): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
-  areaRecord(assetId: string): Promise<import('../renderer/editArea/open.ts').AreaRecord | null>;
+  areaRecord(assetId: string): Promise<{ source: string; edit: string; mask: string; settings: import('../renderer/sketch/aiData.ts').AiSettings; prompt: string; keep: boolean; rect: import('../renderer/sketch/aiData.ts').Rect | null; refs: string[]; profileId: string; zoom: boolean; out?: import('../renderer/sketch/aiData.ts').OutSize; values?: Record<string, unknown> } | null>;
   onBoard(cb: () => void): () => void;
   /** Film blocks of a story (or the project default / starter set when it has none of its own). */
   storyBlocks(storyId?: string): Promise<{ blocks: PromptBlock[]; source: 'story' | 'project' | 'starter' }>;

@@ -2,10 +2,11 @@
    the next drag starts from the original pixels again, so resizing down and up, or turning a few times, does not blur anything. Text stays text. */
 import { activeLayer, commitPixels, extractSelection, g2, layerById, mkCanvas, pixelAct, polyBounds, pushAct, requestDraw, snapOf, type Act, type Pt, type Snap, type SLayer, type STab, type TextData } from './model.ts';
 import { renderText } from './fill.ts';
+import { clipSel, mapSel, selBounds, type Sel } from './selection.ts';
 
 /** Where the source pixels (w0 x h0) are: centre, scale along their own axes, turn in radians. */
 export interface Xf { cx: number; cy: number; w0: number; h0: number; sx: number; sy: number; rot: number }
-export interface Target { kind: 'layer' | 'selection' | 'text'; layerId: string; src: HTMLCanvasElement; xf: Xf; poly?: Pt[]; /** selection: where its centre was when it was lifted */ o?: Pt; base?: Snap }
+export interface Target { kind: 'layer' | 'selection' | 'text'; layerId: string; src: HTMLCanvasElement; xf: Xf; poly?: Sel; /** selection: where its centre was when it was lifted */ o?: Pt; base?: Snap }
 export type HandleId = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'rot' | 'move';
 
 const R = (x: number, y: number, a: number): Pt => ({ x: x * Math.cos(a) - y * Math.sin(a), y: x * Math.sin(a) + y * Math.cos(a) });
@@ -37,7 +38,7 @@ function content(l: SLayer): { canvas: HTMLCanvasElement; x: number; y: number }
   return { canvas: c, x: l.x + x0, y: l.y + y0 };
 }
 
-interface Cache { canvas: HTMLCanvasElement; x: number; y: number; sel: Pt[] | null; /** the newest history step: anything done since makes the kept pixels out of date */ top: Act | undefined; target: Target }
+interface Cache { canvas: HTMLCanvasElement; x: number; y: number; sel: Sel | null; /** the newest history step: anything done since makes the kept pixels out of date */ top: Act | undefined; target: Target }
 const topOf = (t: STab) => t.undo[t.undo.length - 1];
 const cache = new WeakMap<SLayer, Cache>();
 
@@ -50,8 +51,8 @@ export function targetOf(t: STab): Target | null {
   if (t.sel) {
     if (!extractSelection(t, l)) return null;
     // the whole selected shape, its empty parts too, so the frame is what was selected
-    const q = polyBounds(t.sel), bx = Math.floor(q.x0), by = Math.floor(q.y0), pc = mkCanvas(Math.max(1, Math.ceil(q.x1) - bx), Math.max(1, Math.ceil(q.y1) - by)); const pg = g2(pc);
-    pg.translate(-bx, -by); pg.beginPath(); t.sel.forEach((p, i) => (i ? pg.lineTo(p.x, p.y) : pg.moveTo(p.x, p.y))); pg.closePath(); pg.clip(); pg.drawImage(l.canvas, l.x, l.y);
+    const q = selBounds(t.sel), bx = Math.floor(q.x0), by = Math.floor(q.y0), pc = mkCanvas(Math.max(1, Math.ceil(q.x1) - bx), Math.max(1, Math.ceil(q.y1) - by)); const pg = g2(pc);
+    pg.translate(-bx, -by); clipSel(pg, t.sel); pg.drawImage(l.canvas, l.x, l.y);
     const part = { canvas: pc, x: bx, y: by };
     target = { kind: 'selection', layerId: l.id, src: part.canvas, poly: t.sel, o: { x: part.x + part.canvas.width / 2, y: part.y + part.canvas.height / 2 }, xf: { cx: part.x + part.canvas.width / 2, cy: part.y + part.canvas.height / 2, w0: part.canvas.width, h0: part.canvas.height, sx: 1, sy: 1, rot: 0 } };
   } else if (l.text) {
@@ -73,7 +74,7 @@ export function beginXf(t: STab): Session | null {
   const hidden = { canvas: l.canvas, x: l.x, y: l.y };
   if (target.kind === 'selection') {
     if (!target.base) {   // first time: the layer without the selected part
-      const b = snapOf(l); const g = g2(b.canvas); g.setTransform(1, 0, 0, 1, -b.x, -b.y); g.save(); g.beginPath(); target.poly!.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.closePath(); g.clip(); const q = polyBounds(target.poly!); g.clearRect(q.x0 - 1, q.y0 - 1, q.x1 - q.x0 + 2, q.y1 - q.y0 + 2); g.restore(); g.setTransform(1, 0, 0, 1, 0, 0);
+      const b = snapOf(l); const g = g2(b.canvas); g.setTransform(1, 0, 0, 1, -b.x, -b.y); g.save(); clipSel(g, target.poly!); const q = selBounds(target.poly!); g.clearRect(q.x0 - 1, q.y0 - 1, q.x1 - q.x0 + 2, q.y1 - q.y0 + 2); g.restore(); g.setTransform(1, 0, 0, 1, 0, 0);
       target.base = b;
     }
     l.canvas = target.base.canvas; l.x = target.base.x; l.y = target.base.y;
@@ -96,7 +97,7 @@ export function finishXf(t: STab, s: Session, label: string) {
     const c = mkCanvas(x1 - x0, y1 - y0); const g = g2(c); g.drawImage(base.canvas, base.x - x0, base.y - y0); g.drawImage(piece.canvas, piece.x - x0, piece.y - y0);
     l.canvas = c; l.x = x0; l.y = y0;
     const o = target.o!;
-    const selB = t.sel, selA = target.poly!.map((u) => { const q = R((u.x - o.x) * b.sx, (u.y - o.y) * b.sy, b.rot); return { x: b.cx + q.x, y: b.cy + q.y }; });
+    const selB = t.sel, selA = mapSel(target.poly!, (u) => { const q = R((u.x - o.x) * b.sx, (u.y - o.y) * b.sy, b.rot); return { x: b.cx + q.x, y: b.cy + q.y }; });
     t.sel = selA;
     const pa = pixelAct(t, l.id, label, before);
     pushAct(t, { label, undo: () => { pa.undo(); t.sel = selB; }, redo: () => { pa.redo(); t.sel = selA; } });

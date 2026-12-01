@@ -3,16 +3,18 @@
    History entries are small closures; pixel changes swap canvas references instead of copying twice. */
 import { useSyncExternalStore } from 'react';
 import { undoChanged } from '../undoRouter.ts';
+import { clipSel, mapSel, selBounds, type Sel } from './selection.ts';
+import { aiFiles, aiFromFiles, cloneAi, type AiData, type AiFile } from './aiData.ts';
 
 export type Pt = { x: number; y: number };
 /** An editable text layer keeps its words and style; its canvas is just the rendering of them. Painting on it turns it into a plain picture layer. */
 export interface TextData { text: string; font: string; size: number; bold: boolean; italic: boolean; color: string; w: number; /** turned, in radians */ rot?: number }
-export interface SLayer { id: string; name: string; visible: boolean; opacity: number; x: number; y: number; canvas: HTMLCanvasElement; text?: TextData }
+export interface SLayer { id: string; name: string; visible: boolean; opacity: number; x: number; y: number; canvas: HTMLCanvasElement; text?: TextData; /** an AI edit: how it was made, so it can be changed again (painting on it makes it a plain layer) */ ai?: AiData }
 export interface SView { zoom: number; px: number; py: number; fitted: boolean }
 export interface Act { label: string; undo(): void; redo(): void; key?: string; at?: number; data?: unknown }
 export interface STab {
   key: string; savedId: string | null; name: string; w: number; h: number; paper: string | null;
-  layers: SLayer[]; active: string; sel: Pt[] | null; view: SView; undo: Act[]; redo: Act[]; dirty: boolean;
+  layers: SLayer[]; active: string; sel: Sel | null; /** the project picture it was started from */ origin?: string; /** a place that waits for the picture (an input somewhere) */ use?: { done: (assetId: string) => void; from: string | null }; view: SView; undo: Act[]; redo: Act[]; dirty: boolean;
 }
 export const MAX_SIDE = 8192;
 
@@ -31,6 +33,7 @@ export const emit = () => { S.rev++; subs.forEach((f) => f()); drawSubs.forEach(
 /** Pixels changed but nothing the panels show: the viewport redraws, React does not. */
 export const requestDraw = () => drawSubs.forEach((f) => f());
 export const onDraw = (f: () => void) => { drawSubs.add(f); return () => { drawSubs.delete(f); }; };
+export const onChange = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 export function useSketches(): Store { useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => S.rev); return S; }
 export const store = () => S;
 (globalThis as unknown as { __sketch?: unknown }).__sketch = S;   // test hook, like window.__perf
@@ -39,12 +42,12 @@ export const activeLayer = (t: STab): SLayer => t.layers.find((l) => l.id === t.
 export const layerById = (t: STab, id: string) => t.layers.find((l) => l.id === id);
 export function selectTab(key: string) { S.active = key; emit(); undoChanged(); }
 
-export function newTab(o: { name?: string; w: number; h: number; paper: string | null; canvas?: HTMLCanvasElement; layerName?: string; savedId?: string | null }): STab {
+export function newTab(o: { name?: string; w: number; h: number; paper: string | null; canvas?: HTMLCanvasElement; layerName?: string; savedId?: string | null; origin?: string }): STab {
   const w = clampSide(o.w), h = clampSide(o.h);
   const first: SLayer = { id: uid(), name: o.layerName ?? (o.canvas ? 'Picture' : 'Layer 1'), visible: true, opacity: 1, x: 0, y: 0, canvas: o.canvas ?? mkCanvas(w, h) };
   const layers = [first];
-  if (o.canvas) layers.push({ id: uid(), name: 'Sketch', visible: true, opacity: 1, x: 0, y: 0, canvas: mkCanvas(w, h) });
-  const t: STab = { key: uid(), savedId: o.savedId ?? null, name: o.name ?? uniqueName('Sketch'), w, h, paper: o.paper, layers, active: layers[layers.length - 1]!.id, sel: null, view: { zoom: 1, px: 0, py: 0, fitted: true }, undo: [], redo: [], dirty: !o.savedId };
+  if (o.canvas) layers.push({ id: uid(), name: 'Layer 1', visible: true, opacity: 1, x: 0, y: 0, canvas: mkCanvas(w, h) });
+  const t: STab = { key: uid(), origin: o.origin, savedId: o.savedId ?? null, name: o.name ?? uniqueName('Sketch'), w, h, paper: o.paper, layers, active: layers[layers.length - 1]!.id, sel: null, view: { zoom: 1, px: 0, py: 0, fitted: true }, undo: [], redo: [], dirty: !o.savedId };
   S.tabs.push(t); S.active = t.key; emit(); undoChanged();
   return t;
 }
@@ -71,13 +74,20 @@ export function redoTab(t: STab) { const a = t.redo.pop(); if (!a) return; a.red
 function fixActive(t: STab) { if (!t.layers.some((l) => l.id === t.active)) t.active = t.layers[t.layers.length - 1]!.id; }
 function group(label: string, acts: Act[]): Act { return { label, undo: () => { for (const a of [...acts].reverse()) a.undo(); }, redo: () => { for (const a of acts) a.redo(); } }; }
 
+/* which pixels a file already holds: a canvas counts up when it is drawn on */
+const drawn = new WeakMap<HTMLCanvasElement, number>();
+export const touch = (c: HTMLCanvasElement) => { drawn.set(c, (drawn.get(c) ?? 0) + 1); };
+const nums = new WeakMap<HTMLCanvasElement, number>(); let numN = 0;
+const stampOf = (c: HTMLCanvasElement) => { let n = nums.get(c); if (!n) nums.set(c, (n = ++numN)); return `${n}.${drawn.get(c) ?? 0}`; };
+
 /* ------------------------------------------------------------ pixel changes */
 export interface Snap { canvas: HTMLCanvasElement; x: number; y: number }
 export const snapOf = (l: SLayer): Snap => ({ canvas: cloneCanvas(l.canvas), x: l.x, y: l.y });
 /** The history entry for a layer whose pixels changed since `before` (a snapshot taken first). Undo and redo are the same swap. */
 export function pixelAct(t: STab, layerId: string, label: string, before: Snap): Act {
-  let other: Snap = before;
-  const swap = () => { const l = layerById(t, layerId); if (!l) return; const cur: Snap = { canvas: l.canvas, x: l.x, y: l.y }; l.canvas = other.canvas; l.x = other.x; l.y = other.y; other = cur; };
+  { const l = layerById(t, layerId); if (l) touch(l.canvas); }
+  let other: Snap = before, ai: AiData | undefined; const l0 = layerById(t, layerId); if (l0?.ai) { ai = l0.ai; delete l0.ai; }   // changed pixels: not the AI edit's own any more
+  const swap = () => { const l = layerById(t, layerId); if (!l) return; const cur: Snap = { canvas: l.canvas, x: l.x, y: l.y }; l.canvas = other.canvas; l.x = other.x; l.y = other.y; other = cur; const a = l.ai; l.ai = ai; ai = a; };
   return { label, undo: swap, redo: swap };
 }
 export function commitPixels(t: STab, layerId: string, label: string, before: Snap) {
@@ -98,7 +108,7 @@ export function growLayer(l: SLayer, x0: number, y0: number, x1: number, y1: num
 /** A 2D context of the layer in document coordinates (translated), grown to cover `rect` first. */
 export function layerCtx(l: SLayer, rect?: { x0: number; y0: number; x1: number; y1: number }) {
   if (rect) growLayer(l, rect.x0, rect.y0, rect.x1, rect.y1);
-  const c = g2(l.canvas); c.setTransform(1, 0, 0, 1, -l.x, -l.y); return c;
+  touch(l.canvas); const c = g2(l.canvas); c.setTransform(1, 0, 0, 1, -l.x, -l.y); return c;
 }
 
 /* ------------------------------------------------------------ layers */
@@ -123,7 +133,7 @@ export function removeLayer(t: STab, id: string) {
 }
 export function duplicateLayer(t: STab, id: string) {
   const l = layerById(t, id); if (!l) return;
-  const d = addLayer(t, { name: `${l.name} copy`, canvas: cloneCanvas(l.canvas), x: l.x, y: l.y, label: 'Duplicate layer' }); d.opacity = l.opacity; d.visible = l.visible; if (l.text) d.text = { ...l.text };
+  const d = addLayer(t, { name: `${l.name} copy`, canvas: cloneCanvas(l.canvas), x: l.x, y: l.y, label: 'Duplicate layer' }); d.opacity = l.opacity; d.visible = l.visible; if (l.text) d.text = { ...l.text }; if (l.ai) d.ai = cloneAi(l.ai);
 }
 /** Move a layer to a position in the stack (0 = bottom). */
 export function moveLayer(t: STab, id: string, to: number) {
@@ -158,10 +168,10 @@ export function moveLayerBy(t: STab, id: string, dx: number, dy: number) {
 /* ------------------------------------------------------------ canvas size */
 /* `canvas` is kept only when the geometry change replaced the pictures (scaling). Crop / canvas size only shift layers, so undo must
    not put an old picture object back (strokes after it were drawn into that very object: it would bring undone strokes back). */
-interface Geo { w: number; h: number; layers: { l: SLayer; x: number; y: number; canvas?: HTMLCanvasElement; text?: TextData }[] }
-const geoOf = (t: STab, withCanvas = false): Geo => ({ w: t.w, h: t.h, layers: t.layers.map((l) => ({ l, x: l.x, y: l.y, canvas: withCanvas ? l.canvas : undefined, text: withCanvas && l.text ? { ...l.text } : undefined })) });
-function geoAct(t: STab, label: string, before: Geo, after: Geo, selBefore: Pt[] | null): Act {
-  const apply = (g: Geo) => { t.w = g.w; t.h = g.h; for (const e of g.layers) { e.l.x = e.x; e.l.y = e.y; if (e.canvas) { e.l.canvas = e.canvas; e.l.text = e.text ? { ...e.text } : undefined; } } };
+interface Geo { w: number; h: number; layers: { l: SLayer; x: number; y: number; canvas?: HTMLCanvasElement; text?: TextData; ai?: AiData }[] }
+const geoOf = (t: STab, withCanvas = false): Geo => ({ w: t.w, h: t.h, layers: t.layers.map((l) => ({ l, x: l.x, y: l.y, canvas: withCanvas ? l.canvas : undefined, text: withCanvas && l.text ? { ...l.text } : undefined, ai: withCanvas ? l.ai : undefined })) });
+function geoAct(t: STab, label: string, before: Geo, after: Geo, selBefore: Sel | null): Act {
+  const apply = (g: Geo) => { t.w = g.w; t.h = g.h; for (const e of g.layers) { e.l.x = e.x; e.l.y = e.y; if (e.canvas) { e.l.canvas = e.canvas; e.l.text = e.text ? { ...e.text } : undefined; e.l.ai = e.ai; } } };
   return { label, undo: () => { apply(before); t.sel = selBefore; }, redo: () => { apply(after); t.sel = null; } };
 }
 /** Change the canvas size: the layers shift by (dx, dy), nothing is lost (what falls outside stays in the layer). */
@@ -178,6 +188,7 @@ export function scaleDocument(t: STab, w: number, h: number) {
     const nw = Math.max(1, Math.round(l.canvas.width * sx)), nh = Math.max(1, Math.round(l.canvas.height * sy));
     const n = mkCanvas(nw, nh); const c = g2(n); c.imageSmoothingQuality = 'high'; c.drawImage(l.canvas, 0, 0, nw, nh);
     l.canvas = n; l.x = Math.round(l.x * sx); l.y = Math.round(l.y * sy); if (l.text) l.text = { ...l.text, size: Math.max(1, Math.round(l.text.size * sy)), w: Math.max(8, Math.round(l.text.w * sx)) };
+    delete l.ai;   // scaled: a plain layer
   }
   t.w = w; t.h = h; t.sel = null; t.view.fitted = true;
   push(t, geoAct(t, 'Scale picture', before, geoOf(t, true), selB));
@@ -189,24 +200,25 @@ export function polyBounds(p: Pt[]) { let x0 = Infinity, y0 = Infinity, x1 = -In
 export function polyPath(c: CanvasRenderingContext2D, p: Pt[]) { c.beginPath(); p.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y))); c.closePath(); }
 export function inPoly(pt: Pt, p: Pt[]) { let inside = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const a = p[i]!, b = p[j]!; if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) inside = !inside; } return inside; }
 export const rectPoly = (x0: number, y0: number, x1: number, y1: number): Pt[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-export function setSelection(t: STab, p: Pt[] | null) {
-  const old = t.sel; const was = t.dirty; t.sel = p && p.length >= 3 ? p : null; const nw = t.sel;
+export function setSelection(t: STab, p: Pt[] | Sel | null) {
+  const s: Sel | null = !p?.length ? null : Array.isArray(p[0]) ? p as Sel : (p as Pt[]).length >= 3 ? [p as Pt[]] : null;
+  const old = t.sel; const was = t.dirty; t.sel = s; const nw = t.sel;
   push(t, { label: nw ? 'Select' : 'Deselect', undo: () => { t.sel = old; }, redo: () => { t.sel = nw; } }, true);
   t.dirty = was;   // selecting alone is not a change to the picture
 }
 const selBox = (t: STab, l: SLayer) => {
-  const b = polyBounds(t.sel!); const x0 = Math.max(Math.floor(b.x0), l.x, 0), y0 = Math.max(Math.floor(b.y0), l.y, 0), x1 = Math.min(Math.ceil(b.x1), l.x + l.canvas.width, t.w), y1 = Math.min(Math.ceil(b.y1), l.y + l.canvas.height, t.h);
+  const b = selBounds(t.sel!); const x0 = Math.max(Math.floor(b.x0), l.x, 0), y0 = Math.max(Math.floor(b.y0), l.y, 0), x1 = Math.min(Math.ceil(b.x1), l.x + l.canvas.width, t.w), y1 = Math.min(Math.ceil(b.y1), l.y + l.canvas.height, t.h);
   return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
 };
 /** The selected pixels of a layer as their own canvas (transparent outside the shape) and where it sits. */
 export function extractSelection(t: STab, l: SLayer): { canvas: HTMLCanvasElement; x: number; y: number } | null {
   if (!t.sel) return null; const b = selBox(t, l); if (!b) return null;
   const c = mkCanvas(b.x1 - b.x0, b.y1 - b.y0); const x = g2(c);
-  x.translate(-b.x0, -b.y0); polyPath(x, t.sel); x.clip(); x.drawImage(l.canvas, l.x, l.y);
+  x.translate(-b.x0, -b.y0); clipSel(x, t.sel); x.drawImage(l.canvas, l.x, l.y);
   return { canvas: c, x: b.x0, y: b.y0 };
 }
 function clearSelectionPixels(t: STab, l: SLayer) {
-  const b = selBox(t, l); if (!b) return; const c = layerCtx(l); c.save(); polyPath(c, t.sel!); c.clip(); c.clearRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.restore();
+  const b = selBox(t, l); if (!b) return; const c = layerCtx(l); c.save(); clipSel(c, t.sel!); c.clearRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.restore();
 }
 /** Selection to a new layer (cut: it leaves the old layer; copy: it stays). One history step. */
 export function selectionToLayer(t: STab, cut: boolean): SLayer | null {
@@ -233,16 +245,25 @@ export function dropFloat(t: STab, f: NonNullable<ReturnType<typeof liftFloat>>,
   const l = layerById(t, f.layerId); if (!l) return;
   dx = Math.round(dx); dy = Math.round(dy);
   const c = layerCtx(l, { x0: f.x + dx, y0: f.y + dy, x1: f.x + dx + f.canvas.width, y1: f.y + dy + f.canvas.height }); c.drawImage(f.canvas, f.x + dx, f.y + dy);
-  const selB = t.sel; if (t.sel && (dx || dy)) t.sel = t.sel.map((p) => ({ x: p.x + dx, y: p.y + dy }));
+  const selB = t.sel; if (t.sel && (dx || dy)) t.sel = mapSel(t.sel, (p) => ({ x: p.x + dx, y: p.y + dy }));
   const pa = pixelAct(t, f.layerId, 'Move selection', f.before); const selA = t.sel;
   push(t, { label: 'Move selection', undo: () => { pa.undo(); t.sel = selB; }, redo: () => { pa.redo(); t.sel = selA; } });
 }
 
 /* ------------------------------------------------------------ pictures in and out */
 export function drawPaper(c: CanvasRenderingContext2D, t: STab) { if (t.paper) { c.fillStyle = t.paper; c.fillRect(0, 0, t.w, t.h); } }
-export interface Stage { layerId?: string; strokeBuf?: HTMLCanvasElement; strokeAlpha?: number; strokeErase?: boolean; clip?: Pt[] | null; float?: { canvas: HTMLCanvasElement; x: number; y: number }; preview?: (c: CanvasRenderingContext2D) => void }
+export interface Stage { layerId?: string; strokeBuf?: HTMLCanvasElement; strokeAlpha?: number; strokeErase?: boolean; clip?: Sel | null; float?: { canvas: HTMLCanvasElement; x: number; y: number }; preview?: (c: CanvasRenderingContext2D) => void }
 let scratchC: HTMLCanvasElement | null = null;
 const scratch = (w: number, h: number) => { if (!scratchC) scratchC = mkCanvas(w, h); if (scratchC.width !== w || scratchC.height !== h) { scratchC.width = w; scratchC.height = h; } const c = g2(scratchC); c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.globalCompositeOperation = 'source-over'; c.clearRect(0, 0, w, h); return scratchC; };
+/** Shown over the picture while a button is held (the model's whole result). */
+let peek: { canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number } | null = null;
+export const peekOf = () => peek;
+export const setPeek = (p: typeof peek) => { peek = p; requestDraw(); };
+/** What an AI edit on top of everything (or a given layer) sees: the picture below. */
+export function flattenBelow(t: STab, layerId?: string): HTMLCanvasElement {
+  const c = mkCanvas(t.w, t.h), x = g2(c); drawPaper(x, t); const i = layerId ? t.layers.findIndex((l) => l.id === layerId) : -1;
+  drawLayers(x, { ...t, layers: i < 0 ? t.layers : t.layers.slice(0, i) }); return c;
+}
 /** Draw the visible layers (bottom to top) in document coordinates. `stage` adds what is being done right now (a stroke, a floating piece, a shape preview) to the active layer. */
 export function drawLayers(c: CanvasRenderingContext2D, t: STab, stage: Stage = {}) {
   for (const l of t.layers) {
@@ -252,8 +273,8 @@ export function drawLayers(c: CanvasRenderingContext2D, t: STab, stage: Stage = 
     const s = scratch(t.w, t.h); const sc = g2(s);
     sc.drawImage(l.canvas, l.x, l.y);
     if (stage.float) sc.drawImage(stage.float.canvas, stage.float.x, stage.float.y);
-    if (stage.strokeBuf) { sc.save(); if (stage.clip) { polyPath(sc, stage.clip); sc.clip(); } sc.globalAlpha = stage.strokeAlpha ?? 1; sc.globalCompositeOperation = stage.strokeErase ? 'destination-out' : 'source-over'; sc.drawImage(stage.strokeBuf, 0, 0); sc.restore(); }
-    if (stage.preview) { sc.save(); if (stage.clip) { polyPath(sc, stage.clip); sc.clip(); } stage.preview(sc); sc.restore(); }
+    if (stage.strokeBuf) { sc.save(); if (stage.clip) clipSel(sc, stage.clip); sc.globalAlpha = stage.strokeAlpha ?? 1; sc.globalCompositeOperation = stage.strokeErase ? 'destination-out' : 'source-over'; sc.drawImage(stage.strokeBuf, 0, 0); sc.restore(); }
+    if (stage.preview) { sc.save(); if (stage.clip) clipSel(sc, stage.clip); stage.preview(sc); sc.restore(); }
     c.globalAlpha = l.opacity; c.drawImage(s, 0, 0);
   }
   c.globalAlpha = 1;
@@ -285,21 +306,27 @@ export const canvasB64 = (c: HTMLCanvasElement): Promise<string> => new Promise(
 export const canvasFromB64 = async (b64: string) => { const i = await loadImage('data:image/png;base64,' + b64); const c = mkCanvas(i.width, i.height); g2(c).drawImage(i, 0, 0); return c; };
 
 /* ------------------------------------------------------------ files (the sketch library keeps one folder per sketch) */
-interface DocFile { v: 1; w: number; h: number; paper: string | null; active: string; layers: { id: string; name: string; visible: boolean; opacity: number; x: number; y: number; file: string; text?: TextData }[] }
-export async function tabToFiles(t: STab): Promise<Record<string, string>> {
-  const files: Record<string, string> = {};
-  const doc: DocFile = { v: 1, w: t.w, h: t.h, paper: t.paper, active: t.active, layers: [] };
-  for (const l of t.layers) { const file = `l-${l.id}.png`; files[file] = await canvasB64(l.canvas); doc.layers.push({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, x: l.x, y: l.y, file, text: l.text }); }
-  files['doc.json'] = btoa(unescape(encodeURIComponent(JSON.stringify(doc))));
-  return files;
+interface DocFile { v: 1; w: number; h: number; paper: string | null; active: string; layers: { id: string; name: string; visible: boolean; opacity: number; x: number; y: number; file: string; text?: TextData; ai?: AiFile }[]; origin?: string }
+/** What each saved document's files hold. */
+const wrote = new WeakMap<STab, Map<string, string>>();
+export const forgetWritten = (t: STab) => { wrote.delete(t); };
+/** The files to write (what changed since the last time) and the names of all of them. */
+export async function tabToFiles(t: STab): Promise<{ files: Record<string, string>; all: string[]; done: () => void }> {
+  const files: Record<string, string> = {}, all: string[] = [], had = wrote.get(t), now = new Map<string, string>();
+  const put = async (name: string, c: HTMLCanvasElement) => { all.push(name); const s = stampOf(c); now.set(name, s); if (had?.get(name) !== s) files[name] = await canvasB64(c); };
+  const doc: DocFile = { v: 1, w: t.w, h: t.h, paper: t.paper, active: t.active, layers: [], origin: t.origin };
+  for (const l of [...t.layers]) { const file = `l-${l.id}.png`; await put(file, l.canvas); doc.layers.push({ id: l.id, name: l.name, visible: l.visible, opacity: l.opacity, x: l.x, y: l.y, file, text: l.text, ai: l.ai ? await aiFiles(l.ai, l.id, put) : undefined }); }
+  files['doc.json'] = btoa(unescape(encodeURIComponent(JSON.stringify(doc)))); all.push('doc.json');
+  return { files, all, done: () => wrote.set(t, now) };
 }
 export async function filesToTab(files: Record<string, string>, name: string, savedId: string): Promise<STab | null> {
   const raw = files['doc.json']; if (!raw) return null;
   const doc = JSON.parse(decodeURIComponent(escape(atob(raw)))) as DocFile;
   const layers: SLayer[] = [];
-  for (const d of doc.layers) { const b = files[d.file]; layers.push({ id: d.id, name: d.name, visible: d.visible, opacity: d.opacity, x: d.x, y: d.y, canvas: b ? await canvasFromB64(b) : mkCanvas(doc.w, doc.h), text: d.text }); }
+  for (const d of doc.layers) { const b = files[d.file]; layers.push({ id: d.id, name: d.name, visible: d.visible, opacity: d.opacity, x: d.x, y: d.y, canvas: b ? await canvasFromB64(b) : mkCanvas(doc.w, doc.h), text: d.text, ai: d.ai ? await aiFromFiles(d.ai, files, canvasFromB64) : undefined }); }
   if (!layers.length) layers.push({ id: uid(), name: 'Layer 1', visible: true, opacity: 1, x: 0, y: 0, canvas: mkCanvas(doc.w, doc.h) });
-  const t: STab = { key: uid(), savedId, name, w: doc.w, h: doc.h, paper: doc.paper, layers, active: layers.some((l) => l.id === doc.active) ? doc.active : layers[layers.length - 1]!.id, sel: null, view: { zoom: 1, px: 0, py: 0, fitted: true }, undo: [], redo: [], dirty: false };
+  const t: STab = { key: uid(), savedId, origin: doc.origin, name, w: doc.w, h: doc.h, paper: doc.paper, layers, active: layers.some((l) => l.id === doc.active) ? doc.active : layers[layers.length - 1]!.id, sel: null, view: { zoom: 1, px: 0, py: 0, fitted: true }, undo: [], redo: [], dirty: false };
+  const m = new Map<string, string>(); for (const d of doc.layers) { const l = layers.find((x) => x.id === d.id); if (l && files[d.file]) m.set(d.file, stampOf(l.canvas)); if (l?.ai?.mask && d.ai?.maskFile) m.set(d.ai.maskFile, stampOf(l.ai.mask)); } wrote.set(t, m);
   S.tabs.push(t); S.active = t.key; emit(); undoChanged();
   return t;
 }

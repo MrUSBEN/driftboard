@@ -1,4 +1,7 @@
-import { areaNow, closeArea, openEditArea, setActiveArea, useAreas } from '../editArea/open.ts';
+import { docOf, docOfRecord, imageOf, openEdit, restoreOpen, saveAndClose, takePending, worthSaving, type EditReq } from './docs.ts';
+import { AiPanel } from './AiPanel.tsx';
+import { aiRunning, catchUp, layerOf, plainLayer } from './ai.ts';
+import { invertSel, selBounds } from './selection.ts';
 import { setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
 /* Sketch tab: the workspace. Header with sketch tabs (New, Add), tools and library button on the left, canvas in the middle,
@@ -7,7 +10,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { api, assetUrl, C } from '../shared.tsx';
 import { useContext } from 'react';
 import { Icon, type IconName } from '../ui/Icon.tsx';
-import { Button, IconButton, Spinner, Toggle } from '../ui/ui.tsx';
+import { Button, IconButton, Seg, Spinner, Toggle } from '../ui/ui.tsx';
 import { AddSource, usePick } from '../AddSource.tsx';
 import { ContextMenu, type MenuItem } from '../CanvasMenu.tsx';
 import { askText, askUser } from '../Ask.tsx';
@@ -16,29 +19,27 @@ import { SketchCanvas, applyCrop, fitView, usePointer, useViewRev, zoomTo, type 
 import { SketchLayers } from './SketchLayers.tsx';
 import { SketchLibrary } from './SketchLibrary.tsx';
 import { CanvasSizeDialog, ColorPopover, NewSketchDialog, pickScreenColor } from './SketchDialogs.tsx';
-import { DEFAULT_OPTS, PALETTE, TOOL_INFO, isShape, loadOpts, saveOpts, type Opts, type Tool } from './opts.ts';
-import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, deleteSelectionPixels, duplicateLayer, flatten, g2, layerToCutout, loadImage, mergeDown, mkCanvas, moveLayer, moveLayerBy, canvasB64, newTab, polyBounds, rectPoly, redoTab, removeLayer, renameTab, requestDraw, resetAll, selectTab, selectionToCutout, selectionToLayer, setLayerProp, setSelection, undoTab, uniqueName, useSketches, fitToDoc, type SLayer, type STab, type TextData } from './model.ts';
+import { DEFAULT_OPTS, PALETTE, TOOL_INFO, isSel, isShape, loadOpts, saveOpts, type Opts, type Tool } from './opts.ts';
+import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, emit, store, deleteSelectionPixels, duplicateLayer, flatten, g2, layerToCutout, loadImage, mergeDown, mkCanvas, moveLayer, moveLayerBy, canvasB64, newTab, polyBounds, rectPoly, redoTab, removeLayer, renameTab, requestDraw, resetAll, selectTab, selectionToCutout, selectionToLayer, setLayerProp, setSelection, undoTab, uniqueName, useSketches, fitToDoc, type SLayer, type STab, type TextData } from './model.ts';
 import { FONTS, applyTextLayer } from './fill.ts';
 import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, patchEntries, saveTab, sketchFlat, lib, uniqueEntryName, type LibEntry } from './library.ts';
 
-/* pictures asked for from elsewhere (canvas / Library menus): "Sketch on this" */
-let pendingAssets: string[] = [];
-export function sketchOnAssets(ids: string[]) { pendingAssets = ids; window.dispatchEvent(new CustomEvent('driftboard-open-panel', { detail: 'sketch' })); window.dispatchEvent(new Event('driftboard-sketch-pending')); }
-let loadedFor: string | null = null;
-
 const TOOLS: { group: string; items: Tool[] }[] = [
-  { group: 'Select', items: ['select', 'lasso', 'move', 'transform'] },
+  { group: 'Select', items: ['select', 'ellsel', 'lasso', 'selbrush', 'move', 'transform'] },
   { group: 'Draw', items: ['brush', 'eraser', 'fill', 'picker'] },
   { group: 'Shapes', items: ['line', 'rect', 'ellipse', 'triangle', 'text'] },
   { group: 'Canvas', items: ['crop'] },
 ];
-const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', lasso: 'lasso', move: 'move', transform: 'resize', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
+const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', ellsel: 'ellsel', lasso: 'lasso', selbrush: 'selbrush', move: 'move', transform: 'resize', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
 
 export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void; onLeave: () => void }) {
   const S = useSketches(); const { assets, story } = useContext(C);
-  const A = useAreas(), area = A.list.find((s) => s.key === A.active) ?? null;   // an Edit area tab is shown instead of a sketch
-  const tab = area ? null : activeTab();
-  const lastSk = useRef(S.active); useEffect(() => { if (lastSk.current !== S.active) { lastSk.current = S.active; setActiveArea(null); } }, [S.active]);   // a sketch was opened or chosen
+  const tab = activeTab();
+  const [side, setSideS] = useState<'layers' | 'ai'>(() => { try { return localStorage.getItem('driftboard.edit.side') === 'ai' ? 'ai' : 'layers'; } catch { return 'layers'; } });
+  const setSide = (v: 'layers' | 'ai') => { setSideS(v); try { localStorage.setItem('driftboard.edit.side', v); } catch { /* ignore */ } };
+  const [fresh, setFresh] = useState<string | null>(null);   // "New edit" was pressed while this AI layer is the active one
+  const aiLayer = tab && fresh !== tab.active ? layerOf(tab) : null;
+  useEffect(() => { if (tab) void catchUp(tab); }, [tab]);
   const [opts, setOptsS] = useState<Opts>(loadOpts);
   const toolRef = useRef<Tool>(opts.tool); toolRef.current = opts.tool;
   /* with the Text tool, changing font / size / colour / opacity restyles the selected text layer (it stays editable) */
@@ -59,13 +60,10 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   const picking = usePick();
   const root = useRef<HTMLElement>(null);
 
-  /* the library belongs to the project: reload it (and drop open sketches) when the project changes */
-  useEffect(() => { if (loadedFor !== projectDir) { if (loadedFor !== null) resetAll(); loadedFor = projectDir; } void loadLib(); }, [projectDir]);
-
   /* undo / redo for this area (Ctrl+Z under the pointer, and the top-bar button) */
   useEffect(() => registerUndo('sketch', {
-    undo: () => { const ar = areaNow(); if (ar) { ar.ctl?.step(-1); return; } const t = activeTab(); if (t) { undoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); }, redo: () => { const ar = areaNow(); if (ar) { ar.ctl?.step(1); return; } const t = activeTab(); if (t) { redoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); },
-    info: () => { const ar = areaNow(); if (ar) return { canUndo: !!ar.ctl?.canUndo(), canRedo: !!ar.ctl?.canRedo(), undo: 'Selection', redo: 'Selection' }; const t = activeTab(); return { canUndo: !!t?.undo.length, canRedo: !!t?.redo.length, undo: t?.undo[t.undo.length - 1]?.label, redo: t?.redo[t.redo.length - 1]?.label }; },
+    undo: () => { const t = activeTab(); if (t) { undoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); }, redo: () => { const t = activeTab(); if (t) { redoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); },
+    info: () => { const t = activeTab(); return { canUndo: !!t?.undo.length, canRedo: !!t?.redo.length, undo: t?.undo[t.undo.length - 1]?.label, redo: t?.redo[t.redo.length - 1]?.label }; },
   }), []);
   useEffect(() => { undoChanged(); }, [S.rev]);
 
@@ -73,31 +71,43 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   useEffect(() => { if (opts.tool === 'crop' && tab) setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h }); else setCrop(null); }, [opts.tool, tab?.key, tab?.w, tab?.h]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   /* ---------- pictures in ---------- */
-  const imageOf = async (assetId: string) => { const d = await api.assetData(assetId); if (!d) throw new Error('That picture could not be read.'); return loadImage(`data:${d.mime};base64,${d.b64}`); };
-  const nameOfAsset = (id: string) => { const a = assets.get(id); return story.meta[id]?.name || a?.original_name?.replace(/\.[^.]+$/, '') || 'Picture'; };
+  const nameOfAsset = (id: string) => { const a = assets.get(id); return story.meta[id]?.name || a?.original_name?.replace(/[.][^.]+$/, '') || 'Picture'; };
+  /** Pictures as layers of the open document; with none open they make one. */
   const addPictures = useCallback(async (ids: string[]) => {
-    try {
-      for (const id of ids) {
-        const img = await imageOf(id); const nm = nameOfAsset(id); const t = activeTab();
-        if (!t) { const c = mkCanvas(img.width, img.height); g2(c).drawImage(img, 0, 0); newTab({ name: uniqueName(nm), w: img.width, h: img.height, paper: null, canvas: c, layerName: nm }); }
-        else addPictureLayer(t, img, nm);
-      }
-      requestDraw();
-    } catch (e) { notify((e as Error).message); }
+    try { for (const id of ids) { const t = activeTab(); if (!t) await docOf(id, uniqueName(nameOfAsset(id))); else addPictureLayer(t, await imageOf(id), nameOfAsset(id)); } requestDraw(); } catch (e) { notify((e as Error).message); }
   }, [assets, story.meta]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { const f = () => { const ids = pendingAssets; pendingAssets = []; if (!ids.length) return; setActiveArea(null); void (async () => { if (!lib().ready) await loadLib(); const e = ids.length === 1 ? lib().items.find((x) => x.kind === 'sketch' && x.sent === ids[0] && !x.trashed) : undefined; if (e) await openFromLib(e); else await addPictures(ids); })(); }; f(); window.addEventListener('driftboard-sketch-pending', f); return () => window.removeEventListener('driftboard-sketch-pending', f); }, [addPictures]);
+  /** A picture to edit: its open or earlier document, or a new one. */
+  const openPicture = async (r: EditReq) => {
+    const id = r.ids[0]!, L = lib().items.filter((e) => e.kind === 'sketch' && !e.trashed);
+    const give = (t: STab | null | undefined) => { if (t && r.use) { t.use = r.use; emit(); } return t; };
+    if (r.ids.length > 1) { const t = await docOf(id, uniqueName(nameOfAsset(id))); for (const x of r.ids.slice(1)) addPictureLayer(t, await imageOf(x), nameOfAsset(x)); requestDraw(); return; }
+    const show = async (e: LibEntry) => { const have = store().tabs.find((t) => t.savedId === e.id); if (have) { selectTab(have.key); return have; } return openSketch(e); };
+    const sent = L.find((e) => e.sent === id); if (sent) return void give(await show(sent));
+    const old = store().tabs.find((t) => t.origin === id && !t.savedId); if (old) { selectTab(old.key); return void give(old); }
+    const was = L.filter((e) => e.origin === id).sort((a, b) => b.updated - a.updated)[0];
+    if (was) { const a = await askUser({ title: 'Continue the edit?', message: `There is an edit of this picture already (“${was.name}”).`, buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'new', label: 'Start a new one' }, { id: 'go', label: 'Continue it', kind: 'primary' }] }); if (a === 'go') return void give(await show(was)); if (a !== 'new') return; }
+    else { const t = await docOfRecord(id, uniqueName(nameOfAsset(id))); if (t) { setSide('ai'); return void give(t); } }
+    give(await docOf(id, uniqueName(nameOfAsset(id))));
+  };
+  const [opening, setOpening] = useState(false);
+  useEffect(() => {
+    let live = true;
+    const go = async () => { setOpening(true); try { await restoreOpen(); for (const r of takePending()) { try { await openPicture(r); } catch (e) { notify((e as Error).message); } } } finally { if (live) setOpening(false); emit(); } };
+    void go(); const f = () => void go(); window.addEventListener('driftboard-edit-open', f); return () => { live = false; window.removeEventListener('driftboard-edit-open', f); };
+  }, [projectDir, assets, story.meta]);   // eslint-disable-line react-hooks/exhaustive-deps
+  /** Files and Library pictures dropped here: layers of the open document, or a new one. */
+  const drop = async (e: React.DragEvent) => {
+    const id = e.dataTransfer.getData('application/x-driftboard-asset'), files = [...e.dataTransfer.files];
+    if (!id && !files.length) return; e.preventDefault();
+    if (id) { if (assets.get(id)?.kind === 'image') await addPictures([id]); return; }
+    try { const ids = await api.importPaths(files.map((f) => api.pathFor(f))); if (ids.length) await addPictures(ids); else notify('No picture among these files.'); } catch (x) { notify((x as Error).message); }
+  };
 
   /* ---------- tabs ---------- */
-  const save = async (t: STab) => { try { const e = await saveTab(t); notify(`Saved “${e.name}” to the sketch library`); } catch (err) { notify(`Could not save: ${(err as Error).message}`); } };
-  const close = async (t: STab) => {
-    if (t.dirty && (t.layers.length > 1 || t.savedId || t.undo.length)) {
-      const r = await askUser({ title: `Close “${t.name}”?`, message: 'It has changes that are not in the sketch library.', buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'discard', label: 'Close without saving', kind: 'danger' }, { id: 'save', label: 'Save and close', kind: 'primary' }] });
-      if (r === 'save') await save(t); else if (r !== 'discard') return;
-    }
-    closeTab(t.key);
-  };
+  const save = async (t: STab) => { try { const e = await saveTab(t); notify(`Saved “${e.name}” in the edit library`); } catch (err) { notify(`Could not save: ${(err as Error).message}`); } };
+  const close = async (t: STab) => { if (worthSaving(t)) { try { await saveAndClose(t); } catch (e) { const r = await askUser({ title: `Close “${t.name}”?`, message: `It could not be saved: ${(e as Error).message}`, buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'go', label: 'Close anyway', kind: 'danger' }] }); if (r === 'go') closeTab(t.key); } } else closeTab(t.key); };
   const rename = async (t: STab) => { const n = await askText('Rename sketch', 'Name', { value: t.name, ok: 'Rename' }); if (n?.trim()) { renameTab(t, n); if (t.savedId) void renameEntry(t.savedId, n); } };
-  const duplicate = (t: STab) => { const c = flatten(t, false); newTab({ name: uniqueName(`${t.name} copy`), w: t.w, h: t.h, paper: t.paper, canvas: undefined }); const n = activeTab()!; n.layers[0]!.canvas = c; n.layers[0]!.name = 'Copy'; requestDraw(); };
+  const duplicate = (t: STab) => { const c = flatten(t, false); newTab({ name: uniqueName(`${t.name} copy`), w: t.w, h: t.h, paper: t.paper, canvas: undefined }); const n = activeTab()!; n.origin = t.origin; n.layers[0]!.canvas = c; n.layers[0]!.name = 'Copy'; requestDraw(); };
   const sendToCanvas = async (t: STab) => {
     try {
       const e = await saveTab(t);   // kept in the sketch library too, so it can be changed later
@@ -106,13 +116,18 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
         const r = await askUser({ title: 'Send again?', message: `“${t.name}” was sent to the canvas before. Replace that picture, or send a new one beside it? A replaced picture goes to the Trash.`, buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'new', label: 'Send a new copy' }, { id: 'replace', label: 'Replace it', kind: 'primary' }] });
         if (r !== 'new' && r !== 'replace') return; if (r === 'replace') replace = e.sent;
       }
-      const r = await api.sketchToCanvas(await canvasB64(flatten(t)), t.name, replace); if (!r.ok) return notify(r.error);
+      const r = await api.sketchToCanvas(await canvasB64(flatten(t)), t.name, replace, t.origin); if (!r.ok) return notify(r.error);
       await patchEntries([e.id], { sent: r.assetId });
       notify(replace ? `“${t.name}” was replaced on the canvas` : `“${t.name}” is on the canvas and in the Library`);
     } catch (e) { notify((e as Error).message); }
   };
+  /** For the place the picture was opened from (an input): the flattened picture takes its place there. */
+  const useInPlace = async (t: STab) => {
+    if (!t.use) return;
+    try { if (worthSaving(t)) await saveTab(t); const r = await api.editAsset(await canvasB64(flatten(t)), t.name, t.origin); if (!r.ok) return notify(r.error); const u = t.use; delete t.use; u.done(r.assetId); notify('The picture is in its place'); if (u.from && u.from !== 'sketch') window.dispatchEvent(new CustomEvent('driftboard-open-panel', { detail: u.from })); else emit(); } catch (e) { notify((e as Error).message); }
+  };
   const tabMenu = (t: STab, x: number, y: number) => setMenu({ x, y, items: [
-    { label: 'Save to the sketch library', icon: 'export', hint: 'Ctrl+S', onClick: () => void save(t) },
+    { label: 'Save now', icon: 'export', hint: 'Ctrl+S', sub: 'It also saves by itself', onClick: () => void save(t) },
     { label: 'Rename…', icon: 'pencil', onClick: () => void rename(t) },
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicate(t) },
     { label: 'Send to the canvas', icon: 'views', sub: 'Also lands in the project Library', onClick: () => void sendToCanvas(t) },
@@ -131,19 +146,16 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
     { label: 'Cut to a new layer', icon: 'cutout', hint: 'Ctrl+X', recommended: true, onClick: () => cutToLayer(true) },
     { label: 'Copy to a new layer', icon: 'copy', hint: 'Ctrl+J', onClick: () => cutToLayer(false) },
     { label: 'Save as cutout…', icon: 'export', sub: 'Into the sketch library, reusable in any sketch', onClick: () => void saveCutoutOf(selectionToCutout(t), 'Cutout') },
-    { label: 'Edit this area with the model…', icon: 'wand', sub: 'Describe a change; only the selected part is redrawn, on a new layer', onClick: () => void editArea(t) },
+    { label: 'AI edit…', icon: 'wand', sub: 'Say what should change; only the selected part does, as its own layer', onClick: () => aiEdit() },
     { label: 'Delete the pixels', icon: 'trash', hint: 'Del', onClick: () => { deleteSelectionPixels(t); requestDraw(); } },
     { sep: true }, { label: 'Deselect', icon: 'x', hint: 'Ctrl+D', onClick: () => setSelection(t, null) },
   ] }); };
-  /** The visible sketch goes to the edit model; what it changes inside the selection comes back as a new layer. */
-  const editArea = async (t: STab) => {
-    const flat = flatten(t); const r = await api.areaCrop(await canvasB64(flat)); if (!r.ok) return notify(r.error);
-    void openEditArea({ assetId: r.assetId, poly: t.sel ?? undefined, onPatch: (c, x, y) => { if (!S.tabs.includes(t)) return false; selectTab(t.key); setActiveArea(null); addLayer(t, { name: 'Edit', canvas: c, x, y, label: 'Edit area' }); requestDraw(); notify('The edit is on a new layer'); return true; } });
-  };
+  const aiEdit = () => { const t = activeTab(); if (!t) return; setFresh(t.active); setSide('ai'); };
   const canvasMenu = (x: number, y: number) => { if (activeTab()) { setMenu(null); setPop({ x, y }); } };
   const layerMenu = (l: SLayer, x: number, y: number) => { const t = activeTab(); if (!t) return; const i = t.layers.indexOf(l); setMenu({ x, y, items: [
     { label: 'Rename', icon: 'pencil', hint: 'F2', onClick: () => void askText('Rename layer', 'Name', { value: l.name, ok: 'Rename' }).then((n) => { if (n?.trim()) setLayerProp(t, l.id, { name: n.trim() }, 'Rename layer'); }) },
     { label: l.visible ? 'Hide' : 'Show', icon: l.visible ? 'eyeoff' : 'eye', onClick: () => setLayerProp(t, l.id, { visible: !l.visible }, l.visible ? 'Hide layer' : 'Show layer') },
+    ...(l.ai ? [{ label: 'Change the AI edit…', icon: 'wand' as const, onClick: () => { t.active = l.id; setFresh(null); setSide('ai'); emit(); } }, { label: 'Make it a plain layer', icon: 'image' as const, sub: 'It can be painted on and erased, but not changed as an AI edit any more', onClick: () => plainLayer(t, l) }] : []),
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicateLayer(t, l.id) },
     { label: 'Merge down', icon: 'merge', disabled: i <= 0, onClick: () => mergeDown(t, l.id) },
     { header: 'Library' }, { label: 'Save layer as cutout…', icon: 'export', sub: 'Trimmed to what is drawn, kept in the sketch library', onClick: () => void saveCutoutOf(layerToCutout(l), l.name) },
@@ -169,7 +181,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null; if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      if (areaNow() || document.querySelector('.dscrim, .dmenu, .dpop')) return;
+      if (document.querySelector('.dscrim, .dmenu, .dpop')) return;
       const { opts: o, tab: t, crop: cr } = keyRef.current; const ctrl = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
       if (ctrl) {
         if (k === 's' && t) { e.preventDefault(); void save(t); }
@@ -177,6 +189,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
         else if (k === 'j' && t?.sel) { e.preventDefault(); cutToLayer(false); }
         else if (k === 'x' && t?.sel) { e.preventDefault(); cutToLayer(true); }
         else if (k === 'd' && t) { e.preventDefault(); if (t.sel) setSelection(t, null); }
+        else if (k === 'i' && t) { e.preventDefault(); setSelection(t, invertSel(t.w, t.h, t.sel)); }
         else if (k === 'a' && t) { e.preventDefault(); setSelection(t, rectPoly(0, 0, t.w, t.h)); }
         else if (k === '0' && t) { e.preventDefault(); fitView(t); }
         else if (k === '1' && t) { e.preventDefault(); zoomTo(t, 1); }
@@ -187,7 +200,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
       if (!t) return;
       if (k === '[' || k === ']') {
         e.preventDefault(); const dir = k === ']' ? 1 : -1; const f = (v: number) => Math.max(1, Math.min(500, v + dir * (v < 10 ? 1 : v < 50 ? 5 : 10)));
-        if (o.tool === 'eraser') setOpts({ eSize: f(o.eSize) }); else if (isShape(o.tool)) setOpts({ shapeW: f(o.shapeW) }); else setOpts({ size: f(o.size) }); return;
+        if (o.tool === 'eraser') setOpts({ eSize: f(o.eSize) }); else if (o.tool === 'selbrush') setOpts({ qSize: Math.max(2, Math.min(1500, Math.round(o.qSize * (dir > 0 ? 1.2 : 1 / 1.2)))) }); else if (isShape(o.tool)) setOpts({ shapeW: f(o.shapeW) }); else setOpts({ size: f(o.size) }); return;
       }
       if ((k === 'delete' || k === 'backspace') && t.sel) { e.preventDefault(); deleteSelectionPixels(t); requestDraw(); }
       else if (k === 'enter' && o.tool === 'crop' && cr) { e.preventDefault(); if (applyCrop(t, cr)) requestDraw(); }
@@ -200,68 +213,59 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
 
   /* ---------- render ---------- */
   return (
-    <section ref={root} className={'skWS' + (picking ? ' hidden' : '')} data-area="sketch" data-undo="sketch" aria-label="Sketch" onDragOver={(e) => e.preventDefault()}>
+    <section ref={root} className={'skWS' + (picking ? ' hidden' : '')} data-area="sketch" data-undo="sketch" aria-label="Edit" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void drop(e)}>
       <header className="skHead">
         <div className="skTabs" role="tablist" aria-label="Open sketches">
           {S.tabs.map((t) => (
-            <div key={t.key} role="tab" aria-selected={!area && t.key === S.active} tabIndex={0} className={'skTab' + (!area && t.key === S.active ? ' on' : '')} title={`${t.name} · ${t.w}×${t.h}. Double-click or right-click to rename and save.`}
-              onClick={() => { selectTab(t.key); setActiveArea(null); }} onDoubleClick={() => void rename(t)} onContextMenu={(e) => { e.preventDefault(); selectTab(t.key); setActiveArea(null); tabMenu(t, e.clientX, e.clientY); }} onAuxClick={(e) => { if (e.button === 1) void close(t); }}
+            <div key={t.key} role="tab" aria-selected={t.key === S.active} tabIndex={0} className={'skTab' + (t.key === S.active ? ' on' : '')} title={`${t.name} · ${t.w}×${t.h}. Double-click or right-click to rename and save.`}
+              onClick={() => selectTab(t.key)} onDoubleClick={() => void rename(t)} onContextMenu={(e) => { e.preventDefault(); selectTab(t.key); tabMenu(t, e.clientX, e.clientY); }} onAuxClick={(e) => { if (e.button === 1) void close(t); }}
               onKeyDown={(e) => { if (e.key === 'F2') void rename(t); }}>
-              <span className="skTn">{t.name}</span>{t.dirty && <i className="skDirty" title="Not saved to the sketch library" />}
+              {aiRunning(t) > 0 && <Spinner />}<span className="skTn">{t.name}</span>{t.dirty && worthSaving(t) && <i className="skDirty" title="Saving in a moment" />}
               <button type="button" className="skX" aria-label={`Close ${t.name}`} title="Close" onClick={(e) => { e.stopPropagation(); void close(t); }}><Icon name="x" size={11} /></button>
             </div>
           ))}
-          {A.list.map((s) => (
-            <div key={s.key} role="tab" aria-selected={s === area} tabIndex={0} className={'skTab' + (s === area ? ' on' : '')} title={`${s.title}. It goes on while you work elsewhere; closing it keeps it as a draft (Edit area… on the picture brings it back).`} onClick={() => setActiveArea(s.key)} onAuxClick={(e) => { if (e.button === 1) closeArea(s.key); }}>
-              {s.running ? <Spinner /> : <Icon name="wand" size={13} />}<span className="skTn">{s.title}</span>
-              <button type="button" className="skX" aria-label={`Close ${s.title}`} title="Close (kept as a draft)" onClick={(e) => { e.stopPropagation(); closeArea(s.key); }}><Icon name="x" size={11} /></button>
-            </div>
-          ))}
-          <Button size="sm" kind="quiet" icon="plus" title="A new empty sketch" onClick={() => setNewDlg(true)}>New</Button>
-          <AddSource kinds={['image']} selected={selectedAssets} onPick={(ids) => void addPictures(ids)} what="Add pictures to the sketch." label="Add" className="btn quiet sm" title="Add pictures as layers: from the canvas, the Library or your computer">
-            <Icon name="import" size="s" />Add
+          <Button size="sm" kind="quiet" icon="plus" title="A new blank page" onClick={() => setNewDlg(true)}>New</Button>
+          <AddSource kinds={['image']} selected={selectedAssets} onPick={(ids) => { for (const x of ids) openEdit([x]); }} what="Pick pictures to edit. Each opens in its own tab." label="Open a picture" className="btn quiet sm" title="Edit a picture: from the canvas, the Library or your computer. You can also drop pictures here."><Icon name="image" size="s" />Picture</AddSource>
+          <AddSource kinds={['image']} selected={selectedAssets} onPick={(ids) => void addPictures(ids)} what="Add pictures as layers." label="Add" className="btn quiet sm" title="Add pictures as layers: from the canvas, the Library or your computer">
+            <Icon name="layers" size="s" />Add layer
           </AddSource>
         </div>
         <span className="sp" />
         {tab && <>
           <Button size="sm" kind="quiet" icon="resize" title="Change the canvas size, any time" onClick={() => setSizeDlg(true)}>{tab.w} × {tab.h}</Button>
-          <Button size="sm" icon="export" title="Save to the sketch library (Ctrl+S)" onClick={() => void save(tab)}>Save</Button>
-          <Button size="sm" kind="primary" icon="views" title="Flatten, add to the project Library and place on the canvas" onClick={() => void sendToCanvas(tab)}>Send to canvas</Button>
+          {tab.use && <Button size="sm" kind="primary" icon="check" title="Put this picture where you opened it from" onClick={() => void useInPlace(tab)}>Use in place</Button>}
+          <Button size="sm" kind={tab.use ? undefined : 'primary'} icon="views" title="Flatten, add to the project Library and place on the canvas" onClick={() => void sendToCanvas(tab)}>Send to canvas</Button>
         </>}
-        <IconButton size="sm" icon="x" label="Leave the sketch tab (your sketches stay open)" onClick={onLeave} />
+        <IconButton size="sm" icon="x" label="Leave Edit (everything stays open)" onClick={onLeave} />
       </header>
-      {area ? <AreaMount key={area.key} el={area.el} /> : <div className="skMain">
+      <div className="skMain">
         <nav className="skTools" aria-label="Sketch tools">
           {TOOLS.map((g, gi) => <div key={g.group} className="skGroup">{gi > 0 && <span className="skSep" />}{g.items.map((t) => <button key={t} type="button" className={opts.tool === t ? 'on' : ''} aria-pressed={opts.tool === t} aria-label={TOOL_INFO[t].label} title={`${TOOL_INFO[t].label} (${TOOL_INFO[t].key})`} onClick={() => setOpts({ tool: t })} onContextMenu={(e) => { e.preventDefault(); setOpts({ tool: t }); const r = e.currentTarget.getBoundingClientRect(); setMenu(null); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={TOOL_ICON[t]} size={19} /></button>)}</div>)}
           <span className="sp" />
           <button type="button" className="skColor" aria-label="Colour" title="Colour" onClick={(e) => setColorAnchor(colorAnchor ? null : e.currentTarget)}><span style={{ background: opts.color }} /></button>
-          <button type="button" className={libOpen ? 'on' : ''} aria-pressed={libOpen} aria-label="Sketch library" title="Sketch library: rough sketches and cut-outs" onClick={() => setLibOpen(!libOpen)}><Icon name="library" size={19} /></button>
+          <button type="button" className={libOpen ? 'on' : ''} aria-pressed={libOpen} aria-label="Edit library" title="Edit library: everything you made here, and cut-outs" onClick={() => setLibOpen(!libOpen)}><Icon name="library" size={19} /></button>
         </nav>
         {colorAnchor && <ColorPopover anchor={colorAnchor} color={opts.color} recent={opts.recent} onPick={setColor} onClose={() => setColorAnchor(null)} />}
         {libOpen && <SketchLibrary onClose={() => setLibOpen(false)} onOpen={(e) => void openFromLib(e)} onInsert={(e) => void insertFromLib(e)} hasTab={!!tab} notify={notify} />}
         <div className="skCenter">
           {tab ? <SketchCanvas tab={tab} opts={opts} setColor={setColor} setOpts={setOpts} setSize={(erase, n) => setOpts(erase ? { eSize: n } : { size: n })} crop={crop} setCrop={setCrop} notify={notify} onMenu={(k, x, y) => (k === 'selection' ? selectionMenu(x, y) : canvasMenu(x, y))} />
-            : <div className="skEmpty"><Icon name="sketch" size={34} /><b>Sketch</b><span className="dim">Draw from scratch, or sketch over a picture. Rough sketches stay here, only what you send to the canvas lands in the project.</span>
-              <div className="row"><Button kind="primary" icon="plus" onClick={() => setNewDlg(true)}>New sketch</Button>
-                <AddSource kinds={['image']} selected={selectedAssets} onPick={(ids) => void addPictures(ids)} what="Pick a picture to sketch on." className="btn" label="Sketch on a picture"><Icon name="import" size="s" />Sketch on a picture</AddSource>
-                <Button icon="library" onClick={() => setLibOpen(true)}>Sketch library</Button></div></div>}
+            : <div className="skEmpty"><Icon name="sketch" size={34} /><b>Edit</b><span className="dim">{opening ? 'Opening…' : 'Draw on a blank page, or open a picture to paint on it, cut things out or change a part of it with AI. Everything saves by itself; only what you send to the canvas lands there.'}</span>
+              <div className="row"><Button kind="primary" icon="plus" onClick={() => setNewDlg(true)}>Blank page</Button>
+                <AddSource kinds={['image']} selected={selectedAssets} onPick={(ids) => { for (const x of ids) openEdit([x]); }} what="Pick pictures to edit. Each opens in its own tab." className="btn" label="Open a picture"><Icon name="image" size="s" />Open a picture</AddSource>
+                <Button icon="library" onClick={() => setLibOpen(true)}>Edit library</Button></div></div>}
         </div>
-        {tab && <SketchLayers tab={tab} onMenu={layerMenu} />}
-      </div>}
-      {!area && <ContextBar onEditArea={() => tab && void editArea(tab)} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} />}
-      {pop && !area && <OptionsPopup x={pop.x} y={pop.y} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} onSize={() => setSizeDlg(true)} onClose={() => setPop(null)} />}
+        {tab && <div className={'skSide' + (side === 'ai' ? ' ai' : '')}>
+          <div className="skSideT"><Seg size="sm" label="Panel" value={side} onChange={setSide} options={[{ value: 'layers', label: 'Layers', icon: 'layers' }, { value: 'ai', label: 'AI edit', icon: 'wand' }]} /></div>
+          {side === 'layers' ? <SketchLayers tab={tab} onMenu={layerMenu} onAi={(l) => { tab.active = l.id; setFresh(null); setSide('ai'); emit(); }} /> : <AiPanel key={tab.key + (aiLayer?.id ?? 'new')} tab={tab} layer={aiLayer} selected={selectedAssets} notify={notify} onNew={() => setFresh(tab.active)} pictureName={tab.name} />}
+        </div>}
+      </div>
+      {<ContextBar onEditArea={aiEdit} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} />}
+      {pop && <OptionsPopup x={pop.x} y={pop.y} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} onSize={() => setSizeDlg(true)} onClose={() => setPop(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {newDlg && <NewSketchDialog name={uniqueName('Sketch')} onClose={() => setNewDlg(false)} onCreate={(o) => { setNewDlg(false); newTab(o); }} />}
       {sizeDlg && tab && <CanvasSizeDialog tab={tab} onClose={() => { setSizeDlg(false); requestDraw(); }} />}
     </section>
   );
-}
-
-/** The place an Edit area's own element is shown in (moved, not made again, so it keeps everything). */
-function AreaMount({ el }: { el: HTMLElement }) {
-  const host = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { host.current!.append(el); return () => { el.remove(); }; }, [el]);
-  return <div ref={host} className="skArea" />;
 }
 
 /* ---------- right-click: the options of the current tool, where the pointer is ---------- */
@@ -295,6 +299,8 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
           <Num label="Hardness" value={t === 'brush' ? opts.hardness : opts.eHardness} min={0} max={100} unit="%" onChange={(n) => setOpts(t === 'brush' ? { hardness: n } : { eHardness: n })} />
           <Num label="Opacity" value={t === 'brush' ? opts.opacity : opts.eOpacity} min={1} max={100} unit="%" onChange={(n) => setOpts(t === 'brush' ? { opacity: n } : { eOpacity: n })} />
         </>}
+        {t === 'selbrush' && <Num label="Size" value={opts.qSize} min={2} max={1500} unit="px" onChange={(n) => setOpts({ qSize: n })} />}
+        {isSel(t) && <div className="skPopRow">{selSeg(opts, setOpts)}</div>}
         {isShape(t) && <>
           <Num label="Width" value={opts.shapeW} max={200} unit="px" onChange={(n) => setOpts({ shapeW: n })} />
           {t !== 'line' && <><div className="skPopRow"><label className="skOpt"><span>Fill</span><Toggle on={opts.fill} onChange={(v) => setOpts({ fill: v, stroke: v ? opts.stroke : true })} label="Fill the shape" /></label><label className="skOpt"><span>Outline</span><Toggle on={opts.stroke} onChange={(v) => setOpts({ stroke: v, fill: v ? opts.fill : true })} label="Draw the outline" /></label></div><Num label="Step" value={opts.step} min={1} max={200} unit="px" onChange={(n) => setOpts({ step: n })} /></>}
@@ -312,7 +318,7 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
           <div className="skPopRow"><Button size="sm" kind="primary" icon="check" onClick={done(() => { if (applyCrop(tab, crop)) requestDraw(); })}>Apply crop</Button><Button size="sm" kind="quiet" onClick={() => setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h })}>Reset</Button></div>
         </>}
         {t === 'transform' && <XfBar tab={tab} lock={opts.ratio} setLock={(v) => setOpts({ ratio: v })} />}
-        {(t === 'select' || t === 'lasso' || t === 'move' || t === 'picker') && !tab.sel && <span className="xs faint">{info.hint}</span>}
+        {(isSel(t) || t === 'move' || t === 'picker') && !tab.sel && <span className="xs faint">{info.hint}</span>}
       </div>
       {tab.sel && <div className="skPopS"><span className="xs faint">Selection</span><div className="skPopRow"><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={done(() => cutToLayer(true))}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={done(() => cutToLayer(false))}>Copy</Button></div><div className="skPopRow"><Button size="sm" icon="export" onClick={done(saveSelCutout)}>Save as cutout</Button><Button size="sm" kind="quiet" title="Ctrl+D" onClick={done(() => setSelection(tab, null))}>Deselect</Button></div></div>}
       <div className="skPopF">
@@ -324,6 +330,9 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
     </div>
   );
 }
+
+/** New selection, add to it, take off it. */
+const selSeg = (o: Opts, set: (p: Partial<Opts>) => void) => <Seg size="sm" label="Selecting" value={o.selMode} onChange={(v) => set({ selMode: v })} options={[{ value: 'new', label: 'New' }, { value: 'add', label: 'Add', icon: 'plus' }, { value: 'sub', label: 'Remove', icon: 'minus' }]} />;
 
 /* ---------- the thin bar at the bottom: what the current tool can do, and where you are ---------- */
 function Num({ label, value, min = 1, max = 500, unit, onChange, slider = true }: { label: string; value: number; min?: number; max?: number; unit?: string; onChange: (n: number) => void; slider?: boolean }) {
@@ -346,7 +355,7 @@ function XfBar({ tab, lock, setLock }: { tab: STab; lock: boolean; setLock: (v: 
 function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, saveSelCutout }: { onEditArea: () => void; tab: STab | null; opts: Opts; setOpts: (p: Partial<Opts>) => void; setColor: (hex: string) => void; crop: Crop | null; setCrop: (c: Crop | null) => void; cutToLayer: (cut: boolean) => void; saveSelCutout: () => void }) {
   const p = usePointer(); useViewRev(); useSketches();
   const t = opts.tool; const info = TOOL_INFO[t];
-  const selB = tab?.sel ? polyBounds(tab.sel) : null;
+  const selB = tab?.sel ? selBounds(tab.sel) : null;
   const num = (k: keyof Crop) => (v: number) => crop && setCrop({ ...crop, [k]: Math.max(0, Math.round(v)) });
   return (
     <footer className="skBar" aria-label="Tool options">
@@ -369,8 +378,10 @@ function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, c
           <Button size="sm" kind="primary" icon="check" onClick={() => { if (applyCrop(tab, crop)) requestDraw(); }}>Apply</Button><Button size="sm" kind="quiet" onClick={() => setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h })}>Reset</Button>
         </>}
         {t === 'transform' && <XfBar tab={tab} lock={opts.ratio} setLock={(v) => setOpts({ ratio: v })} />}
-        {(t === 'select' || t === 'lasso') && (tab.sel && selB
-          ? <><Button size="sm" icon="wand" title="Describe a change; only the selected part is redrawn, on a new layer" onClick={onEditArea}>Edit area…</Button><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
+        {t === 'selbrush' && <Num label="Size" value={opts.qSize} min={2} max={1500} unit="px" onChange={(n) => setOpts({ qSize: n })} />}
+        {isSel(t) && selSeg(opts, setOpts)}
+        {isSel(t) && (tab.sel && selB
+          ? <><Button size="sm" icon="wand" title="Say what should change; only the selected part does, as its own layer" onClick={onEditArea}>AI edit…</Button><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
           : <span className="xs faint">Nothing selected</span>)}
         {t === 'fill' && <><Num label="Tolerance" value={opts.tol} min={0} max={128} onChange={(n) => setOpts({ tol: n })} /><Num label="Opacity" value={opts.opacity} min={1} max={100} unit="%" onChange={(n) => setOpts({ opacity: n })} /></>}
         {t === 'text' && <><label className="skOpt"><span>Font</span><select className="selc" style={{ width: 130, height: 26 }} value={opts.font} onChange={(e) => setOpts({ font: e.target.value })}>{FONTS.map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}</select></label>

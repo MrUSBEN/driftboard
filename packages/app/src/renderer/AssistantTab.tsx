@@ -5,7 +5,7 @@ import { assetName } from './Canvas.tsx';
 import { confirmUser } from './Ask.tsx';
 import { Button, Chip, Empty, Notice, Progress, Seg, Spinner, Tile } from './ui/ui.tsx';
 import { PromptText } from './Inspector.tsx';
-import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { activity } from './shared.tsx';
 import { C, api, thumbUrl, autoAssign, valuesOfDraft, imageSlots, type Draft, type Manifest } from './shared.tsx';
 import { SizeChooser, resolveSize, sizeInfo, useSizeChoice, withSize } from './size.tsx';
@@ -17,6 +17,14 @@ const ACTIONS: { id: string; label: string; hint: string }[] = [
   { id: 'dialogue-polish', label: 'Polish dialogue', hint: 'Make lines sound natural' },
 ];
 
+/** The unsent message, kept while the panel is closed (also when something changes it meanwhile). */
+const NO: string[] = [];
+const kept = new Map<string, unknown>(), keptSubs = new Set<() => void>();
+function useKept<T>(key: string, first: T): [T, (v: T | ((x: T) => T)) => void] {
+  const v = useSyncExternalStore((f) => { keptSubs.add(f); return () => { keptSubs.delete(f); }; }, () => (kept.has(key) ? kept.get(key) as T : first));
+  const set = useCallback((n: T | ((x: T) => T)) => { kept.set(key, typeof n === 'function' ? (n as (x: T) => T)(kept.has(key) ? kept.get(key) as T : first) : n); keptSubs.forEach((f) => f()); }, [key]);   // eslint-disable-line react-hooks/exhaustive-deps
+  return [v, set];
+}
 /** Pick the profile for what the assistant proposed, given how many pictures are attached. */
 export function profileFor(kind: Proposal['kind'], profiles: Manifest[], hasInputs: boolean): Manifest | undefined {
   const needs = (p: Manifest) => imageSlots(p).some((s) => s.type === 'image' && s.required);
@@ -40,12 +48,12 @@ export function promptOf(m: ChatMsg): string {
 export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m: string) => void; openDraft: (d: Draft) => void; selectedAssets: string[] }) {
   const { profiles, assets, film, story } = useContext(C);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
-  const [text, setText] = useState('');
+  const [text, setText] = useKept('text', '');
   const [action, setAction] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [cleaning, setCleaning] = useState(false);
-  const [attach, setAttach] = useState<string[]>([]);
+  const [attach0, setAttach] = useKept<string[]>('attach', NO); const attach = attach0.filter((id) => assets.get(id));
   const [size, setSize] = useSizeChoice('chat');
   const end = useRef<HTMLDivElement>(null);
 
@@ -138,7 +146,7 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
       <div className="pf">
         {err && <Notice tone="bad"><span>{err}</span><span>Check that the LLM server is running (top bar), then send again.</span></Notice>}
         <Seg label="Mode" value={action} onChange={setAction} options={ACTIONS.map((x) => ({ value: x.id, label: x.label, title: x.hint }))} />
-        {attach.length > 0 && <div className="row wrap">{attach.map((id) => <Tile key={id} src={thumbUrl(id)} onRemove={() => setAttach(attach.filter((x) => x !== id))} removeLabel="Remove this attachment"><PrepInput id={id} selected={selectedAssets} onReplace={(n) => setAttach(attach.map((x) => (x === id ? n : x)))} /></Tile>)}</div>}
+        {attach.length > 0 && <div className="row wrap">{attach.map((id) => <Tile key={id} src={thumbUrl(id)} onRemove={() => setAttach(attach.filter((x) => x !== id))} removeLabel="Remove this attachment"><PrepInput id={id} selected={selectedAssets} onReplace={(n) => setAttach((l) => l.map((x) => (x === id ? n : x)))} /></Tile>)}</div>}
         <MentionBox live place="message" rows={3} value={text} onSave={setText} onCtrlEnter={() => void send()} placeholder="Message… (Ctrl+Enter sends). Type @ to point at an attached picture."
           known={Object.fromEntries(attach.map((id) => [id, { asset: id, label: nameOfPic(id) }]))}
           cands={[...attach.map((id, k) => ({ id, asset: id, label: nameOfPic(id), n: k + 1, sub: 'Attached' })), ...selectedAssets.filter((id) => !attach.includes(id) && assets.get(id)?.kind === 'image').slice(0, 6).map((id) => ({ id: 'add-' + id, asset: id, label: nameOfPic(id), sub: 'Selected on the canvas', add: async () => { setAttach((x) => [...x, id].slice(0, 6)); return id; } }))]} />

@@ -1,7 +1,7 @@
 /* Sketch tab: the Layers panel (right side). Opacity, show/hide, rename (double-click), reorder (drag), right-click menu. */
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from '../ui/Icon.tsx';
-import { IconButton } from '../ui/ui.tsx';
+import { IconButton, Spinner } from '../ui/ui.tsx';
 import { addLayer, activeLayer, commitOpacity, duplicateLayer, emit, mergeDown, moveLayer, removeLayer, requestDraw, setLayerProp, useSketches, type SLayer, type STab } from './model.ts';
 
 function Thumb({ tab, layer }: { tab: STab; layer: SLayer }) {
@@ -16,7 +16,7 @@ function Thumb({ tab, layer }: { tab: STab; layer: SLayer }) {
   return <canvas ref={ref} width={40} height={40} className="skThumb" aria-hidden="true" />;
 }
 
-export function SketchLayers({ tab, onMenu }: { tab: STab; onMenu: (l: SLayer, x: number, y: number) => void }) {
+export function SketchLayers({ tab, onMenu, onAi }: { tab: STab; onAi: (l: SLayer) => void; onMenu: (l: SLayer, x: number, y: number) => void }) {
   useSketches();
   const [, force] = useState(0);
   const [editing, setEditing] = useState<string | null>(null);
@@ -55,6 +55,7 @@ export function SketchLayers({ tab, onMenu }: { tab: STab; onMenu: (l: SLayer, x
                   onBlur={(e) => { const n = e.target.value.trim(); setEditing(null); if (n && n !== l.name) setLayerProp(tab, l.id, { name: n }, 'Rename layer'); }}
                   onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); if (e.key === 'Escape') { setEditing(null); } }} />
               : <span className="skName" title="Double-click to rename" onDoubleClick={() => setEditing(l.id)}>{l.name}{l.opacity < 1 && <em className="mono xs faint"> {Math.round(l.opacity * 100)}%</em>}</span>}
+            {l.ai && <button type="button" className="skAi" title="Change this AI edit" onClick={(e) => { e.stopPropagation(); onAi(l); }}>{l.ai.results.some((r) => r.state === 'queued' || r.state === 'running') ? <Spinner /> : 'AI'}</button>}
           </div>
         ))}
       </div>

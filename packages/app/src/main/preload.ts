@@ -26,8 +26,8 @@ const api: AppApi = {
   directorSetTarget: call('directorSetTarget'), directorUpdate: call('directorUpdate'), directorRun: call('directorRun'), directorCancel: call('directorCancel'),
   scriptView: call('scriptView'), scriptPlan: call('scriptPlan'), scriptUpdate: call('scriptUpdate'), scriptCancel: call('scriptCancel'), scriptClear: call('scriptClear'), scriptAdd: call('scriptAdd'), scriptPicture: call('scriptPicture'), scriptMake: call('scriptMake'), onScript: sub('script'),
   directorAccept: call('directorAccept'), directorImportFile: call('directorImportFile'), onDirectorProgress: sub('directorProgress'),
-  sketchSave: call('sketchSave'), sketchLoad: call('sketchLoad'), sketchRemove: call('sketchRemove'), sketchToCanvas: call('sketchToCanvas'), assetData: call('assetData'),
-  areaCrop: call('areaCrop'), areaSave: call('areaSave'), areaRecord: call('areaRecord'),
+  sketchSave: call('sketchSave'), sketchLoad: call('sketchLoad'), sketchRemove: call('sketchRemove'), sketchToCanvas: call('sketchToCanvas'), editAsset: call('editAsset'), importPaths: call('importPaths'), partsPurge: call('partsPurge'), assetData: call('assetData'),
+  areaCrop: call('areaCrop'), areaRecord: call('areaRecord'),
   workflowPick: call('workflowPick'), workflowFile: call('workflowFile'), workflowText: call('workflowText'), workflowComfyList: call('workflowComfyList'), workflowComfy: call('workflowComfy'), workflowOpen: call('workflowOpen'), workflowSave: call('workflowSave'), workflowDelete: call('workflowDelete'),
   onJob: sub('job'), onProgress: sub('progress'), onBoard: sub('board'),
 } as AppApi;

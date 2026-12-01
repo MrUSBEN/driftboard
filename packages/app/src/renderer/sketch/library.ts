@@ -2,10 +2,10 @@
    (only what is sent to the canvas becomes a project picture). Same organising tools as the Library: folders, tags, rename, trash. */
 import { useSyncExternalStore } from 'react';
 import { api } from '../shared.tsx';
-import { canvasB64, canvasFromB64, closeTab, emit as emitDocs, filesToTab, flatten, tabToFiles, thumbOf, uid, type STab } from './model.ts';
+import { canvasB64, canvasFromB64, closeTab, emit as emitDocs, filesToTab, flatten, forgetWritten, store, tabToFiles, thumbOf, uid, type STab } from './model.ts';
 
 export type LibKind = 'sketch' | 'cutout';
-export interface LibEntry { id: string; kind: LibKind; name: string; folder?: string; tags?: string[]; note?: string; trashed?: boolean; created: number; updated: number; w: number; h: number; layers?: number; /** the picture it became on the canvas (the last time it was sent) */ sent?: string }
+export interface LibEntry { id: string; kind: LibKind; name: string; folder?: string; tags?: string[]; note?: string; trashed?: boolean; created: number; updated: number; w: number; h: number; layers?: number; /** the project picture it was started from */ origin?: string; /** the picture it became on the canvas (the last time it was sent) */ sent?: string }
 interface Lib { items: LibEntry[]; folders: string[]; thumbs: Record<string, string>; ready: boolean; rev: number }
 const L: Lib = { items: [], folders: [], thumbs: {}, ready: false, rev: 0 };
 const subs = new Set<() => void>();
@@ -13,6 +13,7 @@ const emit = () => { L.rev++; subs.forEach((f) => f()); };
 export function useSketchLib(): Lib { useSyncExternalStore((f) => { subs.add(f); return () => { subs.delete(f); }; }, () => L.rev); return L; }
 export const lib = () => L;
 
+export function resetLib() { L.items = []; L.folders = []; L.thumbs = {}; L.ready = false; emit(); }
 export async function loadLib() {
   try {
     const raw = await api.blobGet('sketch_lib'); const d = raw ? JSON.parse(raw) as { items?: LibEntry[]; folders?: string[] } : {};
@@ -26,14 +27,18 @@ const persist = () => { emit(); chain = chain.then(async () => { await api.blobS
 const get = (id: string) => L.items.find((e) => e.id === id);
 
 /** Save an open sketch as a rough sketch (new, or over the one it came from). */
-export async function saveTab(t: STab, folder?: string): Promise<LibEntry> {
-  const files = await tabToFiles(t);
-  const id = t.savedId ?? uid(); await api.sketchSave(id, files);
+const busy = new WeakMap<STab, Promise<unknown>>();
+export function saveTab(t: STab, folder?: string): Promise<LibEntry> { const p = (busy.get(t) ?? Promise.resolve()).catch(() => {}).then(() => writeTab(t, folder)); busy.set(t, p); return p; }
+async function writeTab(t: STab, folder?: string): Promise<LibEntry> {
+  if (!L.ready) await loadLib();
+  t.dirty = false;   // what changes while it is written makes it dirty again
+  let out: Awaited<ReturnType<typeof tabToFiles>>; try { out = await tabToFiles(t); } catch (e) { t.dirty = true; throw e; }
+  const id = t.savedId ?? uid(); try { await api.sketchSave(id, out.files, out.all); } catch (e) { t.dirty = true; throw e; } out.done();
   const now = Date.now(); let e = get(id);
-  if (e) Object.assign(e, { name: t.name, updated: now, w: t.w, h: t.h, layers: t.layers.length, trashed: false });
-  else { e = { id, kind: 'sketch', name: t.name, folder, created: now, updated: now, w: t.w, h: t.h, layers: t.layers.length }; L.items.push(e); }
+  if (e) Object.assign(e, { name: t.name, updated: now, w: t.w, h: t.h, layers: t.layers.length, origin: t.origin, trashed: false });
+  else { e = { id, kind: 'sketch', name: t.name, folder, created: now, updated: now, w: t.w, h: t.h, layers: t.layers.length, origin: t.origin }; L.items.push(e); }
   L.thumbs[id] = thumbOf(flatten(t));
-  t.savedId = id; t.dirty = false; emitDocs();
+  t.savedId = id; emitDocs();
   await persist(); return e;
 }
 export async function saveCutout(c: HTMLCanvasElement, name: string, folder?: string): Promise<LibEntry> {
@@ -55,7 +60,11 @@ export const trashEntries = (ids: string[], on: boolean) => patchEntries(ids, { 
 export function tagEntries(ids: string[], tags: string[]) { for (const id of ids) { const e = get(id); if (e) e.tags = [...new Set([...(e.tags ?? []), ...tags])]; } return persist(); }
 export function moveEntries(ids: string[], folder: string) { const f = clean(folder); if (f) addFolder(f, false); return patchEntries(ids, { folder: f || undefined }); }
 export async function purgeEntries(ids: string[]) {
-  await api.sketchRemove(ids); L.items = L.items.filter((e) => !ids.includes(e.id)); for (const id of ids) delete L.thumbs[id]; return persist();
+  // the raw results and cut-outs of its AI edits go too, unless something else uses them
+  const parts = new Set<string>();
+  for (const id of ids) try { const raw = (await api.sketchLoad(id))['doc.json']; if (!raw) continue; const d = JSON.parse(decodeURIComponent(escape(atob(raw)))) as { layers: { ai?: { results: { asset?: string; source: string }[] } }[] }; for (const l of d.layers) for (const r of l.ai?.results ?? []) { if (r.asset) parts.add(r.asset); parts.add(r.source); } } catch { /* no AI edits */ }
+  for (const t of store().tabs) if (t.savedId && ids.includes(t.savedId)) { t.savedId = null; t.dirty = true; forgetWritten(t); }   // still open: saved again as its own
+  await api.sketchRemove(ids); if (parts.size) await api.partsPurge([...parts]); L.items = L.items.filter((e) => !ids.includes(e.id)); for (const id of ids) delete L.thumbs[id]; return persist();
 }
 const clean = (f: string) => f.split('/').map((s) => s.trim()).filter(Boolean).join('/');
 export function addFolder(path: string, save = true) { const f = clean(path); if (!f) return; const parts = f.split('/'); for (let i = 1; i <= parts.length; i++) { const p = parts.slice(0, i).join('/'); if (!L.folders.includes(p)) L.folders.push(p); } if (save) void persist(); }

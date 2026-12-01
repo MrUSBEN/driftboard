@@ -80,8 +80,7 @@ Models are described by small **profiles** (a ComfyUI workflow plus a manifest),
 - An Assistant chat that can see pictures you attach and proposes generations you can run with one click.
 
 **Edit and export**
-- **Edit area:** select a part of any picture and describe the change; everything outside the selection stays exactly as it was.
-- **Sketch:** layers, brushes, shapes, text, cut-outs; scale and rotate; sketch over any picture.
+- **Edit:** layers, brushes, shapes, text, cut-outs, and AI edits of a selected part that stay editable. Everything outside the selection stays exactly as it was.
 - Timeline with ripple editing, split, trim, speed, linked audio, a clip menu (regenerate, replace, continue, bridge into a gap), zoom and full-screen preview.
 - Export with quality, resolution, frame rate and audio settings.
 - Crop, trim, resize and upscale on the canvas; nothing is ever overwritten (every edit is a new copy).
@@ -195,15 +194,14 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 <summary><b>0.3.0</b> (1 Dec 2026): Edit area, your own workflows, Script panel, LoRAs, Sketch</summary>
 
 - **Your own ComfyUI workflows:** *Settings › ComfyUI › Add a ComfyUI workflow…* takes a JSON (both formats), a picture or clip ComfyUI made, one of ComfyUI's saved workflows, or a paste. It finds the prompt, size, pictures, seed, models and LoRA place; you tick, name and order what the form shows. Built-in workflows can be copied and changed.
-- **Edit area:** paint over a part of a picture, say what should change, and only that part changes: the model edits the whole picture, the app lines the result up, fits its colours and blends it in. From the canvas, Library, viewer, inputs and Sketch (there as a new layer). It is a tab of the Sketch workspace with the model's full form: it keeps running while you work elsewhere, and a closed one comes back as a draft.
+- **Edit** (was Sketch): one workspace for pictures, with layers. Draw and paint, cut out, scale and rotate, text, and **AI edit**: select a part (box, ellipse, freehand, brush; add and remove), say what should change, and only that changes, as a layer of its own that stays editable (prompt, references, results, how it blends in). Everything saves by itself in the edit library; only *Send to canvas* (or *Use in place*) puts the finished picture somewhere.
 - **Story › Script:** paste a script; the LLM plans the shots, you tick the ones that become cards, and pictures of its characters and places go to the shelf. The old **Auto** panel is off unless switched on in *Settings › Appearance*.
 - **LoRA cards** for every model, with strength, on/off and saved defaults.
 - **Inputs:** one References strip; one picture means first frame, two or more mean reference video; inputs stay when the model changes; **@** works in every prompt box; every Continue shows the last frame to enhance, pin or mention.
 - **Sizes:** draft to 10 MP choices, rounding to 8/16/32/64; Enhance and Prepare work at the size you choose.
 - **Timeline:** clips go on whole with a mark where held frames end (no cut ends, no smoothing copies); proxy or full quality; no black frames; export cannot stick at 100 %, exports are listed in Activity; a zip of the source files in timeline order, with sound options.
-- **Continuity:** clip by clip, with measurements kept (no check on opening), values before and after each fix, a before/after line to drag, and separate controls for brightness, contrast, colour, warmth and tint; Undo works after reopening.
+- **Continuity:** clip by clip, with measurements kept; a view for every fix (light and colour, join, flash) with a before/after line, seek bars under both clips with their brightness and marks where something was found, values before and after, separate controls for brightness, contrast, colour, warmth and tint, and all versions of a clip to go back to.
 - **Canvas:** new results land beside what they came from, in grids; borders by kind, a glow on the newest, a *Latest* button; Show on canvas everywhere; full-screen controls; Alt shows a silent preview of any picture or clip.
-- **Sketch:** draw and paint with layers, text, selections, scale and rotate. Sending to the canvas saves the sketch; sending again can replace the picture.
 </details>
 
 <details>

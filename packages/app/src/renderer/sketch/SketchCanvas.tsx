@@ -1,9 +1,10 @@
 /* Sketch tab: the drawing surface. Two stacked canvases: the picture (layers, redrawn when pixels change) and an overlay
    (selection, crop frame, brush ring: redrawn on every pointer move). All tool input is handled here. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { activeLayer, emit, commitPixels, drawLayers, drawPaper, g2, inPoly, layerCtx, liftFloat, dropFloat, moveLayerBy, onDraw, polyBounds, polyPath, rectPoly, requestDraw, setCanvasGeometry, setSelection, snapOf, mkCanvas, type Pt, type STab, type Stage } from './model.ts';
+import { activeLayer, addLayer, emit, commitPixels, drawLayers, drawPaper, g2, inPoly, layerCtx, peekOf, liftFloat, dropFloat, moveLayerBy, onDraw, polyBounds, rectPoly, requestDraw, setCanvasGeometry, setSelection, snapOf, mkCanvas, type Pt, type STab, type Stage } from './model.ts';
 import { Stroke, drawShape, shapeBounds, shapeBox, snapAngle, lengthAngle, type ShapeKind } from './draw.ts';
-import { isShape, type Opts, type Tool } from './opts.ts';
+import { isSel, isShape, type Opts, type Tool } from './opts.ts';
+import { clipSel, combine, ellipseRing, inSel, maskOf, selOfMask, selPath, type Mask, type Sel } from './selection.ts';
 import { HANDLE_IDS, beginXf, cancelXf, corners, dragXf, finishXf, handleAt, rotHandle, sizeOf, targetOf, type HandleId, type Session, type Xf } from './transform.ts';
 import { applyTextLayer, bucketFill, createTextLayer, fontCss } from './fill.ts';
 
@@ -36,12 +37,13 @@ type Ix =
   | { mode: 'pan'; sx: number; sy: number; px: number; py: number }
   | { mode: 'stroke'; stroke: Stroke; start: Pt; erase: boolean; pen: boolean }
   | { mode: 'shape'; kind: ShapeKind; start: Pt; cur: Pt; shift: boolean; alt: boolean }
-  | { mode: 'marquee'; start: Pt; cur: Pt; shift: boolean; alt: boolean }
+  | { mode: 'marquee'; start: Pt; cur: Pt; shift: boolean; alt: boolean; round: boolean }
+  | { mode: 'mbrush'; m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement }
   | { mode: 'lasso'; pts: Pt[] }
   | { mode: 'float'; f: NonNullable<ReturnType<typeof liftFloat>>; start: Pt; dx: number; dy: number }
   | { mode: 'layer'; layerId: string; start: Pt; ox: number; oy: number; dx: number; dy: number }
   | { mode: 'pick' }
-  | { mode: 'resize'; sx: number; start: number; erase: boolean; at: Pt }
+  | { mode: 'resize'; sx: number; start: number; erase: boolean; sel?: boolean; at: Pt }
   | { mode: 'xf'; s: Session; h: HandleId; from: Pt }
   | { mode: 'crop'; kind: string; start: Pt; orig: Crop };
 
@@ -82,13 +84,16 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
   const drawDoc = () => {
     raf.current = 0; const c0 = cv.current; if (!c0) return; const { tab: t } = R.current;
     const dpr = window.devicePixelRatio || 1; const c = c0.getContext('2d')!;
+    if (Math.abs(c0.width - vp.w * dpr) > 1 || Math.abs(c0.height - vp.h * dpr) > 1) for (const k of [c0, ov.current]) if (k) { k.width = Math.max(1, Math.round(vp.w * dpr)); k.height = Math.max(1, Math.round(vp.h * dpr)); }   // moved to a screen with another scaling
     c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, c0.width, c0.height); c.setTransform(dpr, 0, 0, dpr, 0, 0);
-    const { zoom, px, py } = t.view; const W = t.w * zoom, H = t.h * zoom;
+    const { zoom, px, py } = t.view; const W = t.w * zoom, H = t.h * zoom; const s0 = ix.current;
     c.save(); c.shadowColor = 'rgba(0,0,0,.25)'; c.shadowBlur = 26; c.shadowOffsetY = 6; c.fillStyle = '#ececec'; c.fillRect(px, py, W, H); c.restore();
     c.save(); c.beginPath(); c.rect(px, py, W, H); c.clip();
     c.translate(px, py); c.fillStyle = checker(c); c.fillRect(0, 0, W, H);
     c.scale(zoom, zoom); c.imageSmoothingEnabled = zoom < 1.6; c.imageSmoothingQuality = 'high';
-    drawPaper(c, t); drawLayers(c, t, stageOf()); c.restore();
+    drawPaper(c, t); drawLayers(c, t, stageOf());
+    const pk = peekOf(); if (pk) c.drawImage(pk.canvas, pk.x, pk.y, pk.w, pk.h);
+    if (s0?.mode === 'mbrush') { c.globalAlpha = 0.5; c.drawImage(s0.veil, 0, 0, t.w, t.h); c.globalAlpha = 1; } c.restore();
     drawOverlay();
   };
   const schedule = () => { if (!raf.current) raf.current = requestAnimationFrame(drawDoc); };
@@ -99,10 +104,10 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     const o = ov.current; if (!o) return; const { tab: t, opts: op, crop: cr } = R.current; const dpr = window.devicePixelRatio || 1;
     const c = o.getContext('2d')!; c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, o.width, o.height); c.setTransform(dpr, 0, 0, dpr, 0, 0);
     const { zoom, px, py } = t.view; const S = (p: Pt): Pt => ({ x: p.x * zoom + px, y: p.y * zoom + py });
-    const ants = (pts: Pt[], dx = 0, dy = 0) => { c.save(); c.beginPath(); pts.forEach((p, i) => { const q = S({ x: p.x + dx, y: p.y + dy }); i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); }); c.closePath(); c.lineWidth = 1.5; c.setLineDash([]); c.strokeStyle = '#fff'; c.stroke(); c.setLineDash([5, 5]); c.strokeStyle = '#111'; c.stroke(); c.restore(); };
+    const ants = (s: Sel, dx = 0, dy = 0) => { c.save(); selPath(c, s.map((r) => r.map((p) => S({ x: p.x + dx, y: p.y + dy })))); c.lineWidth = 1.5; c.setLineDash([]); c.strokeStyle = '#fff'; c.stroke(); c.setLineDash([5, 5]); c.strokeStyle = '#111'; c.stroke(); c.restore(); };
     const s = ix.current;
-    if (t.sel && !(s?.mode === 'xf' && s.s.target.kind === 'selection')) ants(t.sel, s?.mode === 'float' ? s.dx : 0, s?.mode === 'float' ? s.dy : 0);
-    if (s?.mode === 'marquee') { const b = marquee(s, op); ants(rectPoly(b.x0, b.y0, b.x1, b.y1)); }
+    if (t.sel && s?.mode !== 'mbrush' && !(s?.mode === 'xf' && s.s.target.kind === 'selection')) ants(t.sel, s?.mode === 'float' ? s.dx : 0, s?.mode === 'float' ? s.dy : 0);
+    if (s?.mode === 'marquee') { const b = marquee(s, op); ants([s.round ? ellipseRing(b.x0, b.y0, b.x1, b.y1) : rectPoly(b.x0, b.y0, b.x1, b.y1)]); }
     if (s?.mode === 'lasso' && s.pts.length > 1) { c.save(); c.beginPath(); s.pts.forEach((p, i) => { const q = S(p); i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); }); c.lineWidth = 1.5; c.strokeStyle = '#fff'; c.stroke(); c.setLineDash([5, 5]); c.strokeStyle = '#111'; c.stroke(); c.restore(); }
     if (op.tool === 'transform') {
       const x: Xf | undefined = s?.mode === 'xf' ? s.s.now : targetOf(t)?.xf;
@@ -125,15 +130,15 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       c.restore();
     }
     if (s?.mode === 'resize') {
-      const v = s.erase ? op.eSize : op.size; const q = S(s.at); const bw = 190, bh = 30, bx = q.x - bw / 2, by = q.y + Math.max(24, (v * zoom) / 2 + 16);
+      const v = s.sel ? op.qSize : s.erase ? op.eSize : op.size; const q = S(s.at); const bw = 190, bh = 30, bx = q.x - bw / 2, by = q.y + Math.max(24, (v * zoom) / 2 + 16);
       c.save(); c.fillStyle = 'rgba(15,27,45,.88)'; c.beginPath(); c.roundRect(bx, by, bw, bh, 9); c.fill();
       c.fillStyle = 'rgba(255,255,255,.22)'; c.beginPath(); c.roundRect(bx + 10, by + 12, 110, 6, 3); c.fill();
       c.fillStyle = '#FF6B4A'; c.beginPath(); c.roundRect(bx + 10, by + 12, Math.max(6, (110 * Math.min(v, 300)) / 300), 6, 3); c.fill();
       c.fillStyle = '#fff'; c.font = '600 12px "JetBrains Mono Variable", monospace'; c.textBaseline = 'middle'; c.fillText(`${v} px`, bx + 130, by + 16); c.restore();
     }
     const hp = hover.current;
-    if (hp && (op.tool === 'brush' || op.tool === 'eraser' || s?.mode === 'resize') && !space.current && ix.current?.mode !== 'pan') {
-      const d = ((s?.mode === 'resize' ? s.erase : op.tool === 'eraser') ? op.eSize : op.size) * zoom; const q = S(hp);
+    if (hp && (op.tool === 'brush' || op.tool === 'eraser' || op.tool === 'selbrush' || s?.mode === 'resize') && !space.current && ix.current?.mode !== 'pan') {
+      const d = (op.tool === 'selbrush' ? op.qSize : (s?.mode === 'resize' ? s.erase : op.tool === 'eraser') ? op.eSize : op.size) * zoom; const q = S(hp);
       c.save(); c.lineWidth = 1; c.beginPath(); c.arc(q.x, q.y, Math.max(1.5, d / 2), 0, Math.PI * 2); c.strokeStyle = 'rgba(255,255,255,.95)'; c.stroke(); c.beginPath(); c.arc(q.x, q.y, Math.max(1.5, d / 2) + 1, 0, Math.PI * 2); c.strokeStyle = 'rgba(0,0,0,.55)'; c.stroke(); c.restore();
     }
   };
@@ -146,7 +151,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       for (const c of [cv.current, ov.current]) if (c) { c.width = Math.max(1, Math.round(r.width * dpr)); c.height = Math.max(1, Math.round(r.height * dpr)); }
       const t = R.current.tab; if (t.view.fitted) fitView(t); else schedule(); viewChanged();
     };
-    const ro = new ResizeObserver(apply); ro.observe(w); apply(); return () => ro.disconnect();
+    const ro = new ResizeObserver(apply); ro.observe(w); apply(); window.addEventListener('resize', apply); return () => { ro.disconnect(); window.removeEventListener('resize', apply); };
   }, []);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (tab.view.fitted) fitView(tab); else schedule(); }, [tab.key, tab.w, tab.h]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { schedule(); }, [tab.layers.length, tab.active]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -175,7 +180,9 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     if (e.button === 1 || space.current) { ix.current = { mode: 'pan', sx: e.clientX, sy: e.clientY, px: t.view.px, py: t.view.py }; return; }
     if (e.button !== 0) return;
     const p = toDoc(e); const tool: Tool = e.altKey && o.tool === 'brush' ? 'picker' : o.tool;
-    const l = activeLayer(t);
+    let l = activeLayer(t);
+    if (l.ai && tool === 'eraser') { R.current.notify('An AI edit is not erased by hand: change its selection in the AI edit panel, or make it a plain layer (right-click it).'); return; }
+    if (l.ai && (tool === 'brush' || tool === 'fill' || isShape(tool))) l = addLayer(t);   // the AI edit stays editable; what is drawn goes on its own layer above
     if ((tool === 'brush' || tool === 'eraser' || isShape(tool)) && !l.visible) { R.current.notify('The active layer is hidden. Show it first (eye in the Layers panel).'); return; }
     if (tool === 'picker') { ix.current = { mode: 'pick' }; const c = sample(p); if (c) R.current.setColor(c); return; }
     if (tool === 'fill') { if (bucketFill(t, p.x, p.y, o.tol, o.color, o.opacity / 100)) schedule(); return; }
@@ -197,9 +204,14 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       stroke.dab(p, w); ix.current = { mode: 'stroke', stroke, start, erase, pen }; schedule(); return;
     }
     if (isShape(tool)) { ix.current = { mode: 'shape', kind: tool as ShapeKind, start: p, cur: p, shift: e.shiftKey, alt: e.altKey }; return; }
-    if (tool === 'select' || tool === 'lasso') {
-      if (t.sel && inPoly(p, t.sel)) { const f = liftFloat(t); if (f) { ix.current = { mode: 'float', f, start: p, dx: 0, dy: 0 }; schedule(); return; } }
-      ix.current = tool === 'select' ? { mode: 'marquee', start: p, cur: p, shift: e.shiftKey, alt: e.altKey } : { mode: 'lasso', pts: [p] }; drawOverlay(); return;
+    if (tool === 'selbrush') {
+      if (e.shiftKey) { hover.current = p; ix.current = { mode: 'resize', sx: e.clientX, start: o.qSize, erase: false, sel: true, at: p }; drawOverlay(); return; }
+      const off = e.altKey || o.selMode === 'sub', m = maskOf(t.w, t.h, t.sel), veil = mkCanvas(m.c.width, m.c.height);
+      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil }; ix.current = s; mdab(s, p, o.qSize); schedule(); return;
+    }
+    if (tool === 'select' || tool === 'ellsel' || tool === 'lasso') {
+      if (o.selMode === 'new' && t.sel && inSel(p, t.sel)) { const f = liftFloat(t); if (f) { ix.current = { mode: 'float', f, start: p, dx: 0, dy: 0 }; schedule(); return; } }
+      ix.current = tool !== 'lasso' ? { mode: 'marquee', start: p, cur: p, shift: e.shiftKey, alt: e.altKey, round: tool === 'ellsel' } : { mode: 'lasso', pts: [p] }; drawOverlay(); return;
     }
     if (tool === 'transform') {
       const tg = targetOf(t); const h = tg ? hitXf(p, tg.xf, t.view.zoom) : null;
@@ -223,7 +235,8 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     if (!s) { const cr = R.current.crop; if (o.tool === 'crop' && cr && ov.current) ov.current.style.cursor = cursorFor(hitCrop(p, cr)); if (o.tool === 'transform' && ov.current) { const tg = targetOf(t); const h = tg ? hitXf(p, tg.xf, t.view.zoom) : null; ov.current.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h ? cursorFor(turned(h, tg!.xf)) : 'default'; } drawOverlay(); return; }
     if (s.mode === 'xf') { s.s.now = dragXf(s.s.start, s.h, s.from, p, { shift: e.shiftKey, alt: e.altKey, text: s.s.target.kind === 'text', keep: o.ratio }); const z = sizeOf(s.s.now); setPos(p.x, p.y, inside, `${Math.round(z.w)} × ${Math.round(z.h)}`); schedule(); return; }
     if (s.mode === 'pan') { t.view = { ...t.view, px: s.px + e.clientX - s.sx, py: s.py + e.clientY - s.sy, fitted: false }; schedule(); viewChanged(); return; }
-    if (s.mode === 'resize') { R.current.setSize(s.erase, Math.max(1, Math.min(300, Math.round(s.start + (e.clientX - s.sx) * 0.4)))); drawOverlay(); return; }
+    if (s.mode === 'resize') { if (s.sel) R.current.setOpts({ qSize: Math.max(2, Math.min(1500, Math.round(s.start + ((e.clientX - s.sx) * 0.8) / t.view.zoom))) }); else R.current.setSize(s.erase, Math.max(1, Math.min(300, Math.round(s.start + (e.clientX - s.sx) * 0.4)))); drawOverlay(); return; }
+    if (s.mode === 'mbrush') { for (const ev of (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? []) mdab(s, toDoc(ev), o.qSize); mdab(s, p, o.qSize); schedule(); drawOverlay(); return; }
     if (s.mode === 'pick') { const c = sample(p); if (c) R.current.setColor(c); return; }
     if (s.mode === 'stroke') {
       const evs = (e.nativeEvent as PointerEvent).getCoalescedEvents?.() ?? []; const list = evs.length ? evs : [e.nativeEvent as PointerEvent];
@@ -249,6 +262,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
   const up = (e: React.PointerEvent) => {
     const { tab: t, opts: o } = R.current; const s = ix.current; ix.current = null; if (!s) return;
     if (s.mode === 'resize') { drawOverlay(); return; }
+    if (s.mode === 'mbrush') { setSelection(t, selOfMask(s.m, t.w, t.h)); schedule(); drawOverlay(); return; }
     if (s.mode === 'xf') { if (e.type === 'pointercancel') cancelXf(t, s.s); else finishXf(t, s.s, s.h === 'rot' ? 'Rotate' : s.h === 'move' ? 'Move' : 'Resize'); schedule(); return; }
     try { (e.target as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already released */ }
     if (s.mode === 'stroke') {
@@ -256,7 +270,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
         const l = activeLayer(t); const x0 = Math.max(0, Math.floor(sk.x0)), y0 = Math.max(0, Math.floor(sk.y0)), x1 = Math.min(t.w, Math.ceil(sk.x1)), y1 = Math.min(t.h, Math.ceil(sk.y1));
         if (x1 > x0 && y1 > y0) {
           const before = snapOf(l); const c = layerCtx(l, { x0, y0, x1, y1 });
-          c.save(); if (t.sel) { polyPath(c, t.sel); c.clip(); } c.globalAlpha = (s.erase ? o.eOpacity : o.opacity) / 100; c.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
+          c.save(); if (t.sel) clipSel(c, t.sel); c.globalAlpha = (s.erase ? o.eOpacity : o.opacity) / 100; c.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
           c.drawImage(sk.buf, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0); c.restore();
           commitPixels(t, l.id, s.erase ? 'Erase' : 'Brush stroke', before);
         }
@@ -268,7 +282,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       if (Math.hypot(box.b.x - box.a.x, box.b.y - box.a.y) < 1) { schedule(); return; }
       const l = activeLayer(t); const bb = shapeBounds(box, o.shapeW); const r = { x0: Math.max(0, bb.x0), y0: Math.max(0, bb.y0), x1: Math.min(t.w, bb.x1), y1: Math.min(t.h, bb.y1) };
       if (r.x1 > r.x0 && r.y1 > r.y0) {
-        const before = snapOf(l); const c = layerCtx(l, r); c.save(); if (t.sel) { polyPath(c, t.sel); c.clip(); }
+        const before = snapOf(l); const c = layerCtx(l, r); c.save(); if (t.sel) clipSel(c, t.sel);
         drawShape(c, s.kind, box, { color: o.color, width: o.shapeW, fill: o.fill, stroke: o.stroke, alpha: o.opacity / 100 }); c.restore();
         commitPixels(t, l.id, `Draw ${s.kind === 'rect' ? 'rectangle' : s.kind}`, before);
       }
@@ -276,13 +290,13 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     }
     if (s.mode === 'marquee') {
       const b = marquee(s, o);
-      if (b.x1 - b.x0 < 2 || b.y1 - b.y0 < 2) { if (t.sel) setSelection(t, null); } else setSelection(t, rectPoly(b.x0, b.y0, b.x1, b.y1));
+      if (b.x1 - b.x0 < 2 || b.y1 - b.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else { const q = { x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(t.w, b.x1), y1: Math.min(t.h, b.y1) }; setSelection(t, combine(t.w, t.h, t.sel, [s.round ? ellipseRing(b.x0, b.y0, b.x1, b.y1).map((v) => clampP(v, t)) : q.x1 > q.x0 && q.y1 > q.y0 ? rectPoly(q.x0, q.y0, q.x1, q.y1) : rectPoly(b.x0, b.y0, b.x1, b.y1)], o.selMode)); }
       schedule(); drawOverlay(); return;
     }
     if (s.mode === 'lasso') {
       const pts = s.pts.map((p) => clampP(p, t));
       const bb = polyBounds(pts);
-      if (pts.length < 3 || bb.x1 - bb.x0 < 2 || bb.y1 - bb.y0 < 2) { if (t.sel) setSelection(t, null); } else setSelection(t, pts);
+      if (pts.length < 3 || bb.x1 - bb.x0 < 2 || bb.y1 - bb.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else setSelection(t, combine(t.w, t.h, t.sel, [pts], o.selMode));
       schedule(); drawOverlay(); return;
     }
     if (s.mode === 'float') { dropFloat(t, s.f, s.dx, s.dy); schedule(); return; }
@@ -295,7 +309,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
   useEffect(() => { const el = ov.current!; const stop = (e: WheelEvent) => e.preventDefault(); el.addEventListener('wheel', stop, { passive: false }); return () => el.removeEventListener('wheel', stop); }, []);
   const ctxMenu = (e: React.MouseEvent) => {
     e.preventDefault(); const { tab: t, opts: o } = R.current; const p = toDoc(e);
-    R.current.onMenu(t.sel && inPoly(p, t.sel) && (o.tool === 'select' || o.tool === 'lasso') ? 'selection' : 'canvas', e.clientX, e.clientY);
+    R.current.onMenu(t.sel && inSel(p, t.sel) && isSel(o.tool) ? 'selection' : 'canvas', e.clientX, e.clientY);
   };
   const cursor = space.current ? 'grab' : o2cursor(opts.tool);
   return (
@@ -310,6 +324,11 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     </div>
   );
 }
+/** A dab of the selection brush, in the mask and in the veil that shows it. */
+function mdab(s: { m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement }, p: Pt, size: number) {
+  const k = s.m.k, g = g2(s.m.c); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = s.off ? 'destination-out' : 'source-over'; g.strokeStyle = '#fff'; g.lineWidth = Math.max(1, size * k); g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(s.at.x * k, s.at.y * k); g.lineTo(p.x * k + 0.01, p.y * k); g.stroke(); s.at = p;
+  const v = g2(s.veil); v.globalCompositeOperation = 'copy'; v.drawImage(s.m.c, 0, 0); v.globalCompositeOperation = 'source-in'; v.fillStyle = '#FF6B4A'; v.fillRect(0, 0, s.veil.width, s.veil.height);
+}
 /** Which part of the resize frame a point is on. */
 function hitXf(p: Pt, x: Xf, zoom: number): HandleId | null {
   const near = (q: Pt, r: number) => Math.hypot(p.x - q.x, p.y - q.y) <= r / zoom;
@@ -319,7 +338,7 @@ function hitXf(p: Pt, x: Xf, zoom: number): HandleId | null {
 }
 /** The compass name a handle points to once the frame is turned (for the cursor). */
 function turned(h: HandleId, x: Xf): string { const list = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']; const i = list.indexOf(h); return i < 0 ? h : list[(((i + Math.round((x.rot * 180) / Math.PI / 45)) % 8) + 8) % 8]!; }
-const o2cursor = (t: Tool) => (t === 'brush' || t === 'eraser' ? 'none' : t === 'text' ? 'text' : t === 'move' ? 'move' : t === 'picker' ? 'copy' : 'crosshair');
+const o2cursor = (t: Tool) => (t === 'brush' || t === 'eraser' || t === 'selbrush' ? 'none' : t === 'text' ? 'text' : t === 'move' ? 'move' : t === 'picker' ? 'copy' : 'crosshair');
 const cursorFor = (h: string) => (h === 'move' ? 'move' : h === 'new' ? 'crosshair' : h === 'n' || h === 's' ? 'ns-resize' : h === 'e' || h === 'w' ? 'ew-resize' : h === 'nw' || h === 'se' ? 'nwse-resize' : 'nesw-resize');
 const lenAng = (a: Pt, b: Pt) => { const { len, ang } = lengthAngle(a, b); return `${Math.round(len)} px at ${Math.round(ang)}°`; };
 function marquee(s: { start: Pt; cur: Pt; shift: boolean; alt: boolean }, o: Opts) {

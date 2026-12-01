@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { align, alphaAt, blend, colourField, lumaAt, placeOf, rgbAt, signedDistance, spill } from '../src/renderer/editArea/blend.ts';
+import { align, alphaAt, blend, blendPatch, colourField, lumaAt, placeOf, rgbAt, signedDistance, spill } from '../src/renderer/editArea/blend.ts';
 
 const W = 480, H = 320;
 /** A picture with shapes and texture, as a function so it can be sampled anywhere. */
@@ -45,4 +45,12 @@ test('blend: outside identical, the new thing is there, colour fits, no seam', (
 test('nothing to line up by: a blank surround is not moved by the noise of the model', () => {
   const w = 200, h = 120, a = new Float32Array(w * h).fill(255), b = a.map((_, i) => 254 - ((i * 7919) % 13) / 6), wt = a.map(() => 1);
   assert.deepEqual(align(a, b, wt, w, h), { tx: 0, ty: 0, sx: 0, sy: 0 });
+});
+test('the patch laid over the original gives the blended picture', () => {
+  const lined = draw((x, y) => cast(disk(x, y) ? [235, 225, 90] : pic(x, y))), fw = 160, fh = 107, o = rgbAt(orig, W, H, fw, fh), e = rgbAt(lined, W, H, fw, fh);
+  const fsd = new Float32Array(fw * fh); for (let y = 0; y < fh; y++) for (let x = 0; x < fw; x++) fsd[y * fw + x] = sd[Math.min(mh - 1, Math.floor((y * mh) / fh)) * mw + Math.min(mw - 1, Math.floor((x * mw) / fw))]! / 3;
+  const field = colourField(o, e, fsd, fw, fh, 14), q = { W, H, sd, mw, mh, grow: 0, feather: 10, opacity: 1, match: 1, field, fw, fh }, want = blend({ orig, edit: lined, ...q }).out;
+  const p = blendPatch({ ...q, read: (x, y, w, h) => { const d = new Uint8ClampedArray(w * h * 4); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) for (let c = 0; c < 4; c++) d[(j * w + i) * 4 + c] = lined[((j + y) * W + i + x) * 4 + c]!; return d; } })!;
+  let max = 0; for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) { const k = (j * W + i) * 4, inside = i >= p.x && j >= p.y && i < p.x + p.w && j < p.y + p.h, s = ((j - p.y) * p.w + i - p.x) * 4, al = inside ? p.data[s + 3]! / 255 : 0; for (let c = 0; c < 3; c++) max = Math.max(max, Math.abs(orig[k + c]! * (1 - al) + (inside ? p.data[s + c]! : 0) * al - want[k + c]!)); }
+  assert.ok(max < 2.5, String(max)); assert.ok(p.w < W / 2);
 });

@@ -15,7 +15,8 @@
 .skX:hover { background:var(--s4); color:var(--text); }
 
 /* body */
-.skArea { flex:1; min-height:0; display:flex; } .eaMount { flex:1; min-width:0; display:flex; }
+.skSide { width:264px; flex:none; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line); background:var(--s1); } .skSide.ai { width:380px; } .skSideT { padding:9px 12px 4px; flex:none; } .skSide .skLayers { width:auto; flex:1; border-left:0; }
+.aiPanel { flex:1; min-height:0; overflow-y:auto; padding:8px 14px 14px; display:flex; flex-direction:column; gap:9px; } .skAi { flex:none; margin:0 2px 0 auto; padding:1px 7px; border:1px solid color-mix(in srgb, var(--select) 55%, transparent); border-radius:8px; background:var(--select-soft); color:var(--text); font-size:10.5px; font-weight:700; cursor:pointer; min-height:20px; }
 .skMain { flex:1; min-height:0; display:flex; position:relative; }
 .skTools { width:56px; flex:none; display:flex; flex-direction:column; align-items:center; gap:3px; padding:8px 0; border-right:1px solid var(--line); background:var(--s1); overflow-y:auto; scrollbar-width:none; }
 .skGroup { display:flex; flex-direction:column; align-items:center; gap:3px; width:100%; }

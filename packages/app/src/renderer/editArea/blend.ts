@@ -222,3 +222,22 @@ export function spill(orig: Float32Array, edit: Float32Array, field: Float32Arra
   for (let i = 0; i < n; i++) { if (sd[i]! <= grow || sd[i]! > grow + band) continue; all++; let d = 0; for (let c = 0; c < 3; c++) d = Math.max(d, Math.abs(orig[i * 3 + c]! - edit[i * 3 + c]! - field[i * 3 + c]!)); if (d > 28) hit++; }
   return all ? hit / all : 0;
 }
+
+/** Only what was selected, as a picture with a soft edge (RGBA): laid over the original it gives the same as `blend`. `read` gives the lined up edit's pixels of a part. */
+export function blendPatch(b: Omit<BlendIn, 'orig' | 'edit'> & { read: (x: number, y: number, w: number, h: number) => Uint8ClampedArray }): { x: number; y: number; w: number; h: number; data: Uint8ClampedArray } | null {
+  const kx = b.mw / b.W, ky = b.mh / b.H, qx = b.fw / b.W, qy = b.fh / b.H, lim = b.grow + b.feather + 3 / kx;
+  let mx0 = b.mw, my0 = b.mh, mx1 = -1, my1 = -1;
+  for (let y = 0; y < b.mh; y++) for (let x = 0; x < b.mw; x++) if (b.sd[y * b.mw + x]! <= lim) { if (x < mx0) mx0 = x; if (x > mx1) mx1 = x; if (y < my0) my0 = y; if (y > my1) my1 = y; }
+  if (mx1 < 0) return null;
+  const x0 = Math.max(0, Math.floor((mx0 - 1) / kx)), y0 = Math.max(0, Math.floor((my0 - 1) / ky)), x1 = Math.min(b.W, Math.ceil((mx1 + 2) / kx)), y1 = Math.min(b.H, Math.ceil((my1 + 2) / ky)), w = x1 - x0, h = y1 - y0;
+  const e = b.read(x0, y0, w, h), out = new Uint8ClampedArray(w * h * 4);
+  const g = (a: Float32Array, aw: number, ah: number, x: number, y: number, ch: number, st: number) => { x = Math.min(aw - 1, Math.max(0, x)); y = Math.min(ah - 1, Math.max(0, y)); const X0 = x | 0, Y0 = y | 0, X1 = Math.min(aw - 1, X0 + 1), Y1 = Math.min(ah - 1, Y0 + 1), fx = x - X0, fy = y - Y0; return (a[(Y0 * aw + X0) * st + ch]! * (1 - fx) + a[(Y0 * aw + X1) * st + ch]! * fx) * (1 - fy) + (a[(Y1 * aw + X0) * st + ch]! * (1 - fx) + a[(Y1 * aw + X1) * st + ch]! * fx) * fy; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const gx = (x + x0 + 0.5) * kx - 0.5, gy = (y + y0 + 0.5) * ky - 0.5;
+    const al = alphaAt(g(b.sd, b.mw, b.mh, gx, gy, 0, 1), b.grow, b.feather) * b.opacity; if (al <= 0.002) continue;
+    const i = (y * w + x) * 4, fx = (x + x0 + 0.5) * qx - 0.5, fy = (y + y0 + 0.5) * qy - 0.5;
+    for (let c = 0; c < 3; c++) out[i + c] = e[i + c]! + (b.field && b.match > 0 ? g(b.field, b.fw, b.fh, fx, fy, c, 3) * b.match : 0);
+    out[i + 3] = Math.round(al * 255);
+  }
+  return { x: x0, y: y0, w, h, data: out };
+}

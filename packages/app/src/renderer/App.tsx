@@ -22,7 +22,7 @@ import { installUndoRouter, registerUndo, undoChanged } from './undoRouter.ts';
 import { hit } from './keys.ts';
 import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
-import { EditAreaHost } from './editArea/EditArea.tsx';
+import { EditHost } from './sketch/docs.ts';
 import { WorkflowImportHost } from './WorkflowImport.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
@@ -254,7 +254,7 @@ export function App() {
       {settings && <SettingsSheet pane={settings} setPane={setSettings} onClose={() => setSettings(null)} notify={notify} />}
       <WorkflowImportHost notify={notify} />
       <AskHost />
-      {project && <EditAreaHost projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} />}
+      {project && <EditHost projectDir={project.dir} />}
       <ContinuityHost />
       {project && <MediaPeek showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} />}
       {project && <CommandPaletteHost {...paletteHost} />}

@@ -143,7 +143,7 @@ function LlmPill({ openSettings, notify }: { openSettings: (p?: SettingsPane) =>
 
 /* ---------- rail ---------- */
 const RAIL: { id: PanelId; icon: IconName; label: string; sub?: string }[] = [
-  { id: 'create', icon: 'create', label: 'Create' }, { id: 'story', icon: 'story', label: 'Story' }, { id: 'sketch', icon: 'sketch', label: 'Sketch' },
+  { id: 'create', icon: 'create', label: 'Create' }, { id: 'story', icon: 'story', label: 'Story' }, { id: 'sketch', icon: 'sketch', label: 'Edit' },
   { id: 'auto', icon: 'auto', label: 'Auto' },
   { id: 'assistant', icon: 'assistant', label: 'Assistant' }, { id: 'library', icon: 'library', label: 'Library' },
 ];
@@ -208,7 +208,7 @@ function hintsFor(area: Area): [string, string][] {
   switch (area) {
     case 'timeline': return [[bindOf('timeline.split'), 'split'], [bindOf('timeline.delete'), 'delete'], [bindOf('timeline.rippleDelete'), 'ripple delete'], [bindOf('timeline.play'), 'play'], ['Alt+click', 'one clip'], ['Ctrl+wheel', 'zoom']];
     case 'story': return [[bindOf('canvas.undo'), 'undo in Story'], ['Double-click', 'rename']];
-    case 'sketch': return [[bindOf('canvas.undo'), 'undo in Sketch'], ['Shift+drag', 'brush size'], ['Space+drag', 'pan'], ['Wheel', 'zoom'], ['[ ]', 'brush size']];
+    case 'sketch': return [[bindOf('canvas.undo'), 'undo in Edit'], ['Shift+drag', 'brush size'], ['Space+drag', 'pan'], ['Wheel', 'zoom'], ['[ ]', 'brush size']];
     case 'library': return [[bindOf('library.selectAll'), 'select all'], [bindOf('library.delete'), 'to Trash'], ['Drag', 'onto the canvas']];
     case 'viewer': return [[bindOf('preview.play'), 'play'], [bindOf('preview.prevFrame') + ' / ' + bindOf('preview.nextFrame'), 'frame'], [bindOf('preview.fullscreen'), 'full screen']];
     default: return [['Drag', 'pan'], ['Shift+drag', 'select'], ['Right-click', 'menu']];

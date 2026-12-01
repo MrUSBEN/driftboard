@@ -1095,13 +1095,15 @@ function register() {
   /* Sketch tab: sketches and cutouts live in <project>/sketches/<id>/ (layer PNGs + doc.json); the index is the blob "sketch_lib".
      Only a sketch the user sends to the canvas becomes a project asset. */
   const sketchDir = (id: string) => { if (!project || !/^[\w-]{1,64}$/.test(id)) throw new Error('Bad sketch id'); return path.join(project.dir, 'sketches', id); };
-  h('sketchSave', async (id: string, files: Record<string, string>) => {
+  /** `all`: every file the document has now (those not in `files` did not change). */
+  h('sketchSave', async (id: string, files: Record<string, string>, all?: string[]) => {
     const fsp = await import('node:fs/promises'); const dir = sketchDir(id);
     await fsp.mkdir(dir, { recursive: true });
-    const keep = new Set(Object.keys(files));
+    const keep = new Set([...Object.keys(files), ...(all ?? [])]);
     for (const f of keep) if (!/^[\w.-]{1,80}$/.test(f)) throw new Error('Bad file name');
+    // the document's list is written last, so a save that is cut off leaves the one before
+    for (const [f, b64] of Object.entries(files).sort((a, b) => Number(a[0] === 'doc.json') - Number(b[0] === 'doc.json'))) { const tmp = path.join(dir, f + '.tmp'); await fsp.writeFile(tmp, Buffer.from(b64, 'base64')); await fsp.rename(tmp, path.join(dir, f)); }
     for (const old of await fsp.readdir(dir)) if (!keep.has(old)) await fsp.rm(path.join(dir, old), { force: true });
-    for (const [f, b64] of Object.entries(files)) await fsp.writeFile(path.join(dir, f), Buffer.from(b64, 'base64'));
   });
   h('sketchLoad', async (id: string) => {
     const fsp = await import('node:fs/promises'); const dir = sketchDir(id); const out: Record<string, string> = {};
@@ -1116,12 +1118,40 @@ function register() {
     return { mime: ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png', b64: (await fsp.readFile(project.assets.pathFor(a))).toString('base64') };
   });
   /** `replace`: the picture this sketch became before; its places on the canvas get the new one and it goes to the Trash. */
-  h('sketchToCanvas', async (b64: string, name: string, replace?: string) => {
+  /** Pictures from files, into the Library only. */
+  h('importPaths', async (paths: string[]) => {
+    if (!project) return []; const ids: string[] = [];
+    for (const f of paths) { const i = await probe(f).catch(() => null); if (!i?.hasVideo || i.hasAudio || (i.durationMs ?? 0) > 200) continue; ids.push((await project.assets.importFile(f, { width: i.width, height: i.height })).id); }
+    send('board'); return ids;
+  });
+  /** A finished picture of the Edit workspace that is used in place (an input somewhere): in the Library, not on the canvas. */
+  h('editAsset', async (b64: string, name: string, origin?: string) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try {
+      const p = project, a = await p.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {}); await probeAsset(p, a.id);
+      if (origin && origin !== a.id && p.assets.get(origin) && !madeOnce(p, a.id)) p.jobs.recordDone('edit', [{ assetId: origin, role: 'source' }], [{ assetId: a.id, role: 'result' }], { op: 'editPicture' });
+      if (name && !p.story.meta(a.id).name) p.story.setMeta(a.id, { name }); send('board'); return { ok: true, assetId: a.id };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  /** Working parts of deleted edits: gone for good, unless something else uses them. */
+  h('partsPurge', async (ids: string[]) => {
+    if (!project) return 0; const p = project, want = new Set(ids), fsp = await import('node:fs/promises'); let n = 0;
+    for (const r of p.db.all<{ id: string }>(`SELECT id FROM jobs WHERE status IN ('done','failed','cancelled') AND (params LIKE '%"__area"%' OR params LIKE '%"areaCrop"%')`)) { const o = p.jobs.outputs(r.id); if (o.length && o.every((x) => want.has(x.assetId))) { for (const i of p.jobs.inputs(r.id)) if (p.db.get(`SELECT 1 AS x FROM job_outputs o JOIN jobs j ON j.id = o.job_id WHERE o.asset_id = ? AND j.params LIKE '%"areaCrop"%'`, i.assetId)) want.add(i.assetId); p.db.run('DELETE FROM jobs WHERE id = ?', r.id); } }
+    for (const r of p.db.all<{ id: string }>(`SELECT id FROM jobs WHERE params LIKE '%"areaCrop"%'`)) { const o = p.jobs.outputs(r.id); if (o.length && o.every((x) => want.has(x.assetId) && !p.db.get('SELECT 1 AS x FROM job_inputs WHERE asset_id = ?', x.assetId))) p.db.run('DELETE FROM jobs WHERE id = ?', r.id); }
+    for (const id of want) {
+      const a = p.assets.get(id); if (!a || p.board.items().some((i) => i.ref === id) || p.db.get('SELECT 1 AS x FROM job_inputs WHERE asset_id = ?', id) || p.db.get('SELECT 1 AS x FROM job_outputs WHERE asset_id = ?', id) || p.story.meta(id).name) continue;
+      if (![...p.assets.unreferenced()].some((x) => x.id === id)) continue;
+      await fsp.rm(p.assets.pathFor(a), { force: true }); p.db.run('DELETE FROM assets WHERE id = ?', id); n++;
+    }
+    send('board'); return n;
+  });
+  h('sketchToCanvas', async (b64: string, name: string, replace?: string, origin?: string) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     try {
       const a = await project.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {});
       await probeAsset(project, a.id);
-      if (!project.jobs.list().some((j) => j.kind === 'sketch' && project!.jobs.outputs(j.id).some((o) => o.assetId === a.id))) send('job', jobView(project.jobs.recordDone('sketch', [], [{ assetId: a.id, role: 'result' }], {})));   // so the canvas knows it as a sketch
+      if (origin && origin !== a.id && project.assets.get(origin)) { if (!madeOnce(project, a.id)) send('job', jobView(project.jobs.recordDone('edit', [{ assetId: origin, role: 'source' }], [{ assetId: a.id, role: 'result' }], { op: 'editPicture' }))); }
+      else if (!project.jobs.list().some((j) => j.kind === 'sketch' && project!.jobs.outputs(j.id).some((o) => o.assetId === a.id))) send('job', jobView(project.jobs.recordDone('sketch', [], [{ assetId: a.id, role: 'result' }], {})));   // so the canvas knows it as a sketch
       const p = project, olds = replace && replace !== a.id ? p.board.items().filter((i) => i.kind === 'asset' && i.ref === replace) : [];
       const item = p.docs.batch('Send the sketch', () => {
         if (replace && replace !== a.id) { const m = p.story.meta(replace); p.story.setMeta(a.id, { tags: m.tags, folder: m.folder, note: m.note } as never); p.story.trashAssets([a.id], false); for (const o of olds) p.board.update(o.id, { ref: a.id }, 'Replace the sketch'); p.story.trashAssets([replace], true); }
@@ -1142,16 +1172,6 @@ function register() {
       const known = p.board.items().some((i) => i.ref === a.id) || !!p.db.get('SELECT 1 AS x FROM job_inputs WHERE asset_id = ?', a.id) || !!p.db.get('SELECT 1 AS x FROM job_outputs WHERE asset_id = ?', a.id) || Date.now() - Date.parse(a.created_at) > 8000;   // a picture the user already has is not a part
       if (sourceId !== a.id && !known) p.jobs.recordDone('edit', sourceId && p.assets.get(sourceId) ? [{ assetId: sourceId, role: 'source' }] : [], [{ assetId: a.id, role: 'result' }], { op: 'areaCrop' });
       return { ok: true, assetId: a.id };
-    } catch (e) { return { ok: false, error: (e as Error).message }; }
-  });
-  h('areaSave', async (b64: string, rec: { source: string; edit: string }) => {
-    if (!project) return { ok: false, error: 'Open or create a project first.' };
-    try {
-      const p = project; const a = await p.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {}); await probeAsset(p, a.id);
-      if (a.id !== rec.source && !madeOnce(p, a.id)) p.jobs.recordDone('edit', [{ assetId: rec.source, role: 'source' }, { assetId: rec.edit, role: 'full_edit' }], [{ assetId: a.id, role: 'result' }], { op: 'editArea' });
-      p.saveBlob('area:' + a.id, JSON.stringify(rec));
-      const item = p.board.placeNew([a.id])[0]!; send('board');
-      return { ok: true, assetId: a.id, itemId: item.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
   h('areaRecord', (id: string) => { try { return JSON.parse(project?.loadBlob('area:' + id) ?? 'null'); } catch { return null; } });

@@ -3,7 +3,7 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { C, api, assetUrl, proxyUrl, thumbUrl, type Asset } from './shared.tsx';
-import { openEditArea } from './editArea/open.ts';
+import { openEdit } from './sketch/docs.ts';
 import { Menu, type MenuItem } from './ui/ui.tsx';
 
 const ID = /^driftboard-(?:thumb|asset|proxy):\/\/([^/?#]+)/;
@@ -72,7 +72,7 @@ export function MediaPeek({ showInLibrary }: { showInLibrary: (id: string) => vo
   }, []);
   const a = peek?.id ? assets.get(peek.id) : undefined;
   const items: MenuItem[] = menu ? [
-    ...(assets.get(menu.id)?.kind === 'image' ? [{ label: 'Edit area…', icon: 'brush' as const, sub: 'Change only a selected part of the picture', onClick: () => openEditArea({ assetId: menu.id }) }] : []),
+    ...(assets.get(menu.id)?.kind === 'image' ? [{ label: 'Edit…', icon: 'sketch' as const, sub: 'Draw, cut out, change a part with AI', onClick: () => openEdit([menu.id]) }] : []),
     { label: 'Show on canvas', icon: 'pin', onClick: () => showOnCanvas(menu.id) },
     { label: 'Show in Library', icon: 'image', onClick: () => showInLibrary(menu.id) },
     { label: 'Show in Explorer', icon: 'ext', onClick: () => void api.assetReveal(menu.id) },

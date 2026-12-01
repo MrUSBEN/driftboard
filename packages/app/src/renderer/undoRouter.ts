@@ -20,7 +20,7 @@ export const undoChanged = changed;
 /** The area the pointer is over (or was over last, while it is on the top bar): its undo scope and its name. */
 export interface UndoTarget { scope: string; area: string; el: HTMLElement }
 let target: UndoTarget | null = null;
-const AREA_NAMES: Record<string, string> = { canvas: 'Canvas', story: 'Story', library: 'Library', timeline: 'Timeline', director: 'Story plan', sketch: 'Sketch', create: 'Canvas', assistant: 'Canvas', activity: 'Canvas' };
+const AREA_NAMES: Record<string, string> = { canvas: 'Canvas', story: 'Story', library: 'Library', timeline: 'Timeline', director: 'Story plan', sketch: 'Edit', create: 'Canvas', assistant: 'Canvas', activity: 'Canvas' };
 function targetAt(x: number, y: number): UndoTarget | null {
   const el = document.elementFromPoint(x, y) as HTMLElement | null;
   const u = el?.closest<HTMLElement>('[data-undo]'); if (!u) return null;
