@@ -214,7 +214,7 @@ export function Dialog({ title, children, footer, onClose, width, icon, labelled
 export interface SheetNav<T extends string> { id: T; label: string; icon?: IconName }
 /** A full sheet over the app (Settings, Projects) with its own side navigation. */
 export function Sheet<T extends string>({ title, nav, current, onNav, onClose, children }: { title: string; nav?: SheetNav<T>[]; current?: T; onNav?: (id: T) => void; onClose: () => void; children: ReactNode }) {
-  useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.dscrim, .dmenu, .dpop')) { e.stopPropagation(); onClose(); } }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, [onClose]);
+  useEffect(() => { const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !document.querySelector('.dmenu, .dpop, .wfScreen, .eaScreen') && document.querySelectorAll('.dscrim').length < 2) { e.stopPropagation(); onClose(); } }; window.addEventListener('keydown', key, true); return () => window.removeEventListener('keydown', key, true); }, [onClose]);
   return createPortal(<div className="dscrim" style={{ zIndex: 1100 }} onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
     <div className={cx('dsheet', !nav && 'single')} role="dialog" aria-modal="true" aria-label={title}>
       {nav && <nav aria-label={title}><div className="navT">{title}</div>{nav.map((n) => <button key={n.id} type="button" className={n.id === current ? 'on' : ''} aria-current={n.id === current ? 'page' : undefined} onClick={() => onNav?.(n.id)}>{n.icon && <Icon name={n.icon} />}{n.label}</button>)}</nav>}

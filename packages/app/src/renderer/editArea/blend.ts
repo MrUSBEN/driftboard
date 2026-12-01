@@ -42,6 +42,10 @@ function bil(a: Float32Array, w: number, h: number, x: number, y: number): numbe
 export function align(ref: Float32Array, mov: Float32Array, weight: Float32Array, w: number, h: number, start: Shift = NO_SHIFT): Shift {
   const levels: { r: Float32Array; m: Float32Array; k: Float32Array; w: number; h: number }[] = [{ r: ref, m: mov, k: weight, w, h }];
   while (Math.min(levels.at(-1)!.w, levels.at(-1)!.h) > 40) { const l = levels.at(-1)!; const a = half(l.r, l.w, l.h), b = half(l.m, l.w, l.h), c = half(l.k, l.w, l.h); levels.push({ r: a.a, m: b.a, k: c.a, w: a.w, h: a.h }); }
+  // there must be something to line up by: real edges in the picture itself, across and down (a blank or smooth surround would follow the model's noise)
+  let ex = 0, ey = 0;
+  for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (weight[i]! < 0.02) continue; if (Math.abs(ref[i + 1]! - ref[i - 1]!) > 8) ex++; if (Math.abs(ref[i + w]! - ref[i - w]!) > 8) ey++; }
+  const need = Math.max(24, w * h * 0.0004); if (ex < need || ey < need) return { ...NO_SHIFT };
   let p = { ...start };
   const cost = (l: (typeof levels)[0], q: Shift) => { let s = 0, n = 0; for (let y = 1; y < l.h - 1; y++) for (let x = 1; x < l.w - 1; x++) { const k = l.k[y * l.w + x]!; if (k < 0.02) continue; const u = x / l.w, v = y / l.h; const d = Math.abs(bil(l.m, l.w, l.h, x + (q.tx + q.sx * (u - 0.5)) * l.w, y + (q.ty + q.sy * (v - 0.5)) * l.h) - l.r[y * l.w + x]!); s += k * Math.min(d, 40); n += k; } return n ? s / n : 0; };
   // a small search first: the edit can be off by a few per cent
@@ -73,7 +77,9 @@ export function align(ref: Float32Array, mov: Float32Array, weight: Float32Array
     }
     if (Math.abs(q.tx) < 0.15 && Math.abs(q.ty) < 0.15 && Math.abs(q.sx) < 0.15 && Math.abs(q.sy) < 0.15 && cost(l, q) <= c0 + 1e-6) p = q;   // never worse than before
   }
-  return p;
+  // a plain brightness difference left aside
+  const rest = (q: Shift) => { let s = 0, d = 0, n = 0; const at: number[] = []; for (let y = 1; y < h - 1; y++) for (let x = 1; x < w - 1; x++) { const i = y * w + x; if (weight[i]! < 0.02) continue; const v = bil(mov, w, h, x + (q.tx + q.sx * (x / w - 0.5)) * w, y + (q.ty + q.sy * (y / h - 0.5)) * h) - ref[i]!; at.push(v); d += v; n++; } if (!n) return 0; d /= n; for (const v of at) s += Math.min(Math.abs(v - d), 40); return s / n; };
+  return rest(p) < rest(NO_SHIFT) * 0.97 ? p : { ...NO_SHIFT };   // and it must clearly help
 }
 function solve4(A: Float64Array, B: Float64Array): number[] | null {
   const m = Array.from({ length: 4 }, (_, i) => [...A.slice(i * 4, i * 4 + 4), B[i]!]);

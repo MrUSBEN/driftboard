@@ -42,3 +42,7 @@ test('blend: outside identical, the new thing is there, colour fits, no seam', (
   // a selection that cuts through the disk is noticed
   const small = fsd.map((v) => v + 8); assert.ok(spill(o, e, colourField(o, e, small, fw, fh, 14), small, fw * fh, 0, 5) > 0.3);
 });
+test('nothing to line up by: a blank surround is not moved by the noise of the model', () => {
+  const w = 200, h = 120, a = new Float32Array(w * h).fill(255), b = a.map((_, i) => 254 - ((i * 7919) % 13) / 6), wt = a.map(() => 1);
+  assert.deepEqual(align(a, b, wt, w, h), { tx: 0, ty: 0, sx: 0, sy: 0 });
+});

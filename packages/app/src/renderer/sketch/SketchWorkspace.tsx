@@ -355,7 +355,7 @@ function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, c
           <Num label="Opacity" value={opts.opacity} min={1} max={100} unit="%" onChange={(n) => setOpts({ opacity: n })} /></>}
         {t === 'picker' && <span className="row" style={{ gap: 6 }}><i className="skSwatchDot" style={{ background: opts.color }} /><span className="mono xs">{opts.color}</span><Button size="sm" icon="picker" title="Take a colour from anywhere on screen, even a picture open in another program" onClick={() => void pickScreenColor().then((c) => { if (c) setColor(c); })}>From the screen</Button></span>}
         <span className="skSep v" />
-        {p.extra && <span className="mono xs skExtra">{p.extra}</span>}
+        <span className="mono xs skExtra">{p.extra}</span>
         <span className="mono xs faint skPos">{p.in ? `${p.x}, ${p.y}` : '—'}</span>
         <span className="skSep v" />
         <IconButton size="sm" icon="minus" label="Zoom out" onClick={() => zoomTo(tab, tab.view.zoom / 1.25)} />

@@ -113,3 +113,4 @@
 .skPop .skOpt { display:grid; grid-template-columns:62px 1fr 56px 14px; gap:6px; width:100%; }
 .skPopRow .skOpt { display:inline-flex; width:auto; }
 .skPop .skOpt input[type=range] { width:100%; }
+.skBar .skExtra { min-width:74px; text-align:right; flex:none; } .skBar .skPos { min-width:74px; text-align:right; flex:none; }  /* keep their room, so the buttons beside them do not move under the pointer */
