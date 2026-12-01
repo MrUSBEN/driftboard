@@ -294,7 +294,7 @@ function ShotsStage({ selectedAssets, focus, notify, openDraft, storyId }: { sel
     }).filter((t) => t.shots.length || matches(q, t.scene.name));
   }, [story, q, assets, promptOf]);   // eslint-disable-line react-hooks/exhaustive-deps
   const assigned = useMemo(() => new Set(story.all.flatMap((t) => t.shots.flatMap((s) => s.takes.map((k) => k.assetId)))), [story]);
-  const unsorted = [...assets.values()].filter((a) => (a.kind === 'video' || a.kind === 'image') && !assigned.has(a.id) && !story.meta[a.id]?.trashed && (!q.trim() || matches(q, takeText(a.id))));
+  const unsorted = [...assets.values()].filter((a) => (a.kind === 'video' || a.kind === 'image') && !assigned.has(a.id) && !story.meta[a.id]?.part && !story.meta[a.id]?.trashed && (!q.trim() || matches(q, takeText(a.id))));
   const shotCount = story.tree.reduce((n, t) => n + t.shots.length, 0);
   const allShots = story.tree.flatMap((t) => t.shots.map((s) => ({ s, scene: t.scene })));
   const screenplay = (st?.parsed as { mode?: string } | undefined)?.mode === 'screenplay';

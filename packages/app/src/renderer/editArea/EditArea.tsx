@@ -167,7 +167,7 @@ function EditArea({ sess, active, selected, notify, onClose }: { sess: AreaSessi
     if (sizeInfo(model).ok && planned) values = withSize(values, planned);
     const add: Result[] = [];
     for (let i = 0; i < count; i++) {
-      const q = await api.generate(model.id, { ...values, ...(model.slots.some((s) => s.role === 'seed') ? { seed: typeof mine.seed === 'number' ? mine.seed + i : Math.floor(Math.random() * 2 ** 31) } : {}) }, undefined, undefined, { ignoreWarnings: true });
+      const q = await api.generate(model.id, { ...values, __area: sess.key, ...(model.slots.some((s) => s.role === 'seed') ? { seed: typeof mine.seed === 'number' ? mine.seed + i : Math.floor(Math.random() * 2 ** 31) } : {}) }, undefined, undefined, { ignoreWarnings: true });
       if (!q.ok) { setErr(q.error); break; }
       add.push({ job: q.job.id, state: 'queued', rect: r });
     }

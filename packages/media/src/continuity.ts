@@ -116,7 +116,7 @@ export interface DriftReport { clips: ClipDrift[]; worst: string; ok: boolean }
 export const DRIFT_LIMITS = { cast: 5, audioJumpDb: 3, startShiftPct: 8, brightnessPct: 8, saturationPct: 8, seamSharpnessPct: 35, seamLevels: 6, seamChroma: 5 };
 
 /** One clip measured by itself: where the film starts and ends it, and all of it (the middle of every frame's brightness and colour, how strong its colours and contrast are). */
-export interface ClipMeasure { first: FrameStats; after?: FrameStats; last: FrameStats; headDb?: number | null; tailDb?: number | null; flashes?: { from: number; to: number; peak: number }[]; whole?: { y: number; u: number; v: number; spread: number; contrast: number } }
+export interface ClipMeasure { first: FrameStats; after?: FrameStats; last: FrameStats; headDb?: number | null; tailDb?: number | null; flashes?: { from: number; to: number; peak: number }[]; whole?: { y: number; u: number; v: number; spread: number; contrast: number }; /** brightness of every frame shown (0-255, whole numbers) */ curve?: number[] }
 /** What a clip is compared with: the clip before it, the first one, or one of your choice (0-based). */
 export type DriftRef = 'prev' | 'first' | number;
 
@@ -173,6 +173,7 @@ export async function measureClip(c: ClipCut, tmpDir: string): Promise<ClipMeasu
     flashes: findFlashes(series.map((f) => f.y), lo, hi), first: await at(lo), after: hi - lo > START_SAMPLE_FRAME + 12 ? await at(lo + START_SAMPLE_FRAME) : undefined, last: await at(hi),
     headDb: await audioLevel(c.file, lo / fps, AUDIO_PROBE_S), tailDb: await audioLevel(c.file, Math.max(0, (hi + 1) / fps - AUDIO_PROBE_S), AUDIO_PROBE_S),
     whole: { y: r4(med(part.map((f) => f.y))), u: r4(med(part.map((f) => f.u))), v: r4(med(part.map((f) => f.v))), spread: r4(look.spread), contrast: r4(look.y.at(-1)! - look.y[0]!) },
+    curve: part.map((f) => Math.round(f.y)),
   };
 }
 /** Measure every clip, then build the report. */

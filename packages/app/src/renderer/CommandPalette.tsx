@@ -94,7 +94,7 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
       add('Shots', sh.name, 'scene', () => { if (sid) requestStoryGoto(sid, sh.id); host.setPanel('auto'); }, `${t.scene.name} ${sh.prompt ?? ''}`.slice(0, 300), undefined, [sid ? storyName.get(sid) : '', t.scene.name].filter(Boolean).join(' › '));
     }
     // files that are not in the Trash
-    const files = [...assets.values()].filter((a) => !story.meta[a.id]?.trashed).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
+    const files = [...assets.values()].filter((a) => !story.meta[a.id]?.trashed && !story.meta[a.id]?.part).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const icon = (a: Asset): IconName => (a.kind === 'video' ? 'video' : a.kind === 'audio' ? 'sound' : 'image');
     for (const a of files) add('Files', assetName(a, story.meta), icon(a), () => host.focusAsset(a.id), `${a.original_name ?? ''} ${(story.meta[a.id]?.tags ?? []).join(' ')} ${a.kind === 'audio' ? 'sound' : a.kind}`, undefined, a.width ? `${a.width}×${a.height}` : undefined);
     // settings pages and the app

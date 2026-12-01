@@ -50,7 +50,7 @@ function LibraryPicker({ anchor, kinds, max, exclude, onPick, onClose }: { ancho
   const { assets, story } = useContext(C);
   const [q, setQ] = useState(''); const [chosen, setChosen] = useState<string[]>([]);
   const list = useMemo(() => {
-    const all = [...assets.values()].filter((a) => kinds.includes(a.kind as Kind) && !story.meta[a.id]?.trashed && !exclude.has(a.id));
+    const all = [...assets.values()].filter((a) => kinds.includes(a.kind as Kind) && !story.meta[a.id]?.trashed && !story.meta[a.id]?.part && !exclude.has(a.id));
     const n = q.trim().toLowerCase();
     return (n ? all.filter((a) => assetName(a, story.meta).toLowerCase().includes(n)) : all).reverse();
   }, [assets, story.meta, kinds, exclude, q]);

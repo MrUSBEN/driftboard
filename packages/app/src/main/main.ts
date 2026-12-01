@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Project, projectFile } from '@driftboard/core';
 import { applySlots, loadProfileSet, type Profile } from '@driftboard/profiles';
 import { ComfyPrefs } from './comfyPrefs.ts';
-import { chainReport, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
+import { chainReport, joinOffsets, type FrameLevel, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
 import { existsSync, createReadStream, statSync, cpSync, renameSync, rmSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
@@ -127,7 +127,8 @@ async function onJobDone(jobId: string) {
   const outs = p.jobs.outputs(jobId);
   for (const o of outs) await probeAsset(p, o.assetId);
   const job = p.jobs.get(jobId);
-  if (job?.origin && p.board.item(job.origin)) p.board.placeResults(job.origin, outs.map((o) => o.assetId));
+  if (job?.params.includes('"__area"')) { /* a result of an AI edit: shown in the edit, not on the canvas */ }
+  else if (job?.origin && p.board.item(job.origin)) p.board.placeResults(job.origin, outs.map((o) => o.assetId));
   else if (job) {
     // no origin (Run again, Generate, Story runs): put results next to their first input on the board, else on a free spot
     const parent = p.jobs.inputs(jobId).map((i) => p.board.items().find((b) => b.kind === 'asset' && b.ref === i.assetId)).find(Boolean);
@@ -541,13 +542,20 @@ function register() {
   const B = () => project!.board;
   const changed = <T,>(fn: () => T) => { const r = fn(); send('board'); return r; };
   h('board', () => (project ? boardView() : { items: [], edges: [], lineage: [], views: [], canUndo: false, canRedo: false }));
+  /** Working parts (cut-outs for the model, raw results of an edit): kept out of the Library, unless someone put one on the canvas. */
+  const partIds = (): Set<string> => {
+    const p = project!; const rows = p.db.all<{ id: string }>(`SELECT id FROM jobs WHERE params LIKE '%"__area"%' OR params LIKE '%"areaCrop"%'`);
+    const on = new Set(p.board.items().filter((i) => i.kind === 'asset').map((i) => i.ref)), out = new Set<string>();
+    for (const r of rows) for (const o of p.jobs.outputs(r.id)) if (!on.has(o.assetId)) out.add(o.assetId);
+    return out;
+  };
   h('story', () => {
     if (!project) return { tree: [], all: [], stories: [], activeId: null, meta: {}, tags: [], folders: [], ms: { stories: [], items: [], refs: [] } };
     const st = project.story, stories = st.stories(), all = st.tree();
     let active = project.loadBlob('active_story'); if (active && !stories.some((s) => s.id === active)) active = null;
     if (!active && stories.length === 1) active = stories[0]!.id;
     const cards = stories.map((s) => { const t = all.filter((x) => x.scene.storyId === s.id); const shots = t.flatMap((x) => x.shots); return { id: s.id, name: s.name, created: s.created, scenes: t.length, shots: shots.length, takes: shots.reduce((n, x) => n + x.takes.length, 0), picked: shots.filter((x) => x.pick).length }; });
-    return { tree: active ? st.tree(active) : [], all, stories: cards, activeId: active, meta: Object.fromEntries(st.allMeta()), tags: st.allTags(), folders: st.folders(), ms: project.manual.view(), bible: st.bible() };
+    return { tree: active ? st.tree(active) : [], all, stories: cards, activeId: active, meta: (() => { const m: Record<string, import('@driftboard/core').AssetMeta & { part?: boolean }> = Object.fromEntries(st.allMeta()); for (const id of partIds()) m[id] = { ...m[id], part: true }; return m; })(), tags: st.allTags(), folders: st.folders(), ms: project.manual.view(), bible: st.bible() };
   });
   /* film blocks: per story, with the project's default for stories without their own */
   h('storyBlocks', (storyId?: string) => (project ? project.story.blocks(storyId || undefined) : { blocks: [], source: 'starter' as const }));
@@ -656,6 +664,13 @@ function register() {
   };
   const SEAM_FADE_S = 2;
   /** Put a fixed copy on the canvas next to its original (canvas use of the continuity check); the timeline check keeps the canvas clean. */
+  /** A fixed copy is called like the clip it was made from. */
+  const nameCopy = (p: Project, outId: string, srcId: string) => {
+    const a = p.assets.get(srcId); if (!a || outId === srcId) return;
+    const shot = p.story.tree().flatMap((t) => t.shots).find((x) => x.takes.some((k) => k.assetId === srcId));
+    const name = p.story.meta(srcId).name ?? a.original_name?.replace(/[.][^.]+$/, '') ?? (shot ? `${shot.name} (take)` : 'Clip');
+    p.db.run('UPDATE assets SET original_name = ? WHERE id = ?', `${name}.mp4`, outId);
+  };
   const placeCopy = (srcId: string, outId: string) => {
     const origin = project!.board.items().find((i) => i.kind === 'asset' && i.ref === srcId);
     if (origin) project!.board.placeResults(origin.id, [outId]); else project!.board.addAsset(outId, 0, 0);
@@ -672,7 +687,7 @@ function register() {
       const ps = await clipSeries(p.assets.pathFor(prev)), end = Math.min(ps.length, prevCut.end ? Math.round(prevCut.end * (prev.fps ?? 24)) : ps.length), tail = ps.slice(Math.max(0, end - 5), end);
       const mid = (k: 'y' | 'u' | 'v') => tail.map((x) => x[k]).sort((x, y) => x - y)[tail.length >> 1]!;
       await smoothJoins(p.assets.pathFor(a), tmp, { start: { frame: clip.start ? Math.round(clip.start * (a.fps ?? 24)) : 0, target: { y: mid('y'), u: mid('u'), v: mid('v') } }, fadeSec: opts?.fadeSec ?? SEAM_FADE_S });
-      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
+      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true }); nameCopy(p, out.id, assetId);
       p.jobs.recordDone('edit', [{ assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'seamMatchManual', prev: prevCut.assetId });
       if (opts?.place !== false) placeCopy(assetId, out.id);
       send('board');
@@ -688,7 +703,7 @@ function register() {
       const thumbs = path.join(p.dir, 'thumbs'); const tmp = path.join(thumbs, `flash-${Date.now()}.mp4`);
       await fsp.mkdir(thumbs, { recursive: true });
       await smoothJoins(p.assets.pathFor(a), tmp, { flashes, fadeSec: SEAM_FADE_S });
-      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
+      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true }); nameCopy(p, out.id, assetId);
       p.jobs.recordDone('edit', [{ assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'smoothFlash', flashes });
       if (opts?.place !== false) placeCopy(assetId, out.id);
       send('board');
@@ -900,12 +915,14 @@ function register() {
   h('fullClips', (assetIds: string[]) => Object.fromEntries((project ? assetIds : []).map((id) => [id, rawOfJoin(id)])));
   /** Fixes the continuity check makes: each is a copy whose job says what it was made from, so Undo works whenever the popup is opened again. */
   const FIX_OPS = new Set(['seamMatchManual', 'smoothFlash', 'colorMatch', 'lookMatch']);
+  /** The finished fixes, read once for all rows of a check. */
+  let fixMemo: { j: JobView; op: string }[] | null = null;
+  const fixJobs = () => fixMemo ?? project!.jobs.list().filter((j) => j.kind === 'edit' && j.status === 'done').map((j) => ({ j: jobView(j), op: (JSON.parse(j.params) as { op?: string }).op ?? '' })).filter((x) => FIX_OPS.has(x.op) && x.j.inputs[0] && x.j.outputs[0]);
   const fixHistory = (assetId: string): string[] => {
-    const jobs = project!.jobs.list().map(jobView), out: string[] = [];
+    const jobs = fixJobs(), out: string[] = [];
     for (let cur = assetId, i = 0; i < 20; i++) {
-      const j = jobs.find((x) => x.kind === 'edit' && x.status === 'done' && x.outputs.some((o) => o.assetId === cur));
-      const op = j ? (JSON.parse(j.params) as { op?: string }).op : undefined;
-      if (!j || !op || !FIX_OPS.has(op) || !project!.assets.get(j.inputs[0]!.assetId)) break;
+      const j = jobs.find((x) => x.j.outputs.some((o) => o.assetId === cur))?.j;
+      if (!j || !project!.assets.get(j.inputs[0]!.assetId)) break;
       cur = j.inputs[0]!.assetId; out.unshift(cur);
     }
     return out;
@@ -918,12 +935,19 @@ function register() {
   let kept: { p: Project; map: Map<string, Kept> } | null = null;
   const keptMap = () => {
     const p = project!; if (kept?.p === p) return kept.map;
-    let o: Record<string, Kept> = {}; try { const d = JSON.parse(p.loadBlob('drift_measures') ?? '{}') as { v?: number; items?: Record<string, Kept> }; if (d.v === 2) o = d.items ?? {}; } catch { /* measured again */ }
+    let o: Record<string, Kept> = {}; try { const d = JSON.parse(p.loadBlob('drift_measures') ?? '{}') as { v?: number; items?: Record<string, Kept> }; if (d.v === 3) o = d.items ?? {}; } catch { /* measured again */ }
     kept = { p, map: new Map(Object.entries(o)) }; return kept.map;
   };
   const cutKey = (c: Cut) => { const f = framesOf(c); return `${c.assetId}|${f.from}|${f.to ?? ''}`; };
-  const keep = (k: string, m: ClipMeasure) => { const map = keptMap(); map.set(k, { at: Date.now(), m }); const list = [...map].sort((x, y) => x[1].at - y[1].at).slice(-600); project!.saveBlob('drift_measures', JSON.stringify({ v: 2, items: Object.fromEntries(list) })); };
-  const lastFix = (assetId: string) => { const j = project!.jobs.list().map(jobView).find((x) => x.kind === 'edit' && x.status === 'done' && x.outputs.some((o) => o.assetId === assetId)); if (!j) return undefined; const q = JSON.parse(j.params) as { op?: string }; return q.op && FIX_OPS.has(q.op) ? q as Record<string, unknown> & { op: string } : undefined; };
+  const keep = (k: string, m: ClipMeasure) => { const map = keptMap(); map.set(k, { at: Date.now(), m }); const list = [...map].sort((x, y) => x[1].at - y[1].at).slice(-600); project!.saveBlob('drift_measures', JSON.stringify({ v: 3, items: Object.fromEntries(list) })); };
+  /** Every version of a clip the continuity fixes made: the original, what was made from it, and what was made from those. */
+  const versionsOf = (assetId: string) => {
+    const jobs = fixJobs();
+    const root = fixHistory(assetId)[0] ?? assetId, out: { assetId: string; op: string; parent?: string; at: string }[] = [{ assetId: root, op: '', at: '' }], seen = new Set([root]);
+    for (let k = 0; k < out.length && out.length < 40; k++) for (const x of jobs) if (x.j.inputs[0]!.assetId === out[k]!.assetId && !seen.has(x.j.outputs[0]!.assetId) && project!.assets.get(x.j.outputs[0]!.assetId)) { seen.add(x.j.outputs[0]!.assetId); out.push({ assetId: x.j.outputs[0]!.assetId, op: x.op, parent: out[k]!.assetId, at: x.j.created_at }); }
+    return [out[0]!, ...out.slice(1).sort((a, b) => (a.at < b.at ? -1 : 1))];
+  };
+  const lastFix = (assetId: string) => { const j = fixJobs().find((x) => x.j.outputs.some((o) => o.assetId === assetId))?.j; return j ? JSON.parse(j.params) as Record<string, unknown> & { op: string } : undefined; };
   /** Rows of the continuity popup. `measure`: which clips to measure now (none = only what is known), `again`: also the ones already known. */
   h('driftCheck', async (list: Cut[], o: { measure?: number[]; again?: boolean; ref?: DriftRef } = {}) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
@@ -932,6 +956,7 @@ function register() {
       const cuts = list.filter((c) => p.assets.get(c.assetId)?.kind === 'video');
       if (cuts.length !== list.length || !cuts.length) return { ok: false, error: cuts.length ? 'A clip is not in the project any more.' : 'Select one or more video clips.' };
       for (const i of o.measure ?? []) { const c = cuts[i]; if (!c) continue; const k = cutKey(c); if (o.again || !keptMap().has(k)) keep(k, await measureClip(framesOf(c), path.join(p.dir, 'thumbs'))); }
+      fixMemo = fixJobs();
       const of = (c: Cut) => keptMap().get(cutKey(c))?.m ?? null;
       const ends = cuts.map(of), to = o.ref ?? 'prev', rep = chainReport(ends, to);
       const rows = cuts.map((c, i) => {
@@ -940,13 +965,14 @@ function register() {
         const orig = history.length ? of({ ...c, assetId: history[0]! }) : null;
         const was = orig ? chainReport(ends.map((e, k) => (k === i ? orig : e)), to)[i] : null;
         const nums = (x: ClipDrift | null | undefined) => (x ? { brightnessPct: x.brightnessPct, saturationPct: x.saturationPct, contrastPct: x.contrastPct, cast: x.cast, startShiftPct: x.startShiftPct, audioJumpDb: x.audioJumpDb, seamBrightness: x.seamBrightness, seamColor: x.seamColor, seamSharpness: x.seamSharpness } : undefined);
-        return { index: i + 1, assetId: c.assetId, measured: !!ends[i], ref: r?.ref, history, fix: history.length ? lastFix(c.assetId) : undefined, problems: r?.problems ?? [], flags: r?.flags ?? [], flashes: r?.flashes, now: nums(r), was: nums(was) };
+        const fr = framesOf(c);
+        return { from: fr.from, fps: fr.fps, curve: ends[i]?.curve, versions: versionsOf(c.assetId), index: i + 1, assetId: c.assetId, measured: !!ends[i], ref: r?.ref, history, fix: history.length ? lastFix(c.assetId) : undefined, problems: r?.problems ?? [], flags: r?.flags ?? [], flashes: r?.flashes, now: nums(r), was: nums(was) };
       });
       return { ok: true, rows };
-    } catch (e) { return { ok: false, error: (e as Error).message }; }
+    } catch (e) { return { ok: false, error: (e as Error).message }; } finally { fixMemo = null; }
   });
   /* Light and colour of one clip: matched to another (the frames that meet at the join, or the whole of both) and / or set by hand. */
-  type LookReq = { clip: Cut; ref?: Cut; side: 'prev' | 'next' | 'other'; measure: 'join' | 'whole'; light: number; color: number; manual?: Partial<LookManual>; whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number };
+  type LookReq = { clip: Cut; ref?: Cut; side: 'prev' | 'next' | 'other'; measure: 'join' | 'whole'; light: number; color: number; manual?: Partial<LookManual>; whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number; /** match to about a second around this frame of the target */ refAt?: number };
   const lookCache = new Map<string, Promise<Look>>(), totals = new Map<string, Promise<number>>();
   const lookAt = (file: string, from: number, count: number) => { const k = `${file}|${from}|${count}`; let v = lookCache.get(k); if (!v) { v = clipLook(file, from, count); v.catch(() => lookCache.delete(k)); lookCache.set(k, v); if (lookCache.size > 200) lookCache.delete(lookCache.keys().next().value!); } return v; };
   const totalOf = (file: string) => { let v = totals.get(file); if (!v) { v = clipSeries(file).then((s) => s.length); v.catch(() => totals.delete(file)); totals.set(file, v); } return v; };
@@ -957,7 +983,7 @@ function register() {
     const join = r.measure === 'join' && r.side !== 'other' && !!r.ref;
     const n = Math.max(1, Math.min(N, cTo - c.from)), m = Math.max(1, Math.min(N, qTo - q.from));
     const mine = !join ? { from: c.from, count: Math.max(1, cTo - c.from) } : r.side === 'prev' ? { from: c.from, count: n } : { from: cTo - n, count: n };
-    const other = !join ? { from: q.from, count: Math.max(1, qTo - q.from) } : r.side === 'prev' ? { from: qTo - m, count: m } : { from: q.from, count: m };
+    const other = r.refAt !== undefined ? { from: Math.max(q.from, Math.min(qTo - 1, q.from + r.refAt) - 12), count: Math.max(1, Math.min(24, qTo - q.from)) } : !join ? { from: q.from, count: Math.max(1, qTo - q.from) } : r.side === 'prev' ? { from: qTo - m, count: m } : { from: q.from, count: m };
     const a = await lookAt(c.file, mine.from, mine.count), b = r.ref ? await lookAt(q.file, other.from, other.count) : a;
     const map = lookMap(a, b, { light: r.light, color: r.color }, r.manual);
     const fade = r.whole || r.side === 'other' ? undefined : r.side === 'prev' ? { atSec: c.from / c.fps, overSec: r.fadeSec, side: 'start' as const } : { atSec: cTo / c.fps, overSec: r.fadeSec, side: 'end' as const };
@@ -968,8 +994,27 @@ function register() {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     try {
       const x = await lookPlan(r); const url = (b: Buffer) => 'data:image/jpeg;base64,' + b.toString('base64');
-      const [ref, before, after] = await Promise.all([r.ref ? previewFrame(x.refFile, x.refFrame, undefined, 900) : Promise.resolve(null), previewFrame(x.file, x.frame, undefined, 900), previewFrame(x.file, x.frame, x.filter, 900)]);
-      return { ok: true, ref: ref ? url(ref) : null, before: url(before), after: url(after) };
+      const [before, after] = await Promise.all([previewFrame(x.file, x.frame, undefined, 900), previewFrame(x.file, x.frame, x.filter, 900)]);
+      return { ok: true, before: url(before), after: url(after) };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  /** One frame of a clip (counted from where the film starts it). */
+  h('clipFrame', async (c: Cut, frame: number) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try { const f = framesOf(c); return { ok: true, pic: 'data:image/jpeg;base64,' + (await previewFrame(f.file, f.from + Math.max(0, frame), undefined, 900)).toString('base64') }; } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  /** What smoothing a join or flashes does to one frame, worked out without making a file. */
+  const seriesCache = new Map<string, Promise<FrameLevel[]>>();
+  const seriesOf = (file: string) => { let v = seriesCache.get(file); if (!v) { v = clipSeries(file); v.catch(() => seriesCache.delete(file)); seriesCache.set(file, v); if (seriesCache.size > 60) seriesCache.delete(seriesCache.keys().next().value!); } return v; };
+  h('fixPreview', async (c: Cut, fix: { prev?: Cut; flashes?: { from: number; to: number }[] }, frame: number) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try {
+      const f = framesOf(c), s = await seriesOf(f.file); let start: { frame: number; target: FrameLevel } | undefined;
+      if (fix.prev) { const q = framesOf(fix.prev), ps = await seriesOf(q.file), end = Math.min(ps.length, q.to ?? ps.length), tail = ps.slice(Math.max(0, end - 5), end); const mid = (k: 'y' | 'u' | 'v') => tail.map((x) => x[k]).sort((a, b) => a - b)[tail.length >> 1]!; start = { frame: f.from, target: { y: mid('y'), u: mid('u'), v: mid('v') } }; }
+      const off = joinOffsets(s, { start, flashes: fix.flashes, fadeSec: SEAM_FADE_S, fps: f.fps }), k = Math.min(s.length - 1, f.from + Math.max(0, frame));
+      const add = (n: number) => `clip(val+(${n}),0,255)`, filter = `format=yuv420p,lutyuv=y='${add(off.y[k]!)}':u='${add(off.u[k]!)}':v='${add(off.v[k]!)}'`;
+      const url = (b: Buffer) => 'data:image/jpeg;base64,' + b.toString('base64'); const [before, after] = await Promise.all([previewFrame(f.file, k, undefined, 900), previewFrame(f.file, k, filter, 900)]);
+      return { ok: true, before: url(before), after: url(after) };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
   h('lookMatch', async (r: LookReq, opts?: { place?: boolean }) => {
@@ -979,8 +1024,8 @@ function register() {
       const x = await lookPlan(r); const thumbs = path.join(p.dir, 'thumbs'); await fsp.mkdir(thumbs, { recursive: true });
       const tmp = path.join(thumbs, `look-${Date.now()}.mp4`);
       await lookApply(x.file, tmp, x.filter);
-      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
-      p.jobs.recordDone('edit', [{ assetId: r.clip.assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'lookMatch', ref: r.ref?.assetId, side: r.side, measure: r.measure, light: r.light, color: r.color, manual: r.manual, whole: r.whole, fadeSec: r.fadeSec });
+      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true }); nameCopy(p, out.id, r.clip.assetId);
+      p.jobs.recordDone('edit', [{ assetId: r.clip.assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'lookMatch', ref: r.ref?.assetId, side: r.side, measure: r.measure, light: r.light, color: r.color, refAt: r.refAt, manual: r.manual, whole: r.whole, fadeSec: r.fadeSec });
       if (opts?.place !== false) placeCopy(r.clip.assetId, out.id);
       send('board');
       return { ok: true, assetId: out.id };
@@ -1094,7 +1139,8 @@ function register() {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     try {
       const p = project; const a = await p.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {}); await probeAsset(p, a.id);
-      if (sourceId && sourceId !== a.id && p.assets.get(sourceId) && !madeOnce(p, a.id)) p.jobs.recordDone('edit', [{ assetId: sourceId, role: 'source' }], [{ assetId: a.id, role: 'result' }], { op: 'areaCrop' });
+      const known = p.board.items().some((i) => i.ref === a.id) || !!p.db.get('SELECT 1 AS x FROM job_inputs WHERE asset_id = ?', a.id) || !!p.db.get('SELECT 1 AS x FROM job_outputs WHERE asset_id = ?', a.id) || Date.now() - Date.parse(a.created_at) > 8000;   // a picture the user already has is not a part
+      if (sourceId !== a.id && !known) p.jobs.recordDone('edit', sourceId && p.assets.get(sourceId) ? [{ assetId: sourceId, role: 'source' }] : [], [{ assetId: a.id, role: 'result' }], { op: 'areaCrop' });
       return { ok: true, assetId: a.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });

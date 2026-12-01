@@ -12,7 +12,7 @@ export interface ProjectView { dir: string; name: string }
 export interface JobView extends Job { inputs: IoRef[]; outputs: IoRef[] }
 export interface BoardView { items: BoardItem[]; edges: BoardEdge[]; lineage: LineageEdge[]; views: BoardViewPos[]; canUndo: boolean; canRedo: boolean; undoLabel?: string; redoLabel?: string }
 export interface StoryCard { id: string; name: string; created: string; scenes: number; shots: number; takes: number; picked: number }
-export interface StoryView { /** the open story's scenes */ tree: SceneTree[]; /** every scene of every story */ all: SceneTree[]; stories: StoryCard[]; activeId: string | null; meta: Record<string, AssetMeta>; tags: { tag: string; count: number }[]; /** Library folders (paths like "Film/Scene 1") */ folders: string[]; /** the manual story: stories, shots and dividers, the reference shelf */ ms: ManualView; bible?: BibleData }
+export interface StoryView { /** the open story's scenes */ tree: SceneTree[]; /** every scene of every story */ all: SceneTree[]; stories: StoryCard[]; activeId: string | null; meta: Record<string, AssetMeta & { /** a working part of an edit: not shown in the Library */ part?: boolean }>; tags: { tag: string; count: number }[]; /** Library folders (paths like "Film/Scene 1") */ folders: string[]; /** the manual story: stories, shots and dividers, the reference shelf */ ms: ManualView; bible?: BibleData }
 export type { DirectorState, DirectorProgress, DirectorStep };
 export interface DirectorRunCard { id: string; name: string; ts: number; summary: string }
 export type { LlmSettings, ChatMsg, Proposal, Frame, Storyboard };
@@ -21,11 +21,12 @@ export interface LlmStatus { ok: boolean; /** what the server can do: LM Studio 
 export interface GuideInfo { id: string; title: string; custom: boolean; body: string; durationLine?: string }
 /** One clip of the continuity popup. `now` / `was`: measured now, and before any fix (against the same neighbours). */
 export interface DriftNums { brightnessPct: number; saturationPct: number; contrastPct?: number; cast?: number; startShiftPct?: number; audioJumpDb?: number; seamBrightness?: number; seamColor?: number; seamSharpness?: number }
-export interface DriftRow { index: number; assetId: string; measured: boolean; /** the clip it is compared with (1-based) */ ref?: number; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flags: string[]; flashes?: { from: number; to: number; peak: number }[]; /** the versions this clip had before each continuity fix, oldest first (from the project's edit history) */ history: string[]; /** the newest fix and its settings */ fix?: Record<string, unknown> & { op: string }; now?: DriftNums; was?: DriftNums }
+export interface ClipVersion { assetId: string; /** which fix made it (empty = the original) */ op: string; parent?: string; at: string }
+export interface DriftRow { /** first frame shown, frames per second, brightness of every frame shown */ from: number; fps: number; curve?: number[]; versions: ClipVersion[]; index: number; assetId: string; measured: boolean; /** the clip it is compared with (1-based) */ ref?: number; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flags: string[]; flashes?: { from: number; to: number; peak: number }[]; /** the versions this clip had before each continuity fix, oldest first (from the project's edit history) */ history: string[]; /** the newest fix and its settings */ fix?: Record<string, unknown> & { op: string }; now?: DriftNums; was?: DriftNums }
 /** A clip as the film shows it: source seconds start..end (the whole clip when left out). */
 export interface ClipCut { assetId: string; start?: number; end?: number }
 /** Colour match: about a second of `clip` against about a second of `ref` where they meet (prev / next), or the whole of both (other). */
-export interface LookReq { clip: ClipCut; /** nothing: only by hand */ ref?: ClipCut; side: 'prev' | 'next' | 'other'; /** what is measured: about a second where the two meet, or the whole of both */ measure: 'join' | 'whole'; /** 0-1 */ light: number; color: number; manual?: Partial<import('@driftboard/media').LookManual>; /** the whole clip, or fading out over fadeSec from the join */ whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number }
+export interface LookReq { clip: ClipCut; /** nothing: only by hand */ ref?: ClipCut; side: 'prev' | 'next' | 'other'; /** what is measured: about a second where the two meet, or the whole of both */ measure: 'join' | 'whole'; /** 0-1 */ light: number; color: number; manual?: Partial<import('@driftboard/media').LookManual>; /** the whole clip, or fading out over fadeSec from the join */ whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number; /** match to about a second around this frame of the target */ refAt?: number }
 /** One export of the project. */
 export interface ExportRec { id: string; kind: 'film' | 'clips'; path: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; finished?: number; clips: number; error?: string; /** the file is no longer there */ missing?: boolean }
 export interface EnhanceInput { n: number; tag?: 'Picture' | 'Video' | 'Audio'; role: string; name?: string }
@@ -152,7 +153,9 @@ export interface AppApi {
   /** The continuity rows of clips in playing order. Only the clips in `measure` are measured (and kept); the others show what is known. */
   driftCheck(clips: ClipCut[], o?: { measure?: number[]; again?: boolean; ref?: import('@driftboard/media').DriftRef }): Promise<{ ok: true; rows: DriftRow[] } | { ok: false; error: string }>;
   /** Colour match, shown on one frame before it is made: the reference, this clip now, this clip after (data URLs). */
-  lookPreview(r: LookReq): Promise<{ ok: true; ref: string | null; before: string; after: string } | { ok: false; error: string }>;
+  lookPreview(r: LookReq): Promise<{ ok: true; before: string; after: string } | { ok: false; error: string }>;
+  clipFrame(c: ClipCut, frame: number): Promise<{ ok: true; pic: string } | { ok: false; error: string }>;
+  fixPreview(c: ClipCut, fix: { prev?: ClipCut; flashes?: { from: number; to: number }[] }, frame: number): Promise<{ ok: true; before: string; after: string } | { ok: false; error: string }>;
   /** A colour-matched copy of a clip. The original stays. */
   lookMatch(r: LookReq, opts?: { place?: boolean }): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
   /** Cut the last (tail) or first (head) frames of a clip into a new clip for the "held frames" inputs. Frames snap to 17k+5. matchColor pulls it toward the look of the chain's very first picture. */

@@ -403,7 +403,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
   const fitAll = () => void rf.fitView({ duration: 300, padding: fitPad(0.1) });
   /** Go to the results of the newest generation (put on the canvas when they are not there). */
   const goLatest = async () => {
-    const want = latestOf(jobs).filter((id) => assets.get(id) && !story.meta[id]?.trashed); if (!want.length) return act.notify('Nothing generated yet.');
+    const want = latestOf(jobs).filter((id) => assets.get(id) && !story.meta[id]?.trashed && !story.meta[id]?.part); if (!want.length) return act.notify('Nothing generated yet.');
     const missing = want.filter((id) => !board.items.some((i) => i.kind === 'asset' && i.ref === id)); if (missing.length) await api.boardAddAssets(missing, 0, 0);
     setTimeout(() => { const ns = rf.getNodes().filter((n) => n.type === 'asset' && want.includes((n.data as unknown as BoardItem).ref ?? '') && !n.hidden); if (ns.length) void rf.fitView({ nodes: ns.map((n) => ({ id: n.id })), duration: 400, maxZoom: 1, padding: fitPad(0.5) }); else act.notify('The latest results are inside a folded group.'); }, missing.length ? 300 : 0);
   };

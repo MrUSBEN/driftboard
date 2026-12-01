@@ -39,7 +39,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
   const trashedCount = [...assets.values()].filter((a) => story.meta[a.id]?.trashed).length;
   const found = (a: { id: string; original_name: string | null }) => (!tag || story.meta[a.id]?.tags?.includes(tag))
     && matches(q, story.meta[a.id]?.name, story.meta[a.id]?.tags?.join(' '), story.meta[a.id]?.note, prompt.get(a.id), shotOf.get(a.id), a.original_name ?? undefined, a.id.slice(0, 8));
-  const pool = [...assets.values()].filter((a) => a.kind !== 'other' && found(a));
+  const pool = [...assets.values()].filter((a) => a.kind !== 'other' && found(a)).filter((a) => !story.meta[a.id]?.part);
   const live = pool.filter((a) => !story.meta[a.id]?.trashed);
   const counts = { all: live.length, image: live.filter((a) => a.kind === 'image').length, video: live.filter((a) => a.kind === 'video').length, audio: live.filter((a) => a.kind === 'audio').length, trash: pool.filter((a) => story.meta[a.id]?.trashed).length };
   // a search or tag looks in every folder; otherwise the open folder shows what is filed directly in it
