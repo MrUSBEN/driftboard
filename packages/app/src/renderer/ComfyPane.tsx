@@ -4,12 +4,14 @@ import { Button } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { api, type Slot } from './shared.tsx';
 import { SlotField } from './SlotField.tsx';
+import { openWorkflowImport } from './WorkflowImport.tsx';
+import { LoraCard } from './LoraCard.tsx';
 
 type ProfileInfo = Awaited<ReturnType<typeof api.profiles>>[number];
 type Health = Awaited<ReturnType<typeof api.comfyHealth>>[number];
 type Prefs = Awaited<ReturnType<typeof api.comfyPrefs>>;
 
-const isInput = (s: Slot) => s.type === 'image' || s.type === 'image_list' || s.type === 'video' || s.type === 'video_list' || s.type === 'audio_list';
+const isInput = (s: Slot) => s.type === 'image' || s.type === 'image_list' || s.type === 'video' || s.type === 'video_list' || s.type === 'audio_list' || s.type === 'lora_list';
 /** Settings that belong to the Generate form or the film (prompt, seed, length, size), not to a profile's defaults. */
 const isPerShot = (s: Slot) => s.role === 'prompt' || s.role === 'seed' || s.role === 'duration' || s.role === 'aspect' || (s.type === 'enum' && !!s.customSize) || (s.type === 'number' && /megapixel/.test(s.id));
 const announce = () => window.dispatchEvent(new Event('driftboard-profiles'));
@@ -43,7 +45,7 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
     } finally { setChecking(false); }
   }, []);
   const loadPrefs = useCallback(async () => setPrefs(await api.comfyPrefs()), []);
-  useEffect(() => { void loadPrefs(); void check(); }, [loadPrefs, check]);
+  useEffect(() => { void loadPrefs(); void check(); const f = () => { void check(); }; window.addEventListener('driftboard-profiles', f); return () => window.removeEventListener('driftboard-profiles', f); }, [loadPrefs, check]);
   if (!prefs) return <div className="empty">Loading…</div>;
 
   const setDefault = async (id: string, s: Slot, v: unknown) => {
@@ -59,10 +61,10 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
           <Button size="sm" icon="regen" disabled={checking} onClick={check}>{checking ? 'Checking…' : 'Check again'}</Button></div>
         <label>Server address</label>
         <input type="text" defaultValue={prefs.url} key={prefs.url} onBlur={async (e) => { if (e.target.value && e.target.value !== prefs.url) { await api.setComfyUrl(e.target.value); await loadPrefs(); await check(); } }} />
-        <div className="note">Every workflow below runs on a plain ComfyUI install: no custom node packs are needed. Optional speed-ups appear only when ComfyUI has them.</div>
+        <div className="note">The built-in workflows run on a plain ComfyUI install: no custom node packs are needed. Optional speed-ups appear only when ComfyUI has them.</div>
       </div>
 
-      <h3>Workflows</h3>
+      <div className="row"><h3 style={{ margin: 0 }}>Workflows</h3><span className="sp" /><Button icon="plus" kind="primary" onClick={() => openWorkflowImport()}>Add a ComfyUI workflow…</Button></div>
       <div className="note">A workflow profile is one ComfyUI workflow plus what Driftboard may change in it. Defaults set here apply to every generation; Create shows them under Advanced and can change them for one run.</div>
       {list.map((p) => {
         const h = health[p.id]; const on = p.enabled; const mine = prefs.profiles[p.id]?.defaults ?? {};
@@ -78,6 +80,7 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
               {changed > 0 && <span className="chip" title={Object.keys(mine).join(', ')}>{changed} default{changed === 1 ? '' : 's'} set</span>}
               <span className="sp" />
               {h && (h.ok ? <span className="chip ok"><Icon name="check" size={12} />ready</span> : <span className="chip bad" title={h.error ?? ''}><Icon name="warn" size={12} />{h.error ? 'cannot check' : 'missing parts'}</span>)}
+              {p.source === 'user' ? <><Button size="sm" kind="quiet" icon="pencil" onClick={() => openWorkflowImport({ profileId: p.id })}>Change…</Button><Button size="sm" kind="quiet" icon="trash" title="Moves its folder to the Recycle Bin" onClick={async () => { if (!(await confirmUser(`Delete “${p.title}”?`, 'The workflow leaves every model list. Pictures and clips made with it stay. Its folder goes to the Recycle Bin.', 'Delete', true))) return; const r = await api.workflowDelete(p.id); notify(r.ok ? `“${p.title}” was deleted` : r.error); announce(); await check(); }}>Delete</Button></> : <Button size="sm" kind="quiet" icon="copy" title="Make your own copy of this workflow and change what its form shows" onClick={() => openWorkflowImport({ profileId: p.id, copy: true })}>Copy and change…</Button>}
               <Button size="sm" onClick={() => setOpen(open === p.id ? null : p.id)}>{open === p.id ? 'Close' : 'Settings'}</Button>
             </div>
             {h && !h.ok && (h.missingNodes.length > 0 || h.missingModels.length > 0) && (
@@ -87,6 +90,7 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
               <div style={{ marginTop: 6 }}>
                 {models.length > 0 && <><b className="sub">Models</b><div className="note">Files come from ComfyUI's own folders. The stock file is marked; files that look like this model are listed first, any other file (a fine-tune) under "Other files".</div></>}
                 {models.map((s) => <div key={s.id}><SlotField slot={{ ...s, wfDefault: s.wfDefault ?? (s.type === 'enum' ? s.default : undefined) } as Slot} value={mine[s.id]} onChange={(v) => setDefault(p.id, s, v)} options={options[p.id]?.[s.id]} />{mine[s.id] !== undefined && <Button size="sm" kind="quiet" icon="restore" onClick={() => setDefault(p.id, s, undefined)}>Back to stock</Button>}</div>)}
+                {(p.slots as Slot[]).filter((s) => s.type === 'lora_list').map((s) => <LoraCard key={s.id} profileId={p.id} slot={s} value={mine[s.id]} saved={mine[s.id]} files={options[p.id]?.[s.id]} onChange={(v) => void setDefault(p.id, s, v.length ? v : undefined)} onSaved={() => void loadPrefs()} />)}
                 {rest.length > 0 && <b className="sub">Defaults</b>}
                 {rest.map((s) => <div key={s.id}><SlotField slot={s} value={mine[s.id]} onChange={(v) => setDefault(p.id, s, v)} options={options[p.id]?.[s.id]} />{mine[s.id] !== undefined && <Button size="sm" kind="quiet" icon="restore" onClick={() => setDefault(p.id, s, undefined)}>Workflow value</Button>}</div>)}
                 {!models.length && !rest.length && <div className="note">This profile has no settings to set here.</div>}

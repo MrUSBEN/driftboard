@@ -17,6 +17,12 @@ const isLink = (v: unknown): v is [string, number] => Array.isArray(v) && v.leng
  * Image slots take ComfyUI file names (the caller uploads first).
  * Missing seed gets a random one (returned in `values` so it can be recorded).
  */
+/** %date:yyyy-MM-dd% in a file name: ComfyUI's editor fills it in before it sends a workflow, its server does not. */
+function fillDates(g: Profile['workflow'], now = new Date()) {
+  const two = (n: number) => String(n).padStart(2, '0');
+  const part: Record<string, string> = { yyyy: String(now.getFullYear()), yy: two(now.getFullYear() % 100), MM: two(now.getMonth() + 1), M: String(now.getMonth() + 1), dd: two(now.getDate()), d: String(now.getDate()), hh: two(now.getHours()), h: String(now.getHours()), mm: two(now.getMinutes()), m: String(now.getMinutes()), ss: two(now.getSeconds()), s: String(now.getSeconds()) };
+  for (const n of Object.values(g)) for (const [k, v] of Object.entries(n.inputs)) if (typeof v === 'string' && v.includes('%date:') && /prefix|file|path|folder|name/i.test(k)) n.inputs[k] = v.replace(/%date:([^%]+)%/g, (_, f: string) => f.replace(/yyyy|yy|MM?|dd?|hh?|mm?|ss?/g, (x) => part[x] ?? x));
+}
 export function applySlots(profile: Profile, input: SlotValues): Applied {
   const g = clone(profile.workflow);
   const values: SlotValues = {};
@@ -45,7 +51,9 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
         if ((s.integer || s.role === 'seed') && !Number.isInteger(val)) throw new SlotError(`${s.id} must be a whole number`);
         if (s.min !== undefined && val < s.min) throw new SlotError(`${s.id} must be at least ${s.min}`);
         if (s.max !== undefined && val > s.max) throw new SlotError(`${s.id} must be at most ${s.max}`);
-        values[s.id] = val; bind(g, s.bind, val); bind(g, s.bindNegative ?? [], -val); break;
+        values[s.id] = val;
+        if (s.frames) { const { fps, step, offset } = s.frames; bind(g, s.bind, Math.max(offset || step, Math.round((val * fps - offset) / step) * step + offset)); break; }
+        bind(g, s.bind, val); bind(g, s.bindNegative ?? [], -val); break;
       }
       case 'enum': {
         const val = v ?? s.default;
@@ -64,7 +72,7 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
       case 'boolean': {
         const val = (v ?? s.default) as unknown;
         if (typeof val !== 'boolean') throw new SlotError(`${s.id} must be true or false`);
-        values[s.id] = val;
+        values[s.id] = val; bind(g, s.bind ?? [], val);
         for (const b of (val ? s.on : s.off)?.bypass ?? []) bypass(g, b.node, b.input);
         for (const id of (val ? s.on : s.off)?.remove ?? []) removeNode(g, id);
         for (const u of (val ? s.on : s.off)?.unset ?? []) if (g[u.node]) delete g[u.node]!.inputs[u.input];
@@ -74,6 +82,7 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
         if (v === undefined || v === null) {
           if (s.required) throw new SlotError(`${s.id} is required`);
           for (const b of s.whenAbsent?.bypass ?? []) bypass(g, b.node, b.input);
+          for (const u of s.whenAbsent?.unlink ?? []) if (g[u.node]) delete g[u.node]!.inputs[u.input];
           for (const id of s.whenAbsent?.remove ?? []) removeNode(g, id);
           break;
         }
@@ -105,6 +114,7 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
         if (v === undefined || v === null || v === '') {
           if (s.required) throw new SlotError(`${s.id} is required`);
           for (const b of s.whenAbsent?.bypass ?? []) bypass(g, b.node, b.input);
+          for (const u of s.whenAbsent?.unlink ?? []) if (g[u.node]) delete g[u.node]!.inputs[u.input];
           for (const id of s.whenAbsent?.remove ?? []) removeNode(g, id);
           break;
         }
@@ -125,6 +135,7 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
   const outputs = profile.manifest.outputs.filter((o) => g[o.node]);
   if (!outputs.length) throw new SlotError('No output node left in the workflow');
   dropDangling(g);
+  fillDates(g);
   return { graph: g, values, outputs };
 }
 
@@ -139,16 +150,18 @@ function applyCustomSize(g: Graph, profile: Profile, input: SlotValues, values: 
   const slot = profile.manifest.slots.find((s) => s.type === 'enum' && s.customSize);
   if (!slot || slot.type !== 'enum' || !slot.customSize) throw new SlotError('This model does not take a custom size.');
   if (typeof w !== 'number' || typeof h !== 'number' || !Number.isFinite(w) || !Number.isFinite(h) || w < 16 || h < 16 || w > 8192 || h > 8192) throw new SlotError('Custom size needs a width and a height between 16 and 8192.');
-  const nodeId = slot.customSize.node, node = g[nodeId];
-  if (!node) throw new SlotError(`Size node ${nodeId} is missing from the workflow`);
+  const cs = slot.customSize, nodeId = cs.node, node = nodeId ? g[nodeId] : undefined;
+  if (nodeId && !node) throw new SlotError(`Size node ${nodeId} is missing from the workflow`);
   // the user's own rounding (8, 16, 32, 64) wins over the node's: some models need 8, some 32
   const own = input.custom_multiple;
   if (own !== undefined && (typeof own !== 'number' || !Number.isInteger(own) || own < 1 || own > 256)) throw new SlotError('Rounding must be a whole number from 1 to 256.');
-  const mult = typeof own === 'number' ? own : typeof node.inputs.multiple === 'number' && node.inputs.multiple > 0 ? node.inputs.multiple : 8;
+  const mult = typeof own === 'number' ? own : cs.multiple ?? (typeof node?.inputs.multiple === 'number' && node.inputs.multiple > 0 ? node.inputs.multiple : 8);
   const snap = (n: number) => Math.max(mult, Math.round(n / mult) * mult);
   const W = snap(w), H = snap(h);
-  for (const n of Object.values(g)) for (const [k, v] of Object.entries(n.inputs)) if (isLink(v) && v[0] === nodeId) n.inputs[k] = v[1] === 0 ? W : v[1] === 1 ? H : v;
-  delete g[nodeId];
+  if (nodeId) {
+    for (const n of Object.values(g)) for (const [k, v] of Object.entries(n.inputs)) if (isLink(v) && v[0] === nodeId) n.inputs[k] = v[1] === 0 ? W : v[1] === 1 ? H : v;
+    delete g[nodeId];
+  } else { bind(g, cs.width ?? [], W); bind(g, cs.height ?? [], H); }
   values.custom_width = W; values.custom_height = H; if (typeof own === 'number') values.custom_multiple = own;
   return nodeId;
 }

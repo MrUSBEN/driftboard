@@ -147,15 +147,19 @@ const RAIL: { id: PanelId; icon: IconName; label: string; sub?: string }[] = [
   { id: 'auto', icon: 'auto', label: 'Auto' },
   { id: 'assistant', icon: 'assistant', label: 'Assistant' }, { id: 'library', icon: 'library', label: 'Library' },
 ];
+/** The old automatic story: off unless switched on in Settings › Appearance. */
+export const autoOn = () => { try { return localStorage.getItem('driftboard.showAuto') === '1'; } catch { return false; } };
+export const setAutoOn = (on: boolean) => { try { localStorage.setItem('driftboard.showAuto', on ? '1' : '0'); } catch { /* ignore */ } window.dispatchEvent(new Event('driftboard-auto')); };
+export function useAutoOn() { const [on, set] = useState(autoOn); useEffect(() => { const f = () => set(autoOn()); window.addEventListener('driftboard-auto', f); return () => window.removeEventListener('driftboard-auto', f); }, []); return on; }
 export function Rail({ panel, onPanel, openSettings }: { panel: PanelId | null; onPanel: (p: PanelId) => void; openSettings: () => void }) {
   const { jobs } = useContext(C);
-  const active = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
+  const active = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length, auto = useAutoOn();
   const item = (id: PanelId, icon: IconName, label: string, extra?: ReactNode, sub?: string) => (
     <button key={id} type="button" className={panel === id ? 'on' : ''} aria-pressed={panel === id} title={panel === id ? `Close ${label}` : label} onClick={() => onPanel(id)}><Icon name={icon} size={19} /><span>{label}</span>{sub && <em className="railSub">{sub}</em>}{extra}</button>
   );
   return (
     <nav className="rail" aria-label="Panels">
-      {RAIL.map((r) => item(r.id, r.icon, r.label, undefined, r.sub))}
+      {RAIL.filter((r) => r.id !== 'auto' || auto).map((r) => item(r.id, r.icon, r.label, undefined, r.sub))}
       <span className="sp" />
       {item('activity', 'activity', 'Activity', active > 0 ? <i className="badge run" aria-label={`${active} running or queued`}>{active}</i> : undefined)}
       <button type="button" title="Settings" onClick={openSettings}><Icon name="settings" size={19} /><span>Settings</span></button>

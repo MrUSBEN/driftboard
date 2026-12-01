@@ -11,7 +11,9 @@ import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
 import { LlmHub } from './llmHub.ts';
 import { logger, log } from './logger.ts';
 import { zipStore } from './zip.ts';
+import { Workflows, type WorkflowDraft } from './workflows.ts';
 import { registerLlm } from './llmApi.ts';
+import { ScriptPlans, type ElCat, type ScriptPlanOpts } from './script.ts';
 import { DirectorService, lintPrompt, type TargetProfile, type Bible } from '@driftboard/director';
 import type { JobView, ExportRec } from './api.ts';
 
@@ -229,7 +231,22 @@ function register() {
     return out;
   });
   h('openProfilesFolder', async () => { await import('node:fs/promises').then((fs) => fs.mkdir(userProfilesDir(), { recursive: true })); await shell.openPath(userProfilesDir()); return userProfilesDir(); });
-  h('reloadProfiles', async () => { await reloadProfiles(); optionCache.clear(); if (project) makeRunner(); return { count: profiles.length, errors: profileErrors }; });
+  const wf = new Workflows({ url: () => comfyUrl, userDir: userProfilesDir, profiles: () => profiles, reload: async () => { await reloadProfiles(); optionCache.clear(); runner?.setProfiles(profiles); } });
+  h('workflowPick', async () => {
+    const r = await dialog.showOpenDialog(win!, { title: 'Import a ComfyUI workflow', properties: ['openFile'], filters: [{ name: 'Workflow, or a picture or clip made by ComfyUI', extensions: ['json', 'png', 'mp4', 'webm', 'mkv', 'mov'] }] });
+    return r.canceled || !r.filePaths[0] ? { ok: false, error: '', cancelled: true } : wf.fromFile(r.filePaths[0]);
+  });
+  h('workflowFile', (file: string) => wf.fromFile(file));
+  h('workflowText', (text: string) => wf.fromText(text));
+  h('workflowComfyList', () => wf.comfyList().catch(() => []));
+  h('workflowComfy', (p: string) => wf.fromComfy(p));
+  h('workflowOpen', (id: string) => wf.open(id));
+  h('workflowSave', (d: WorkflowDraft, base?: string) => wf.save(d, base));
+  h('workflowDelete', async (id: string) => {
+    const p = profiles.find((x) => x.manifest.id === id); if (!p || p.source !== 'user') return { ok: false, error: 'Only your own workflows can be deleted.' };
+    try { await shell.trashItem(p.dir); await reloadProfiles(); optionCache.clear(); runner?.setProfiles(profiles); return { ok: true }; } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  h('reloadProfiles', async () => { await reloadProfiles(); optionCache.clear(); runner?.setProfiles(profiles); return { count: profiles.length, errors: profileErrors }; });
   h('projectCurrent', () => (project ? { dir: project.dir, name: project.info.name } : null));
   h('projectNew', async () => {
     const r = await dialog.showOpenDialog(win!, { title: 'Choose an empty folder for the new project', properties: ['openDirectory', 'createDirectory'] });
@@ -486,7 +503,7 @@ function register() {
       const t = 'bind' in s && s.bind?.[0] ? p.workflow[s.bind[0].node]?.inputs[s.bind[0].input] : undefined;
       const wfDefault = (s.type === 'number' || s.type === 'enum') && (typeof t === 'number' || typeof t === 'string') ? t : undefined;
       const cs = s.type === 'enum' ? s.customSize : undefined;
-      const customMultiple = cs ? (p.workflow[cs.node]?.inputs.multiple as number | undefined) ?? 8 : undefined;
+      const customMultiple = cs ? cs.multiple ?? (cs.node ? p.workflow[cs.node]?.inputs.multiple as number | undefined : undefined) ?? 8 : undefined;
       return { ...s, ...(wfDefault !== undefined ? { wfDefault } : {}), ...(customMultiple ? { customMultiple } : {}) };
     }),
   })));
@@ -748,7 +765,7 @@ function register() {
    * scene, which then goes along as the last reference picture, so people, clothing and light match across the cut.
    * Kept in the project, so they survive a restart.
    */
-  type Assign = { kind: 'frame'; shotId: string } | { kind: 'bibleRef'; cat: 'characters' | 'places' | 'props'; id: string; batch: string };
+  type Assign = { kind: 'frame'; shotId: string } | { kind: 'bibleRef'; cat: 'characters' | 'places' | 'props'; id: string; batch: string; /** a story's Script panel (missing = Auto's bible) */ script?: string };
   type FrameWait = { shotId: string; profileId: string; values: Record<string, unknown>; refSlot: string; max: number };
   const loadJson = <T,>(k: string, d: T): T => { try { return JSON.parse(project?.loadBlob(k) ?? '') as T; } catch { return d; } };
   const saveJson = (k: string, v: unknown) => project?.saveBlob(k, JSON.stringify(v));
@@ -767,6 +784,10 @@ function register() {
   onAssignedJob = (jobId, assetId) => {
     const all = loadJson<Record<string, Assign>>('assign', {}); const a = all[jobId]; if (!a || !project) return;
     delete all[jobId];
+    if (a.kind === 'bibleRef' && a.script) {
+      if (assetId) { for (const [k, v] of Object.entries(all)) if (v.kind === 'bibleRef' && v.batch === a.batch) delete all[k]; scripts.picture(a.script, a.cat, a.id, assetId); }
+      saveJson('assign', all); return;
+    }
     if (a.kind === 'bibleRef') {
       if (assetId && D().state.bible) {
         for (const [k, v] of Object.entries(all)) if (v.kind === 'bibleRef' && v.batch === a.batch) delete all[k];   // the other pictures of the batch stay on the canvas
@@ -824,6 +845,16 @@ function register() {
     return err ? { ok: false, error: err } : { ok: true, waiting: false };
   });
   h('framesComing', () => [...framesComing()]);
+  /* the Script panel of the Story: each story has its own plan */
+  const scripts = new ScriptPlans({ project: () => project, hub, targets, emit: (e) => send('script', e), changed: () => send('board') });
+  h('scriptView', (id: string) => scripts.view(id));
+  h('scriptPlan', (id: string, o: ScriptPlanOpts) => scripts.plan(id, o));
+  h('scriptUpdate', (id: string, patch: any) => scripts.update(id, patch));
+  h('scriptCancel', (id: string) => scripts.cancel(id));
+  h('scriptClear', (id: string) => scripts.clear(id));
+  h('scriptAdd', (id: string, keys: string[]) => scripts.add(id, keys));
+  h('scriptPicture', (id: string, cat: ElCat, elId: string, asset?: string) => scripts.picture(id, cat, elId, asset));
+  h('scriptMake', async (id: string, profileId: string, values: Record<string, unknown>, cat: ElCat, elId: string, batch: string) => { const err = await enqueueAssigned(profileId, values, { kind: 'bibleRef', cat, id: elId, batch, script: id }); return err ? { ok: false, error: err } : { ok: true }; });
   /** Make a reference picture for a bible element; the first picture of the batch to finish becomes its reference. */
   h('bibleRefMake', async (profileId: string, values: Record<string, unknown>, cat: 'characters' | 'places' | 'props', id: string, batch: string) => {
     const err = await enqueueAssigned(profileId, values, { kind: 'bibleRef', cat, id, batch });

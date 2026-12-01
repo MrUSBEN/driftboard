@@ -40,6 +40,9 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
     for (const p of profiles) this.profiles.set(p.manifest.id, p);
   }
 
+  /** Other workflows were added, changed or removed: running and queued jobs are not disturbed. */
+  setProfiles(list: Profile[]) { this.profiles = new Map(list.map((p) => [p.manifest.id, p])); this.preflightCache.clear(); }
+
   /** Validate, record the recipe (with a fixed seed so retries reproduce), and queue. */
   async enqueue(req: EnqueueRequest): Promise<Job> {
     const profile = this.profiles.get(req.profileId);

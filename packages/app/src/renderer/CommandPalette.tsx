@@ -9,7 +9,7 @@ import { assetName } from './Canvas.tsx';
 import { setTheme } from './theme/theme.ts';
 import { requestExport } from './Timeline.tsx';
 import { bindOf, hit } from './keys.ts';
-import type { PanelId, SettingsPane } from './Shell.tsx';
+import { autoOn, type PanelId, type SettingsPane } from './Shell.tsx';
 import type { Asset } from '../main/api.ts';
 import { requestLibraryView, requestStoryGoto } from './goto.ts';
 
@@ -75,7 +75,7 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     add('Actions', 'Arrange the canvas by lineage', 'lineage', () => canvasAct('arrangeLineage'), 'tidy');
     add('Actions', 'Open the Story', 'story', () => host.setPanel('story'), 'script scenes shots');
     add('Actions', 'Open Sketch', 'sketch', () => host.setPanel('sketch'), 'draw sketch paint brush layers cutout');
-    add('Actions', 'Open Auto (experimental: script, bible, board, shots, LLM director)', 'auto', () => host.setPanel('auto'), 'story director script bible board shots automatic');
+    if (autoOn()) add('Actions', 'Open Auto (experimental: script, bible, board, shots, LLM director)', 'auto', () => host.setPanel('auto'), 'story director script bible board shots automatic');
     add('Actions', 'Ask the Assistant', 'assistant', () => host.setPanel('assistant'), 'chat llm');
     add('Actions', 'Open the Library', 'library', () => host.setPanel('library'), 'files assets');
     add('Actions', 'Open the Trash', 'trash', () => { requestLibraryView('trash'); host.setPanel('library'); }, 'deleted restore');
@@ -83,9 +83,13 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     add('Actions', 'Show messages', 'bell', () => host.openActivity('messages'), 'notifications');
     add('Actions', 'Show the log', 'list', () => host.openActivity('log'), 'errors');
     // stories and their shots
-    for (const s of story.stories) add('Stories', s.name || 'Untitled story', 'story', () => { requestStoryGoto(s.id); host.setPanel('auto'); }, 'story');
+    // the cards of the Story panel
+    const go = (sid: string, shot?: string) => { try { localStorage.setItem('driftboard.msStory', sid); } catch { /* ignore */ } host.setPanel('story'); setTimeout(() => window.dispatchEvent(new CustomEvent('driftboard-ms-goto', { detail: { sid, shot } })), 120); };
+    for (const s of story.ms.stories) add('Stories', s.name, 'story', () => go(s.id), 'story');
+    for (const i of story.ms.items) if (i.kind === 'shot') add('Shots', i.name, 'scene', () => go(i.storyId, i.id), `${i.frame.prompt} ${i.clip.prompt}`.slice(0, 300), undefined, story.ms.stories.find((s) => s.id === i.storyId)?.name);
+    if (autoOn()) for (const s of story.stories) add('Stories', s.name || 'Untitled story', 'story', () => { requestStoryGoto(s.id); host.setPanel('auto'); }, 'story');
     const storyName = new Map(story.stories.map((s) => [s.id, s.name]));
-    for (const t of story.all) for (const sh of t.shots) {
+    if (autoOn()) for (const t of story.all) for (const sh of t.shots) {
       const sid = t.scene.storyId;
       add('Shots', sh.name, 'scene', () => { if (sid) requestStoryGoto(sid, sh.id); host.setPanel('auto'); }, `${t.scene.name} ${sh.prompt ?? ''}`.slice(0, 300), undefined, [sid ? storyName.get(sid) : '', t.scene.name].filter(Boolean).join(' › '));
     }

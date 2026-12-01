@@ -1,0 +1,15 @@
+.wfScreen { position:fixed; inset:0; z-index:1160; background:var(--s2); display:flex; flex-direction:column; }
+.wfHead { background:var(--s1); display:flex; align-items:center; gap:9px; padding:9px 14px; border-bottom:1px solid var(--line); flex:none; } .wfHead h2 { margin:0; font-size:16px; } .wfHead .sp { flex:1; }
+.wfPick { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:14px; padding:18px; overflow:auto; align-items:start; } .wfPick .card { display:flex; flex-direction:column; gap:9px; margin:0; } .wfPick h3 { margin:0; }
+.wfList { max-height:52vh; overflow:auto; display:flex; flex-direction:column; } .wfList { gap:4px; } .wfList .mi { display:flex; gap:8px; width:100%; text-align:left; align-items:center; } .wfList .mt { flex:1; }
+.wfMain { flex:1; min-height:0; display:grid; grid-template-columns:minmax(380px, 1fr) minmax(380px, 1fr); }
+.wfCol { min-height:0; display:flex; flex-direction:column; gap:9px; padding:14px 16px; } .wfCol.form { border-left:1px solid var(--line); background:var(--s1); }
+.wfTop { display:flex; flex-direction:column; gap:8px; }
+.wfCands, .wfForm { flex:1; min-height:0; overflow:auto; display:flex; flex-direction:column; gap:7px; padding-right:4px; }
+.wfNode { border:1px solid var(--line); border-radius:var(--r); background:var(--s1); flex:none; padding-bottom:3px; } .wfNodeH { display:flex; gap:8px; align-items:baseline; font-size:12px; font-weight:600; padding:6px 10px 2px; }
+.wfCand { display:flex; align-items:center; gap:7px; padding:4px 10px; font-size:12.5px; cursor:pointer; min-width:0; margin:0; color:var(--text); } .wfCand .nm { white-space:nowrap; } .wfCand .v { flex:1; min-width:0; text-align:right; color:var(--faint); font-size:11px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; } .wfCand.on .nm { font-weight:600; } .wfCand .chip { font-size:10.5px; }
+.wfField { border:1px solid var(--line); border-radius:var(--r); padding:7px 10px; display:flex; flex-direction:column; gap:6px; background:var(--s1); flex:none; } .wfField.open { border-color:var(--select); }
+.wfFieldH { display:flex; align-items:center; gap:7px; min-width:0; cursor:grab; } .wfFieldH .nm { font-weight:600; color:var(--text); } .wfFieldH .sp { flex:1; }
+.wfSet { display:flex; flex-direction:column; gap:8px; } .wfPrev { pointer-events:none; opacity:.85; } .wfPrev .lbl, .wfPrev .field > .lbl { display:none; }
+.wfDone { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; padding:20px; } .wfDone .dim { max-width:560px; }
+.wfFieldH > svg:first-child, .wfFieldH > .ic:first-child { stroke-width:3; flex:none; }

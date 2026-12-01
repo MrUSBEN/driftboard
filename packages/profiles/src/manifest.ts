@@ -19,16 +19,21 @@ export const MODEL_KINDS = ['unet', 'clip', 'vae', 'lora', 'checkpoint'] as cons
 
 export const Slot = z.discriminatedUnion('type', [
   z.object({ ...Base, type: z.literal('text'), bind: z.array(Bind).min(1), default: z.string().optional(), required: z.boolean().optional(), promptGuide: z.string().optional() }),
-  z.object({ ...Base, type: z.literal('number'), bind: z.array(Bind).min(1), /** inputs that get the value with its sign flipped (e.g. a frame index counted from the end) */ bindNegative: z.array(Bind).optional(), default: z.number().optional(), min: z.number().optional(), max: z.number().optional(), integer: z.boolean().optional() }),
+  z.object({ ...Base, type: z.literal('number'), bind: z.array(Bind).min(1), /** inputs that get the value with its sign flipped (e.g. a frame index counted from the end) */ bindNegative: z.array(Bind).optional(), default: z.number().optional(), min: z.number().optional(), max: z.number().optional(), integer: z.boolean().optional(),
+    /** The form gives seconds, the node wants frames: fps times that, on the grid step * n + offset. */
+    frames: z.object({ fps: z.number().positive(), step: z.number().int().min(1).default(1), offset: z.number().int().min(0).default(0) }).optional() }),
   z.object({ ...Base, type: z.literal('enum'), bind: z.array(Bind).min(1), options: z.array(z.string()).optional(), default: z.string().optional(),
     /** A model file choice: options are the files ComfyUI has for this kind; `family` (a regex) lists the matching ones first. */
     model: z.enum(MODEL_KINDS).optional(), family: z.string().optional(),
     /** A node whose outputs 0 and 1 are width and height (e.g. ResolutionSelector): custom_width/custom_height replace it with fixed numbers. */
-    customSize: z.object({ node: z.string() }).optional(),
+    /** Or plain inputs that take the width and the height. */
+    customSize: z.object({ node: z.string().optional(), width: z.array(Bind).optional(), height: z.array(Bind).optional(), multiple: z.number().int().positive().optional() }).optional(),
     /** Options that stand for a number (e.g. "1024 px" -> 1024). "long_side" = the longer side of the size the job runs at. A bind with an empty input name puts the number wherever the node's output was read. */
     numbers: z.record(z.string(), z.union([z.number(), z.literal('long_side')])).optional() }),
   z.object({
     ...Base, type: z.literal('boolean'), default: z.boolean().default(false),
+    /** Inputs that get the value itself. */
+    bind: z.array(Bind).optional(),
     /** Nodes to delete from the graph when the toggle is off / on. */
     off: z.object({ remove: z.array(z.string()).default([]), /** inputs to delete from a node */ unset: z.array(Bind).default([]), /** pass-through nodes to cut out (consumers read the node's own input) */ bypass: z.array(Bind).default([]) }).optional(),
     on: z.object({ remove: z.array(z.string()).default([]), unset: z.array(Bind).default([]), bypass: z.array(Bind).default([]) }).optional(),
@@ -42,18 +47,18 @@ export const Slot = z.discriminatedUnion('type', [
     /** Or: add a loader node and link it to a node input (for optional inputs absent from the saved graph). */
     addNode: z.object({ class_type: z.string(), input: z.string(), fixed: z.record(z.string(), z.unknown()).optional(), linkTo: Bind }).optional(),
     /** When no picture is given: pass-through nodes to cut out and nodes to delete (same as for a video slot). */
-    whenAbsent: z.object({ bypass: z.array(Bind).default([]), remove: z.array(z.string()).default([]) }).optional(),
+    whenAbsent: z.object({ bypass: z.array(Bind).default([]), remove: z.array(z.string()).default([]), /** inputs of other nodes that can do without it */ unlink: z.array(Bind).default([]) }).optional(),
   }),
   z.object({
     ...Base, type: z.literal('image_list'), min: z.number().int().default(0), max: z.number().int(),
     autogrow: z.object({ node: z.string(), inputPrefix: z.string(), loaderTemplate: Loader }),
   }),
   z.object({
-    ...Base, type: z.literal('video'), required: z.boolean().optional(),
+    ...Base, type: z.literal('video'), required: z.boolean().optional(), /** what it takes (a clip unless it says sound) */ media: z.enum(['video', 'audio']).optional(),
     /** The loader node(s) whose file input takes the uploaded clip. */
     bind: z.array(Bind).min(1),
     /** When no clip is given: pass-through nodes to cut out (consumers get the node's own input instead) and nodes to delete. */
-    whenAbsent: z.object({ bypass: z.array(Bind).default([]), remove: z.array(z.string()).default([]) }).optional(),
+    whenAbsent: z.object({ bypass: z.array(Bind).default([]), remove: z.array(z.string()).default([]), /** inputs of other nodes that can do without it */ unlink: z.array(Bind).default([]) }).optional(),
   }),
   z.object({ ...Base, type: z.literal('video_list'), min: z.number().int().default(0), max: z.number().int(),
     autogrow: z.object({ node: z.string(), inputPrefix: z.string(), loaderTemplate: Loader,

@@ -23,12 +23,13 @@ import { hit } from './keys.ts';
 import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
 import { EditAreaHost } from './editArea/EditArea.tsx';
+import { WorkflowImportHost } from './WorkflowImport.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
 import { PickBanner } from './AddSource.tsx';
 import { StoryManual } from './StoryManual.tsx';
 import { SketchWorkspace } from './sketch/SketchWorkspace.tsx';
-import { TopBar, Rail, StatusBar, PanelTools, Gutter, type PanelId, type SettingsPane } from './Shell.tsx';
+import { TopBar, Rail, StatusBar, PanelTools, Gutter, useAutoOn, type PanelId, type SettingsPane } from './Shell.tsx';
 import { ActivityPanel, type ActivityTab, type Note } from './Activity.tsx';
 import { CommandPaletteHost, type PaletteHost } from './CommandPalette.tsx';
 
@@ -55,6 +56,8 @@ export function App() {
   const [selected, setSelected] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [panel, setPanelState] = useState<PanelId | null>(loadPanel);
+  const showAuto = useAutoOn();
+  useEffect(() => { if (!showAuto) setPanelState((p) => (p === 'auto' ? 'story' : p)); }, [showAuto]);
   const setPanel = useCallback((p: PanelId | null) => { setPanelState(p); try { localStorage.setItem('driftboard.panel', p ?? 'none'); } catch { /* ignore */ } }, []);
   const [activityTab, setActivityTab] = useState<ActivityTab>('jobs');
   const [settings, setSettings] = useState<SettingsPane | null>(null);
@@ -174,6 +177,8 @@ export function App() {
       }).catch(() => {});
     }
   }, [board.items, takeOf, jobs, story.activeId, setPanel]);
+  // a workflow was just added: show it in Create
+  useEffect(() => { const f = (e: Event) => { const id = (e as CustomEvent<string>).detail; setSettings(null); setDraftStack([]); setDraft({ profileId: id, values: {}, inputs: {}, title: 'Create' }); setPanel('create'); }; window.addEventListener('driftboard-open-profile', f); return () => window.removeEventListener('driftboard-open-profile', f); }, [setPanel]);
   const focusAsset = useCallback((assetId: string) => setFocus((f) => ({ assetId, n: (f?.n ?? 0) + 1 })), []);
   const panelRef = useRef(panel); panelRef.current = panel;
   // Show on canvas, from anywhere: the asset goes on the canvas when it is not there, then the canvas goes to it
@@ -213,7 +218,7 @@ export function App() {
               <section className="fpanel" aria-label={panel} data-area={panel} data-undo="project">
                 {panel === 'activity'
                   ? <ActivityPanel tab={activityTab} setTab={(t) => { setActivityTab(t); if (t === 'messages') setUnread(0); }} notes={notes} clearNotes={() => { setNotes([]); setUnread(0); }} openDraft={openDraft} notify={notify} focus={focusAsset} />
-                  : panel === 'story' ? <StoryManual selectedAssets={selAssetIds} focus={focusAsset} notify={notify} openAuto={() => setPanel('auto')} />
+                  : panel === 'story' ? <StoryManual selectedAssets={selAssetIds} focus={focusAsset} notify={notify} openAuto={showAuto ? () => setPanel('auto') : undefined} />
                   : panel === 'auto' ? <><div className="ph autoHead"><h2>Auto</h2><span className="capsule" title="The automatic story system. It still works, and may change or go away.">experimental</span></div><StoryWorkspace selectedAssets={selAssetIds} focus={focusAsset} notify={notify} openDraft={openDraft} /></>
                   : panel === 'assistant' ? <AssistantTab notify={notify} openDraft={openDraft} selectedAssets={selAssetIds} />
                   : panel === 'create' ? <GenerateTab draft={draft} setDraft={setDraft} selectedAssets={selAssetIds} stack={draftStack} setStack={setDraftStack} />
@@ -247,6 +252,7 @@ export function App() {
       </div>
       {showProjects && project && <ProjectsScreen hasProject comfy={comfy} notify={notify} onClose={() => setShowProjects(false)} onNew={() => void choose(api.projectNew).then(() => setShowProjects(false))} onOpenFolder={() => void choose(api.projectOpen).then(() => setShowProjects(false))} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } notify(`Switched to ${r.project.name} (the previous project was saved)`); return r.project; }); }} />}
       {settings && <SettingsSheet pane={settings} setPane={setSettings} onClose={() => setSettings(null)} notify={notify} />}
+      <WorkflowImportHost notify={notify} />
       <AskHost />
       {project && <EditAreaHost notify={notify} />}
       <ContinuityHost />

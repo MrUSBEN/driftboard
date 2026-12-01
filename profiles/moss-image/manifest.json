@@ -115,7 +115,8 @@
         }
       ],
       "customSize": {
-        "node": "30"
+        "node": "30",
+        "multiple": 16
       }
     },
     {

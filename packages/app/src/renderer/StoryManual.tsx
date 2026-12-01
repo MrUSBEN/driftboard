@@ -15,6 +15,7 @@ import { applyPicks } from '@driftboard/editor';
 import { Icon } from './ui/Icon.tsx';
 import { Button, IconButton, Menu, Popover, Seg, Empty, type MenuItem } from './ui/ui.tsx';
 import { Thumb, Capsule, GenButton, type StepState } from './ManualParts.tsx';
+import { ScriptPanel } from './ScriptPanel.tsx';
 import { AddSource } from './AddSource.tsx';
 import { PrepInput } from './PrepInput.tsx';
 import { MentionBox, resolveMentions, type Cand } from './MentionBox.tsx';
@@ -61,7 +62,9 @@ function NameBox({ value, onSave }: { value: string; onSave: (v: string) => void
   return <input className="mName" value={t} aria-label="Name" onChange={(e) => setT(e.target.value)} onBlur={() => { if (t.trim() && t !== value) onSave(t.trim()); else setT(value); }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); e.stopPropagation(); }} />;
 }
 
-export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selectedAssets: string[]; focus: (assetId: string) => void; notify: (m: string) => void; openAuto: () => void }) {
+export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selectedAssets: string[]; focus: (assetId: string) => void; notify: (m: string) => void; /** only when the old Auto panel is switched on */ openAuto?: () => void }) {
+  const [scriptOpen, setScriptOpen] = useState(() => { try { return localStorage.getItem('driftboard.msScript') === '1'; } catch { return false; } });
+  const toggleScript = (on: boolean) => { setScriptOpen(on); try { localStorage.setItem('driftboard.msScript', on ? '1' : '0'); } catch { /* ignore */ } };
   const { story, assets, jobs, progress, profiles, film, board } = useContext(C);
   const editor = useStore();
   const ms = story.ms;
@@ -354,6 +357,9 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
   };
   const jump = (v: string) => { const n = parseInt(v, 10); const sh = shots[n - 1]; if (!sh) return notify(`There is no shot ${v}.`); setOpen((o) => new Set(o).add(sh.id)); setTimeout(() => { const el = document.getElementById('ms-' + sh.id); el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1200); }, 60); };
 
+  const jumpTo = (id: string) => { setOpen((o) => new Set(o).add(id)); setTimeout(() => { const el = document.getElementById('ms-' + id); el?.scrollIntoView({ block: 'center', behavior: 'smooth' }); el?.classList.add('flash'); setTimeout(() => el?.classList.remove('flash'), 1200); }, 120); };
+  useEffect(() => { const f = (e: Event) => { const d = (e as CustomEvent<{ sid: string; shot?: string }>).detail; setSid(d.sid); if (d.shot) jumpTo(d.shot); }; window.addEventListener('driftboard-ms-goto', f); return () => window.removeEventListener('driftboard-ms-goto', f); }, []);
+
   const env: Env = { jobTakes: (sh, st) => steps.get(`${sh.id}|${st}`)?.done ?? [], nextShot: (sh) => { const i = shots.findIndex((x) => x.id === sh.id); return i >= 0 ? shots[i + 1] : undefined; }, storyMeta: story.meta, selected: selectedAssets, size, imageModels, frameModel, knownOf, labelOf, clipNums, clipRefs, op, assets, refs, takesOf, stateOf, busy, countOf, setCount: (sh, st, n) => setCounts((c) => ({ ...c, [`${sh.id}|${st}`]: n })), sel, select, togglePick, sendClip, removeTake, view: trimmedOf, onTimeline, go, writeFor, writing, cancelStep, selectedImages, videos, clipModel, notify, setMenu, prevShot, ensureSeam, selectedVideos, selectedAudios, mediaNums, clipMedia, seamOf, startOf };
 
   /* ---- layout ---- */
@@ -394,7 +400,8 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
           : story0 && <NameBox value={story0.name} onSave={(v) => void op('renameStory', story0.id, v)} />}
         <span className="sp" />
         <IconButton size="sm" icon="plus" label="New story" onClick={async () => { const n = await askText('New story', 'Name', { placeholder: 'e.g. The detective', ok: 'Create' }); if (n) { const s = await op('addStory', n) as { id: string }; setSid(s.id); try { localStorage.setItem('driftboard.msStory', s.id); } catch { /* ignore */ } } }} />
-        <IconButton size="sm" icon="auto" label="Open Auto (experimental)" onClick={openAuto} />
+        <Button size="sm" kind={scriptOpen ? undefined : 'quiet'} icon="text" aria-pressed={scriptOpen} title="Paste a script: the LLM plans the shots, you choose which become cards" onClick={() => toggleScript(!scriptOpen)}>Script</Button>
+        {openAuto && <IconButton size="sm" icon="auto" label="Open Auto (the old automatic story)" onClick={openAuto} />}
       </div>
       <div className="pb mBody">
         <div className="mBar">
@@ -403,6 +410,7 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
           <Button size="sm" kind="primary" icon="film" onClick={() => void picksToTimeline()} title="Put the picked clips on the timeline in story order">Picks to timeline</Button>
           <span className="sp" />
         </div>
+        {scriptOpen && sidNow && <ScriptPanel key={sidNow} storyId={sidNow} selected={selectedAssets} notify={notify} onClose={() => toggleScript(false)} />}
         <Shelf refs={refs} sid={sidNow} open={shelfOpen} toggle={toggleShelf} env={env} />
         <div className="mTools">
           <Seg label="View" size="sm" value={view} onChange={setView} options={[{ value: 'row', label: 'Row' }, { value: 'compact', label: 'Compact' }, { value: 'strip', label: 'Strip' }]} />

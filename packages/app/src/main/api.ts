@@ -85,6 +85,17 @@ export interface AppApi {
   directorSetTarget(id: string): Promise<void>;
   directorUpdate(patch: Partial<Pick<DirectorState, 'bible' | 'scenes' | 'shots' | 'prompts' | 'style' | 'accepted' | 'name' | 'storyId' | 'maxPart'>>): Promise<DirectorState>;
   directorRun(step: DirectorStep, opts?: { only?: string | string[]; force?: boolean }): Promise<{ ok: true; state: DirectorState } | { ok: false; error: string }>;
+  /** The Script panel of a story (paste a script, plan shots, take them into the story). */
+  scriptView(storyId: string): Promise<import('./script.ts').ScriptView>;
+  scriptPlan(storyId: string, o: import('./script.ts').ScriptPlanOpts): Promise<{ ok: boolean; error?: string; view: import('./script.ts').ScriptView }>;
+  scriptUpdate(storyId: string, patch: Partial<Pick<DirectorState, 'bible' | 'shots' | 'style' | 'maxPart'>>): Promise<import('./script.ts').ScriptView>;
+  scriptCancel(storyId: string): Promise<void>;
+  scriptClear(storyId: string): Promise<import('./script.ts').ScriptView>;
+  scriptAdd(storyId: string, keys: string[]): Promise<{ added: number; view: import('./script.ts').ScriptView }>;
+  /** Set (or take off) the picture of a character, place or thing; it goes to the shelf and to the cards it plays in. */
+  scriptPicture(storyId: string, cat: import('./script.ts').ElCat, elId: string, asset?: string): Promise<import('./script.ts').ScriptView>;
+  scriptMake(storyId: string, profileId: string, values: Record<string, unknown>, cat: import('./script.ts').ElCat, elId: string, batch: string): Promise<{ ok: true } | { ok: false; error: string }>;
+  onScript(cb: (e: import('./script.ts').ScriptEvent) => void): () => void;
   directorCancel(): Promise<void>;
   directorAccept(): Promise<{ scenesAdded: number; shotsAdded: number; shotsUpdated: number }>;
   directorImportFile(): Promise<string | null>;
@@ -161,6 +172,15 @@ export interface AppApi {
   /** A flattened sketch (PNG) becomes a project asset and lands on the canvas. */
   assetData(id: string): Promise<{ mime: string; b64: string } | null>;
   sketchToCanvas(pngBase64: string, name: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  /** Your own ComfyUI workflows (see main/workflows.ts). */
+  workflowPick(): Promise<import('./workflows.ts').WorkflowRead | { ok: false; error: string; cancelled: true }>;
+  workflowFile(file: string): Promise<import('./workflows.ts').WorkflowRead>;
+  workflowText(text: string): Promise<import('./workflows.ts').WorkflowRead>;
+  workflowComfyList(): Promise<{ path: string; modified: number }[]>;
+  workflowComfy(path: string): Promise<import('./workflows.ts').WorkflowRead>;
+  workflowOpen(profileId: string): Promise<import('./workflows.ts').WorkflowOpened>;
+  workflowSave(d: import('./workflows.ts').WorkflowDraft, base?: string): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
+  workflowDelete(profileId: string): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Edit area (see renderer/editArea). */
   areaCrop(pngBase64: string, sourceId?: string): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
   areaSave(pngBase64: string, rec: import('../renderer/editArea/open.ts').AreaRecord): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;

@@ -31,6 +31,9 @@ export interface MDivider { kind: 'divider'; id: string; storyId: string; order:
 export type MItem = MShot | MDivider;
 export interface MStory { id: string; name: string; order: number }
 export interface MRef { id: string; storyId: string; name: string; group: string; asset: string; order: number }
+export interface PlanPicture { asset: string; name: string; group: string; role: string }
+/** Shots planned from a script, on their way to the story. */
+export interface PlanPart { name: string; shots: { name: string; seam: Seam; seconds?: number; profileId?: string; frame: string; clip: string; note?: string; pictures: PlanPicture[] }[] }
 export interface ManualView { stories: MStory[]; items: MItem[]; refs: MRef[] }
 
 const STORY = 'ms_story', ITEM = 'ms_item', REF = 'ms_ref';
@@ -182,6 +185,38 @@ export class ManualStore {
     const sh = this.shot(shotId); if (!sh) return; const st = stage === 'frame' ? sh.frame : sh.clip;
     const patch = { extra: st.extra.filter((a) => a !== asset), pick: st.pick === asset ? undefined : st.pick };
     this.patchShot(shotId, stage === 'frame' ? { frame: patch } : { clip: patch }, 'Remove from shot');
+  }
+  /** A planned script: for each part a divider (when there is more than one) and its shots, at the end of the story. One undo step. Returns the new shots. */
+  addPlan(storyId: string, parts: PlanPart[]): string[] {
+    const out: string[] = [];
+    if (!parts.some((x) => x.shots.length)) return out;
+    this.docs.batch('Add shots from the script', () => {
+      for (const part of parts) {
+        if (parts.length > 1 && !this.items(storyId).some((i) => i.kind === 'divider' && i.name === part.name)) this.addDivider(storyId, part.name);
+        const dv = this.items(storyId).find((i) => i.kind === 'divider' && i.name === part.name);
+        for (const s of part.shots) {
+          // behind what is already in this part
+          let after: string | undefined;
+          if (dv) { const l = this.items(storyId); let k = l.findIndex((i) => i.id === dv.id); while (k + 1 < l.length && l[k + 1]!.kind === 'shot') k++; after = l[k]!.id; }
+          const sh = this.addShot(storyId, s.name, after);
+          this.patchShot(sh.id, { seam: s.seam, note: s.note, frame: { prompt: s.frame }, clip: { prompt: s.clip, ...(s.seconds ? { seconds: s.seconds } : {}), ...(s.profileId ? { profileId: s.profileId } : {}) } });
+          for (const p of s.pictures) this.giveRef(storyId, [sh.id], p);
+          out.push(sh.id);
+        }
+      }
+    });
+    return out;
+  }
+  /** A reference picture on the shelf and in these shots; `was`: the picture it takes the place of. */
+  giveRef(storyId: string, shotIds: string[], pic: PlanPicture, was?: string) {
+    this.docs.batch('Reference picture', () => {
+      const refId = this.addRef(storyId, pic.name, pic.group, pic.asset)?.id ?? this.docs.list<MRef>(REF).map((r) => r.value).find((r) => r.storyId === storyId && r.asset === pic.asset)?.id;
+      for (const id of shotIds) {
+        const sh = this.shot(id); if (!sh || sh.storyId !== storyId) continue;
+        const old = was && was !== pic.asset ? sh.frame.inputs.find((i) => i.asset === was) : undefined;
+        if (old) this.updateInput(id, old.id, { asset: pic.asset }); else this.addInput(id, { asset: pic.asset, source: 'shelf', refId, role: pic.role });
+      }
+    });
   }
   /** A divider above the first of these shots. */
   groupShots(storyId: string, shotIds: string[], name: string) {

@@ -61,3 +61,19 @@ test('manual story: a new shot starts with the models, sizes and length of the s
   m.patchShot(b.id, { clip: { values: { steps: 5 } } });
   assert.deepEqual(m.shot(a.id)!.clip.values, { steps: 20 });   // a copy, not shared
 });
+
+test('a planned script becomes cards: dividers, pictures on the shelf and in the shots, one undo step', async () => {
+  const p = await mk(); const m = p.manual; const st = m.addStory('S'); m.addShot(st.id, 'Mine');
+  const pic = { asset: 'mara', name: 'Mara', group: 'Characters', role: 'person' };
+  const shot = (name: string, pictures = [pic]) => ({ name, seam: 'cut' as const, seconds: 4, frame: 'f ' + name, clip: 'c ' + name, pictures });
+  const ids = m.addPlan(st.id, [{ name: 'Kitchen', shots: [shot('Shot 1'), shot('Shot 2', [])] }, { name: 'Cliff', shots: [shot('Shot 1')] }]);
+  assert.equal(ids.length, 3);
+  assert.deepEqual(m.items(st.id).map((i) => i.name), ['Mine', 'Kitchen', 'Shot 1', 'Shot 2', 'Cliff', 'Shot 1']);
+  assert.equal(m.view().refs.length, 1); assert.equal(m.shot(ids[0]!)!.frame.inputs[0]!.refId, m.view().refs[0]!.id); assert.equal(m.shot(ids[0]!)!.clip.seconds, 4);
+  m.addPlan(st.id, [{ name: 'Kitchen', shots: [shot('Shot 3')] }, { name: 'Cliff', shots: [] }]);   // later ones join their part
+  assert.deepEqual(m.items(st.id).map((i) => i.name), ['Mine', 'Kitchen', 'Shot 1', 'Shot 2', 'Shot 3', 'Cliff', 'Shot 1']);
+  m.giveRef(st.id, [ids[0]!], { ...pic, asset: 'mara2' }, 'mara');   // another picture takes its place
+  assert.deepEqual(m.shot(ids[0]!)!.frame.inputs.map((i) => i.asset), ['mara2']);
+  p.docs.undo(); p.docs.undo(); p.docs.undo();
+  assert.deepEqual(m.items(st.id).map((i) => i.name), ['Mine']); assert.equal(m.view().refs.length, 0);
+});

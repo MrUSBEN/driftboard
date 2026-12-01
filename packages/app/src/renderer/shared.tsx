@@ -111,7 +111,7 @@ export const C = createContext<Ctx>(null as unknown as Ctx);
 export const imageSlots = (p: Manifest) => p.slots.filter((s) => s.type === 'image' || s.type === 'image_list');
 /** Video and audio inputs (held frames, reference videos, voice samples): single clip or a list, filled from the assets selected on the canvas. */
 export const mediaSlots = (p: Manifest) => p.slots.filter((s) => s.type === 'video' || s.type === 'video_list' || s.type === 'audio_list');
-export const mediaSlotKind = (s: { type: string }): 'video' | 'audio' => (s.type === 'audio_list' ? 'audio' : 'video');
+export const mediaSlotKind = (s: { type: string; media?: string }): 'video' | 'audio' => (s.type === 'audio_list' || s.media === 'audio' ? 'audio' : 'video');
 export const slotWithRole = (p: Manifest, role: string) => p.slots.find((s) => (s.type === 'image') && s.role === role);
 export const profilesWithRoles = (ps: Manifest[], roles: string[]) => ps.filter((p) => roles.every((r) => slotWithRole(p, r)));
 
