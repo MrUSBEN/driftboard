@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createDriftboardEditor, syncAssets, appendToTimeline, edit, getState, setSpeed, rippleAfter, replaceClip, placeInGap, selectClips, type EditorSourceAsset } from '../src/index.ts';
+import { createDriftboardEditor, syncAssets, appendToTimeline, edit, getState, setSpeed, rippleAfter, replaceClip, placeFull, swapSource, selectClips, type EditorSourceAsset , actions as A } from '../src/index.ts';
 
 const mk = () => {
   const store = createDriftboardEditor();
@@ -46,15 +46,29 @@ test('replaceClip: same spot, audio goes with it, ripple follows the new length,
   edit(store, (s) => s);   // history still works
   const store2 = mk(); syncAssets(store2, [{ id: 'n', kind: 'video', width: 480, height: 270, duration_ms: 6000, fps: 24, has_audio: 1 }]);
   replaceClip(store2, vids(store2)[1]!.id, 'n', false);
-  const w = vids(store2); assert.ok(Math.abs(w[1]!.duration - 4) < 1e-6 && Math.abs(w[2]!.startTime - 8) < 1e-6);   // fitted, nothing moved
+  const w = vids(store2); assert.ok(Math.abs(w[1]!.duration - 6) < 1e-6 && Math.abs(w[2]!.startTime - 10) < 1e-6);   // whole: without ripple the next clip moves only by what is missing
 });
 
-test('placeInGap: fills a gap, cuts to it, never overwrites', () => {
+test('placeFull: whole in a gap that fits, above when it does not, nothing on the timeline changes', () => {
   const store = mk(); syncAssets(store, [{ id: 'n', kind: 'video', width: 480, height: 270, duration_ms: 6000, fps: 24, has_audio: 1 }]);
   const [a, b] = vids(store);
-  edit(store, (s) => rippleAfter(s, [a!.id, ...(a!.linkedClipIds ?? [])], 4, 3));   // open a 3 s gap after the first clip
-  assert.ok(placeInGap(store, 'n', 4, 3, 0));
-  const n = vids(store).find((c) => c.assetId === 'n')!; assert.ok(Math.abs(n.startTime - 4) < 1e-6 && Math.abs(n.duration - 3) < 1e-6);
-  assert.equal(vids(store).find((c) => c.id === b!.id)!.startTime, 7);   // untouched, full length
-  assert.equal(placeInGap(store, 'n', 4, 3, 0), false);                    // now occupied: refuses
+  edit(store, (s) => rippleAfter(s, [a!.id, ...(a!.linkedClipIds ?? [])], 4, 7));   // a 7 s gap
+  assert.equal(placeFull(store, 'n', { start: 4, gap: 7, trackIndex: 0 }), 'gap');
+  const n = vids(store).find((c) => c.assetId === 'n')!; assert.ok(Math.abs(n.startTime - 4) < 1e-6 && Math.abs(n.duration - 6) < 1e-6 && n.trackIndex === 0);
+  assert.equal(placeFull(store, 'n', { start: 4, gap: 3, trackIndex: 0, center: true }), 'above');
+  const up = vids(store).filter((c) => c.assetId === 'n' && c.trackIndex !== 0)[0]!;
+  assert.ok(Math.abs(up.startTime - 2.5) < 1e-6 && Math.abs(up.duration - 6) < 1e-6, 'whole and centred over 4..7');
+  assert.equal(auds(store).filter((c) => c.assetId === 'n').length, 2);
+  const bb = vids(store).find((c) => c.id === b!.id)!; assert.ok(Math.abs(bb.startTime - 11) < 1e-6 && Math.abs(bb.duration - 4) < 1e-6);
+});
+
+test('swapSource keeps the place, trims and id, and the linked sound follows', () => {
+  const store = mk(); syncAssets(store, [{ id: 'n', kind: 'video', width: 480, height: 270, duration_ms: 4000, fps: 24, has_audio: 1 }]);
+  const b = vids(store)[1]!; edit(store, (s) => A.resizeClip(s, { clipId: b.id, edge: 'start', deltaTime: 1 }));
+  const cut = vids(store).find((c) => c.id === b.id)!;
+  assert.ok(swapSource(store, b.id, 'n'));
+  const now = vids(store).find((c) => c.id === b.id)!;
+  assert.deepEqual([now.assetId, now.startTime, now.duration, now.trimStart], ['n', cut.startTime, cut.duration, cut.trimStart]);
+  assert.equal(auds(store).filter((c) => c.assetId === 'n').length, 1);
+  assert.equal(swapSource(store, b.id, 'n'), false);
 });

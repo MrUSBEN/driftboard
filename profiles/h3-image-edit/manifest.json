@@ -1,6 +1,6 @@
 {
   "id": "h3-image-edit",
-  "version": 3,
+  "version": 4,
   "title": "MiniMax H3 Image (edit / compose with references)",
   "workflow": "workflow.json",
   "guide": "h3-image-edit",
@@ -151,6 +151,31 @@
         }
       },
       "note": "Node schema allows up to 100; handoff says model limit is 15. Picture 1 = image to edit."
+    },
+    {
+      "id": "input_detail",
+      "type": "enum",
+      "label": "Input detail (longer side of each input picture)",
+      "options": [
+        "1024 px",
+        "1536 px",
+        "2048 px",
+        "Same as the output"
+      ],
+      "default": "1024 px",
+      "bind": [
+        {
+          "node": "71",
+          "input": ""
+        }
+      ],
+      "numbers": {
+        "1024 px": 1024,
+        "1536 px": 1536,
+        "2048 px": 2048,
+        "Same as the output": "long_side"
+      },
+      "note": "Every input picture is scaled to this before the model sees it. More keeps fine detail of large pictures and needs more memory."
     },
     {
       "id": "model",

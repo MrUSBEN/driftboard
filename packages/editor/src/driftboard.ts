@@ -167,7 +167,8 @@ export function applyPicks(store: EditorStoreApi, shots: { pick?: string; takes:
 
 /**
  * Put another asset in place of a timeline clip (same track and start; its linked audio goes with it). With `ripple` the new clip
- * has its own full length and the clips after it follow; without, it is fitted to the old clip's length so nothing else moves.
+ * has its own full length and the clips after it follow; without, later clips move only when the new clip is longer than the room
+ * it has (its end is never cut off).
  * Returns false when the clip or the asset is unknown. One undo step.
  */
 /** Returns the id of the new clip (of the same kind as the old one), or false when nothing was replaced. */
@@ -188,9 +189,11 @@ export function replaceClip(store: EditorStoreApi, clipId: string, assetId: stri
     next = A.insertAssetsToTimeline(next, { assets: [pick], trackIndex: old.trackIndex, startTime: farEnd });
     const fresh = selectClips(next).filter((c) => !before.has(c.id)).map((c) => c.id);
     const natural = Math.max(...selectClips(next).filter((c) => fresh.includes(c.id)).map((c) => c.duration));
-    const len = ripple ? natural : Math.min(natural, old.duration);   // without ripple the new clip is fitted to the old length, so nothing else moves
+    const after = Math.min(Infinity, ...selectClips(next).filter((c) => !fresh.includes(c.id) && c.trackIndex === old.trackIndex && c.startTime >= oldEnd - 0.01).map((c) => c.startTime));
+    const len = natural, over = Math.max(0, old.startTime + natural - after);   // whole, always
     for (const id of fresh) next = A.setClipDuration(next, id, len);
     if (ripple) next = rippleAfter(next, fresh, oldEnd, len - (oldEnd - old.startTime));   // the clips after the old one follow
+    else if (over > 0.001) next = rippleAfter(next, fresh, oldEnd, over);
     newId = selectClips(next).find((c) => fresh.includes(c.id) && c.type === old.type)?.id ?? fresh[0];
     return A.moveClips(next, { clipIds: fresh, deltaTime: old.startTime - farEnd });
   });
@@ -198,24 +201,53 @@ export function replaceClip(store: EditorStoreApi, clipId: string, assetId: stri
 }
 
 /**
- * Put a finished clip into a gap on the timeline (same track, from `start`, at most `gap` long; shorter than the gap it leaves a small rest,
- * longer it is cut to the gap but its handles keep the rest). Never overwrites: returns false when something else is already in that span.
+ * Give a clip (and its linked sound) another source file of the same length, e.g. a colour-matched copy: place, trims, speed, levels and
+ * links stay exactly as they are, and the clip keeps its id. One undo step. False when nothing changed.
  */
-export function placeInGap(store: EditorStoreApi, assetId: string, start: number, gap: number, trackIndex: number): boolean {
-  const s0 = getState(store); const pick = selectAssets(s0).find((a) => a.id === assetId);
+export function swapSource(store: EditorStoreApi, clipId: string, assetId: string): boolean {
+  const s0 = getState(store); const clip = selectClips(s0).find((c) => c.id === clipId), a = selectAssets(s0).find((x) => x.id === assetId);
+  if (!clip || !a || clip.assetId === assetId) return false;
+  const ids = new Set([clip.id, ...(clip.linkedClipIds ?? []).filter((i) => selectClips(s0).find((c) => c.id === i)?.assetId === clip.assetId)]);
+  edit(store, (s) => ({ ...s, editorModel: { ...s.editorModel, timelines: s.editorModel.timelines.map((t) => (t.id !== selectActiveTimeline(s)?.id ? t : { ...t, clips: t.clips.map((c) => (ids.has(c.id) ? { ...c, assetId: a.id, asset: a } : c)) })) } }));
+  return true;
+}
+
+/**
+ * Put a finished clip on the timeline at `start`, whole: nothing is cut to fit and nothing already there is cut or moved. When `gap` seconds
+ * are free on `trackIndex` and the clip fits, it goes there; otherwise onto the first video track above with room (a new one when needed), centred
+ * over the gap when `center` is set (a bridge: its ends lie over the clips it connects). Its sound takes a sound track with room. One undo step.
+ */
+export function placeFull(store: EditorStoreApi, assetId: string, o: { start: number; gap: number; trackIndex: number; center?: boolean }): 'gap' | 'above' | false {
+  const pick = selectAssets(getState(store)).find((a) => a.id === assetId);
   if (!pick) return false;
-  const busy = selectClips(s0).some((c) => c.trackIndex === trackIndex && c.startTime < start + gap - 0.01 && c.startTime + c.duration > start + 0.01);
-  if (busy) return false;
+  let where: 'gap' | 'above' = 'gap';
   edit(store, (s) => {
     const before = new Set(selectClips(s).map((c) => c.id));
     const farEnd = Math.max(0, ...selectClips(s).map((c) => c.startTime + c.duration));
-    let next = A.insertAssetsToTimeline(s, { assets: [pick], trackIndex, startTime: farEnd });
-    const fresh = selectClips(next).filter((c) => !before.has(c.id)).map((c) => c.id);
-    const natural = Math.max(...selectClips(next).filter((c) => fresh.includes(c.id)).map((c) => c.duration));
-    for (const id of fresh) next = A.setClipDuration(next, id, Math.min(natural, gap));
-    return A.moveClips(next, { clipIds: fresh, deltaTime: start - farEnd });
+    const on = selectActiveTimeline(s)?.tracks[o.trackIndex]; let next = on && on.sourcePatched === false ? A.toggleTrackSourcePatched(s, on.id) : s;
+    next = A.insertAssetsToTimeline(next, { assets: [pick], trackIndex: o.trackIndex, startTime: farEnd + 1 });
+    const fresh = selectClips(next).filter((c) => !before.has(c.id));
+    const vid = fresh.find((c) => c.type !== 'audio') ?? fresh[0]; if (!vid) return s;
+    const len = vid.duration;
+    const freeOn = (st: EditorState, track: number, from: number) => !selectClips(st).some((c) => before.has(c.id) && c.trackIndex === track && c.startTime < from + len - 0.01 && c.startTime + c.duration > from + 0.01);
+    const fits = len <= o.gap + 0.05 && freeOn(next, o.trackIndex, o.start);
+    const start = fits || !o.center ? o.start : Math.max(0, o.start + o.gap / 2 - len / 2);
+    const tracksOf = (st: EditorState, kind: 'video' | 'audio') => (selectActiveTimeline(st)?.tracks ?? []).map((t, i) => ({ t, i })).filter((x) => x.t.kind === kind && !x.t.locked && x.t.type !== 'subtitle').map((x) => x.i);
+    const room = (st: EditorState, kind: 'video' | 'audio', list: number[]): [EditorState, number] => {
+      const hit = list.find((i) => freeOn(st, i, start));
+      if (hit !== undefined) return [st, hit];
+      const grown = A.addTrack(st, kind); return [grown, (selectActiveTimeline(grown)?.tracks.length ?? 1) - 1];
+    };
+    let track = o.trackIndex;
+    if (!fits) { where = 'above'; [next, track] = room(next, 'video', tracksOf(next, 'video').filter((i) => i > o.trackIndex)); }
+    next = A.moveClips(next, { clipIds: [vid.id], deltaTime: start - vid.startTime, targetTrackIndex: track });
+    for (const c of fresh.filter((x) => x.id !== vid.id)) {
+      let at: number; [next, at] = room(next, 'audio', [c.trackIndex, ...tracksOf(next, 'audio').filter((i) => i !== c.trackIndex)]);
+      next = A.moveClips(next, { clipIds: [c.id], deltaTime: start - c.startTime, targetTrackIndex: at });
+    }
+    return next;
   });
-  return true;
+  return where;
 }
 
 /** Where on the timeline each asset is used, for the canvas "used in timeline" badge. */

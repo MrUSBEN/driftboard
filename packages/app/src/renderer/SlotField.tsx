@@ -28,7 +28,7 @@ export function SlotField({ slot: s, value, onChange, options, saved, installed 
   }
   if (s.type === 'enum') {
     const list = options ?? s.options;
-    const shown = (value as string | undefined) ?? (saved as string | undefined) ?? (s.wfDefault as string | undefined) ?? '';
+    const shown = (value as string | undefined) ?? (saved as string | undefined) ?? (s.wfDefault as string | undefined) ?? s.default ?? '';
     const missing = !!list && !!shown && !list.includes(shown);
     const opt = (o: string) => <option key={o} value={o}>{o}{o === (s.default ?? s.wfDefault) ? ' (stock)' : ''}</option>;
     const { mine, rest } = list ? modelOrder(s, list) : { mine: [], rest: [] };

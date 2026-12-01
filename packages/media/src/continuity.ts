@@ -43,16 +43,21 @@ export async function clipEndStats(clip: string, which: 'first' | 'last', tmpDir
 }
 
 /** A frame some way into a clip, measured. Used to catch brightness or colour that settles during the first moments. */
-export async function clipFrameStats(clip: string, frame: number, tmpDir: string): Promise<FrameStats> {
+export async function clipFrameStats(clip: string, frame: number, tmpDir: string, fps = 24): Promise<FrameStats> {
   await fs.mkdir(tmpDir, { recursive: true });
   const png = path.join(tmpDir, `stat-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.png`);
-  try { await frameAt(clip, png, frame, 24); return await frameStats(png); } finally { await fs.rm(png, { force: true }); }
+  try {
+    void fps;   // by number, not by time: generated and joined files can have uneven timestamps
+    const r = await ff(['-hide_banner', '-y', '-i', clip, '-vf', `select='eq(n,${Math.max(0, Math.round(frame))})'`, '-frames:v', '1', '-c:v', 'png', png]);
+    if (r.code !== 0) throw new Error(`Frame ${frame} could not be read.`);
+    return await frameStats(png);
+  } finally { await fs.rm(png, { force: true }); }
 }
 /** How many frames into a clip the "after the start" sample is taken. */
 export const START_SAMPLE_FRAME = 12;
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
-const r4 = (n: number) => Math.round(n * 10000) / 10000;
+const r4 = (n: number) => Math.round(n * 10000) / 10000 + 0;
 
 /** The brightness/contrast/saturation/chroma correction that takes a picture measured as `from` to look like `to`. */
 export function correction(from: FrameStats, to: FrameStats) {
@@ -141,13 +146,21 @@ export function driftReport(ends: { first: FrameStats; after?: FrameStats; last:
   return { clips, ok: !bad.length, worst: bad.length ? `clip ${bad[0]!.index}: ${bad[0]!.flags.join(', ')}` : 'no visible drift' };
 }
 
-/** Measure every clip's first and last frame, then build the report. */
-export async function analyzeChain(clips: string[], tmpDir: string): Promise<DriftReport> {
-  const ends: { first: FrameStats; after?: FrameStats; last: FrameStats; headDb?: number | null; tailDb?: number | null; flashes?: { from: number; to: number; peak: number }[] }[] = [];
-  for (const c of clips) {
-    const secs = ((await probe(c)).durationMs ?? 0) / 1000;
-    const flashes = findFlashes((await clipSeries(c)).map((f) => f.y));
-    ends.push({ flashes, first: await clipEndStats(c, 'first', tmpDir), after: secs > START_SAMPLE_FRAME / 24 + 0.5 ? await clipFrameStats(c, START_SAMPLE_FRAME, tmpDir) : undefined, last: await clipEndStats(c, 'last', tmpDir), headDb: await audioLevel(c, 0, AUDIO_PROBE_S), tailDb: await audioLevel(c, Math.max(0, secs - AUDIO_PROBE_S), AUDIO_PROBE_S) });
+/** A clip as the film shows it: frames from..to-1 of the file (the whole file when left out). */
+export interface ClipCut { file: string; from?: number; to?: number; fps?: number }
+
+/** Measure every clip where the film really starts and ends it, then build the report. */
+export async function analyzeChain(clips: (string | ClipCut)[], tmpDir: string): Promise<DriftReport> {
+  const ends: Parameters<typeof driftReport>[0] = [];
+  for (const x of clips) {
+    const c: ClipCut = typeof x === 'string' ? { file: x } : x;
+    const series = await clipSeries(c.file), fps = c.fps ?? 24;
+    const lo = Math.min(series.length - 1, Math.max(0, c.from ?? 0)), hi = Math.min(series.length, Math.max(lo + 1, c.to ?? series.length)) - 1;
+    const at = (f: number) => clipFrameStats(c.file, f, tmpDir, fps);
+    ends.push({
+      flashes: findFlashes(series.map((f) => f.y), lo, hi), first: await at(lo), after: hi - lo > START_SAMPLE_FRAME + 12 ? await at(lo + START_SAMPLE_FRAME) : undefined, last: await at(hi),
+      headDb: await audioLevel(c.file, lo / fps, AUDIO_PROBE_S), tailDb: await audioLevel(c.file, Math.max(0, (hi + 1) / fps - AUDIO_PROBE_S), AUDIO_PROBE_S),
+    });
   }
   return driftReport(ends);
 }
@@ -343,4 +356,76 @@ export async function smoothJoins(src: string, dest: string, plan: JoinPlan): Pr
     after = await clipSeries(dest);
   }
   return { filter, before, after };
+}
+
+/* ---------- look match: a whole stretch of frames against another, not one frame against one frame ---------- */
+
+/** How a stretch of frames looks: five points of the brightness range (2, 25, 50, 75, 98 %), the middle of U and V and how far colours spread around it. Each is the median over all frames, so a flash or one odd frame does not count. */
+export interface Look { y: number[]; u: number; v: number; spread: number }
+const POINTS = [0.02, 0.25, 0.5, 0.75, 0.98];
+const med = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[s.length >> 1]! : (s[s.length / 2 - 1]! + s[s.length / 2]!) / 2) : 0; };
+const LW = 96, LH = 54;
+
+/** The look of raw yuv444p frames (LW x LH each). Pure. */
+export function lookOf(raw: Uint8Array): Look {
+  const n = LW * LH, size = n * 3, frames = Math.floor(raw.length / size);
+  if (!frames) throw new Error('No frames to measure.');
+  const ys: number[][] = [], us: number[] = [], vs: number[] = [], sp: number[] = [];
+  for (let f = 0; f < frames; f++) {
+    const o = f * size, hist = (from: number) => { const h = new Uint32Array(256); for (let i = 0; i < n; i++) h[raw[from + i]!]!++; return h; };
+    const at = (h: Uint32Array, q: number) => { const want = q * n; let sum = 0; for (let i = 0; i < 256; i++) { const x = h[i]!; if (sum + x >= want) return i + (x ? (want - sum) / x : 0); sum += x; } return 255; };
+    const hy = hist(o), hu = hist(o + n), hv = hist(o + 2 * n);
+    ys.push(POINTS.map((q) => at(hy, q))); us.push(at(hu, 0.5)); vs.push(at(hv, 0.5));
+    sp.push(at(hu, 0.9) - at(hu, 0.1) + at(hv, 0.9) - at(hv, 0.1));
+  }
+  return { y: POINTS.map((_, k) => med(ys.map((y) => y[k]!))), u: med(us), v: med(vs), spread: med(sp) };
+}
+
+/** Measure `count` frames of a clip from frame `from` on (spread over them when there are more than 48). */
+export async function clipLook(clip: string, from: number, count: number): Promise<Look> {
+  const step = Math.max(1, Math.floor(count / 48));
+  const raw = await new Promise<Buffer>((resolve, reject) => execFile(ffmpegPath(), ['-hide_banner', '-i', clip, '-an', '-vf', `select='between(n,${from},${from + count - 1})*not(mod(n-${from},${step}))',scale=${LW}:${LH}:flags=area,format=yuv444p`, '-fps_mode', 'passthrough', '-f', 'rawvideo', '-'],
+    { timeout: 120_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, encoding: 'buffer' }, (err, out, e) => (err && !out?.length ? reject(new Error('Could not measure the clip: ' + String(e).split(String.fromCharCode(10)).slice(-3).join(' ').trim())) : resolve(out))));
+  return lookOf(raw);
+}
+
+/** What turns one look into another: brightness curve points [from, to], a colour shift and a colour strength. `strength` 0-1 scales all of it. Capped, so a different subject in the frame cannot pull the picture apart. Pure. */
+export interface LookMap { curve: [number, number][]; du: number; dv: number; gain: number; mid: [number, number] }
+export function lookMap(from: Look, to: Look, strength = 1): LookMap {
+  const s = clamp(strength, 0, 1), cap = 48;
+  const curve: [number, number][] = [];
+  from.y.forEach((x, k) => { const y = x + clamp(to.y[k]! - x, -cap, cap) * s; const last = curve.at(-1); if (last && x - last[0] < 4) return; curve.push([x, y]); });
+  // neighbouring points may not squeeze or stretch the picture more than about half / double
+  for (let k = 1; k < curve.length; k++) { const dx = curve[k]![0] - curve[k - 1]![0]; curve[k]![1] = clamp(curve[k]![1], curve[k - 1]![1] + dx * 0.5, curve[k - 1]![1] + dx * 1.8); }
+  return { curve: curve.map(([x, y]) => [r4(x), r4(clamp(y, 0, 255))]), du: r4(clamp(to.u - from.u, -24, 24) * s), dv: r4(clamp(to.v - from.v, -24, 24) * s), gain: r4(1 + (clamp(to.spread / Math.max(2, from.spread), 0.7, 1.45) - 1) * s), mid: [r4(from.u), r4(from.v)] };
+}
+
+/** The ffmpeg filter for a LookMap. With `fade` the correction is full up to a frame time and fades out after it (or fades in up to it, for matching the end of a clip). Pure. */
+export function lookFilter(m: LookMap, fade?: { atSec: number; overSec: number; side: 'start' | 'end' }): string {
+  const c = m.curve.length ? m.curve : [[0, 0] as [number, number]];
+  const first = c[0]!, last = c.at(-1)!;
+  // below and above the measured range the picture is shifted along (so blacks and whites keep their detail)
+  let y = `val+(${r4(last[1] - last[0])})`;
+  for (let k = c.length - 1; k > 0; k--) { const a = c[k - 1]!, b = c[k]!; const g = r4((b[1] - a[1]) / Math.max(1, b[0] - a[0])); y = `if(lt(val,${b[0]}),${a[1]}+(val-${a[0]})*${g},${y})`; }
+  y = `if(lt(val,${first[0]}),val+(${r4(first[1] - first[0])}),${y})`;
+  const ch = (mid: number, d: number) => `clip(${mid}+(val-${mid})*${m.gain}+(${d}),0,255)`;
+  const lut = `lutyuv=y='clip(${y},0,255)':u='${ch(m.mid[0], m.du)}':v='${ch(m.mid[1], m.dv)}'`;
+  if (!fade) return `format=yuv420p,${lut}`;
+  const over = Math.max(0.05, fade.overSec);
+  const w = fade.side === 'start' ? `clip(1-(T-${r4(fade.atSec)})/${r4(over)},0,1)` : `clip(1-(${r4(fade.atSec)}-T)/${r4(over)},0,1)`;
+  return `format=yuv420p,split[la][lb];[lb]${lut}[lc];[la][lc]blend=all_expr='A+(B-A)*${w}'`;
+}
+
+/** A copy of a clip with a look filter on it; sound is copied, the length and every frame stay. The original is untouched. */
+export async function lookApply(src: string, dest: string, filter: string): Promise<void> {
+  const tmp = `${dest}.${process.pid}.tmp${path.extname(dest)}`;
+  const r = await ff(['-hide_banner', '-y', '-i', src, '-filter_complex', `[0:v]${filter}[v]`, '-map', '[v]', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'medium', '-crf', '15', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', tmp]);
+  if (r.code !== 0) { await fs.rm(tmp, { force: true }); throw new Error('Colour match failed: ' + r.stderr.split(String.fromCharCode(10)).slice(-3).join(' ').trim()); }
+  await fs.rename(tmp, dest);
+}
+
+/** One frame of a clip as a small JPEG, with an optional filter (the before / after preview). */
+export async function previewFrame(clip: string, frame: number, filter?: string, width = 480): Promise<Buffer> {
+  return new Promise((resolve, reject) => execFile(ffmpegPath(), ['-hide_banner', '-i', clip, '-filter_complex', `[0:v]select='eq(n,${Math.max(0, frame)})',${filter ? filter + ',' : ''}scale=${width}:-2[v]`, '-map', '[v]', '-frames:v', '1', '-c:v', 'mjpeg', '-q:v', '3', '-f', 'image2pipe', '-'],
+    { timeout: 60_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true, encoding: 'buffer' }, (err, out, e) => (out?.length ? resolve(out) : reject(new Error('Could not make the preview: ' + String(e ?? err).slice(-200))))));
 }

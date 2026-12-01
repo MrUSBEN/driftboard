@@ -4,7 +4,7 @@ import { Icon } from './ui/Icon.tsx';
 import { Button, Field, Notice, Popover } from './ui/ui.tsx';
 import { DEFAULT_FILM as _D } from './sizeCalc.ts';
 
-import { QUALITY, FILM_ASPECTS, PURPOSES, RESOLUTIONS, MPS, resolveSize, ratioText, type Film, type Purpose, type SizeChoice } from './sizeCalc.ts';
+import { QUALITY, FILM_ASPECTS, PURPOSES, RESOLUTIONS, MPS, STEPS, resolveSize, ratioText, type Film, type Purpose, type SizeChoice } from './sizeCalc.ts';
 export * from './sizeCalc.ts';
 const hasSize = (a?: { width: number | null; height: number | null } | null): a is { width: number; height: number } => !!a?.width && !!a.height;
 
@@ -75,10 +75,19 @@ export function SizeChooser({ value, onChange, src, frame, step = 8, label }: { 
       </div>
       <div className="row wrap" style={{ gap: 6 }}>
         <span className="lbl">Exact</span>
-        <input className="inp mono" aria-label="Width" type="number" style={{ width: 74 }} min={step} step={step} value={r.w} onChange={(e) => setExact(Number(e.target.value) || r.w, r.h)} /><span className="dim">×</span>
-        <input className="inp mono" aria-label="Height" type="number" style={{ width: 74 }} min={step} step={step} value={r.h} onChange={(e) => setExact(r.w, Number(e.target.value) || r.h)} />
+        <input className="inp mono" aria-label="Width" type="number" style={{ width: 74 }} min={step} step={value.step ?? step} value={r.w} onChange={(e) => setExact(Number(e.target.value) || r.w, r.h)} /><span className="dim">×</span>
+        <input className="inp mono" aria-label="Height" type="number" style={{ width: 74 }} min={step} step={value.step ?? step} value={r.h} onChange={(e) => setExact(r.w, Number(e.target.value) || r.h)} />
         <input className="inp mono" aria-label="Megapixels" type="number" style={{ width: 70 }} min={0.02} step={0.05} title="Type any MP: width and height follow (aspect kept)" key={'mp' + r.w + 'x' + r.h} defaultValue={Number(r.mp.toFixed(2))} onBlur={(e) => { const v = Number(e.target.value); if (v > 0 && Math.abs(v - r.mp) > 0.005) setMp(String(v)); }} onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
-        <span className="xs faint">MP · rounded to {step} px · {ratioText(r.w, r.h)}</span>
+        <span className="xs faint">MP · {ratioText(r.w, r.h)}</span>
+      </div>
+      <div className="row wrap" style={{ gap: 6 }}>
+        <span className="lbl">Round to</span>
+        <select className="selc" style={{ width: 'auto' }} aria-label="Round width and height to" title="Width and height become multiples of this, like the size nodes in ComfyUI. Some models need 32, some 8 or 16." value={value.step ?? ''} onChange={(e) => { const { step: _s, ...rest } = value; onChange(e.target.value ? { ...rest, step: Number(e.target.value) } : rest); }}>
+          <option value="">{step} px (this model's own)</option>
+          {STEPS.filter((x) => x !== step).map((x) => <option key={x} value={x}>{x} px</option>)}
+          {value.step && !STEPS.includes(value.step) ? <option value={value.step}>{value.step} px</option> : null}
+        </select>
+        {value.step && value.step % step !== 0 ? <span className="xs" style={{ color: 'var(--warn)' }}>The workflow itself rounds to {step}; some models fail on other sizes.</span> : null}
       </div>
       {r.mp > 2.5 && <span className="xs" style={{ color: 'var(--warn)' }}>Large: slow and needs a lot of GPU memory.</span>}
       {mismatch && frame && <Notice tone="warn"><span>The first frame is {ratioText(frame.width!, frame.height!)}, this size is {ratioText(r.w, r.h)}.</span>
@@ -95,14 +104,14 @@ export const sizeInfo = (p: Manifest) => ({ ok: p.slots.some((s) => s.type === '
 export function FilmForm() {
   const { film, setFilm } = useContext(C);
   const q = QUALITY.find((x) => x.mp === film.mp);
-  const r = resolveSize({ purpose: 'film' }, film, null, 8), short = Math.min(r.w, r.h);
+  const r = resolveSize({ purpose: 'film' }, film, null, film.step ?? 8), short = Math.min(r.w, r.h);
   const setShort = (sh: number) => { if (!(sh > 0)) return; const ratio = r.w / r.h; const w = ratio >= 1 ? sh * ratio : sh, h = ratio >= 1 ? sh : sh / ratio; setFilm({ ...film, mp: Math.round((w * h) / 1e4) / 100 }); };
   return (
     <>
         <span className="note" style={{ margin: 0 }}>These only preselect the size and length boxes. Every generation shows its exact size before it runs.</span>
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <Field label="Aspect ratio" style={{ flex: 1 }}><select className="selc" value={FILM_ASPECTS.includes(film.aspect) ? film.aspect : 'custom'} onChange={(e) => e.target.value !== 'custom' && setFilm({ ...film, aspect: e.target.value })}>{FILM_ASPECTS.map((a) => <option key={a}>{a}</option>)}<option value="custom">Custom{FILM_ASPECTS.includes(film.aspect) ? '' : ' (' + film.aspect + ')'}</option></select></Field>
-          <Field label="Custom ratio" style={{ flex: 1 }}><input type="text" className="inp" key={'asp' + film.aspect} defaultValue={film.aspect} title="Any ratio, like 2.39:1 or 5:4" onBlur={(e) => { const m = /^s*(d+(?:.d+)?)s*[:x/]s*(d+(?:.d+)?)s*$/.exec(e.target.value); if (m && Number(m[1]) > 0 && Number(m[2]) > 0) setFilm({ ...film, aspect: m[1] + ':' + m[2] }); else e.target.value = film.aspect; }} /></Field>
+          <Field label="Custom ratio" style={{ flex: 1 }}><input type="text" className="inp" key={'asp' + film.aspect} defaultValue={film.aspect} title="Any ratio, like 2.39:1 or 5:4" onBlur={(e) => { const m = /^\s*(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)\s*$/.exec(e.target.value); if (m && Number(m[1]) > 0 && Number(m[2]) > 0) setFilm({ ...film, aspect: m[1] + ':' + m[2] }); else e.target.value = film.aspect; }} /></Field>
         </div>
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <Field label="Resolution" hint="The short side in pixels" style={{ flex: 1 }}><select className="selc" title="The short side in pixels" value={RESOLUTIONS.includes(short) ? short : 'x'} onChange={(e) => setShort(Number(e.target.value))}>
@@ -116,6 +125,7 @@ export function FilmForm() {
         <div className="mono" style={{ color: 'var(--text)' }}>= {r.w} × {r.h} px ({r.mp.toFixed(2)} MP)</div>
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <Field label="Default shot length (s)" style={{ flex: 1 }}><input type="number" className="inp mono" min={1} max={30} value={film.seconds} onChange={(e) => setFilm({ ...film, seconds: Math.max(1, Number(e.target.value) || 5) })} /></Field>
+          <Field label="Round to" hint="Multiples of this many pixels, for models without a rounding of their own" style={{ flex: 1 }}><select className="selc" value={film.step ?? 8} onChange={(e) => setFilm({ ...film, step: Number(e.target.value) })}>{STEPS.map((x) => <option key={x} value={x}>{x} px</option>)}</select></Field>
           <Field label="Target film length (s, optional)" style={{ flex: 1 }}><input type="number" className="inp mono" min={0} value={film.target ?? ''} onChange={(e) => setFilm({ ...film, target: e.target.value ? Number(e.target.value) : undefined })} /></Field>
         </div>
         <span className="note" style={{ margin: 0 }}>Draft is fast; Final is slow and needs a lot of GPU memory.</span>

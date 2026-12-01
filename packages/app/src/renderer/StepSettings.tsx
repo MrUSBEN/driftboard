@@ -43,7 +43,7 @@ export function StepSettings({ profile, values, onChange, onReset, size, onSize,
   return (
     <Section title="Settings" icon="settings" count={changed ? `· ${changed} changed` : undefined} fold foldKey={foldKey} defaultOpen={false}
       actions={changed ? <Button size="sm" kind="quiet" title="Back to the model's defaults" onClick={onReset}>Reset</Button> : undefined}>
-      {sizeUi && <div className="field"><span className="lbl">Size for this {profile.kind === 'video' ? 'clip' : 'frame'}</span><SizeChooser value={size!} onChange={onSize!} /></div>}
+      {sizeUi && <div className="field"><span className="lbl">Size for this {profile.kind === 'video' ? 'clip' : 'frame'}</span><SizeChooser value={size!} onChange={onSize!} step={sizeInfo(profile).step} /></div>}
       {main.map(field)}
       {adv.length > 0 && <>
         <span className="xs faint">Advanced</span>

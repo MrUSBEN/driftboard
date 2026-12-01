@@ -1,26 +1,35 @@
 import { addPending } from './pendingPlace.ts';
 import { AddSource } from './AddSource.tsx';
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { askUser } from './Ask.tsx';
 import { PrepInput } from './PrepInput.tsx';
 import { SlotField } from './SlotField.tsx';
 import { checkPrompt, providedOf, detectPromptKind, KIND_LABEL } from './promptKind.ts';
-import { Icon, type IconName } from './ui/Icon.tsx';
+import { Icon } from './ui/Icon.tsx';
 import { Button, Chip, Empty, IconButton, Notice, Popover, Progress, Section, Spinner, Stepper, Tile } from './ui/ui.tsx';
-import { SizeChooser, resolveSize, useSizeChoice, withSize, ratioText, type SizeChoice } from './size.tsx';
-import { C, api, thumbUrl, autoAssign, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, valuesOfDraft, type Draft, type Manifest, type PromptBlock, type PromptRecipe, type Slot } from './shared.tsx';
+import { SizeChooser, resolveSize, withSize, ratioText, type SizeChoice } from './size.tsx';
+import { defaultSize, useDefaults } from './defaults.ts';
+import { MentionBox, chipify, plainMentions, resolveMentions, type Cand } from './MentionBox.tsx';
+import { C, api, thumbUrl, assignAssets, heldStartSeconds, imageSlots, inputIds, mediaSlots, mediaSlotKind, tagsOf, valuesOfDraft, type Draft, type Manifest, type PromptBlock, type PromptRecipe, type Slot } from './shared.tsx';
+import { assetName } from './Canvas.tsx';
 import { BlocksPanel } from './BlocksPanel.tsx';
 import { activeBlocks, assemblePrompt } from '@driftboard/director/src/blocks.ts';
 
-export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }: { draft: Draft | null; setDraft: (d: Draft | null) => void; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void }) {
+const IO = ['image', 'image_list', 'video', 'video_list', 'audio_list'];
+
+export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }: { draft: Draft | null; setDraft: React.Dispatch<React.SetStateAction<Draft | null>>; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void }) {
   const { profiles, story, assets, film } = useContext(C);
-  const [remembered, setRemembered] = useSizeChoice('gen');
-  const metaName = (id: string) => story.meta[id]?.name;
+  const defs = useDefaults();
+  const nameOf = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta) : 'input'; };
+  const kindOf = (id: string) => assets.get(id)?.kind;
   const [error, setError] = useState('');
   const [batch, setBatch] = useState(1);
   const [sent, setSent] = useState(false);
   const [options, setOptions] = useState<Record<string, string[]>>({});
   const [enh, setEnh] = useState<{ busy: boolean; warnings: string[]; error?: string }>({ busy: false, warnings: [] });
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [heldBusy, setHeldBusy] = useState('');
+  const dragIn = useRef<{ slot: string; i: number } | null>(null);
   useEffect(() => { setError(''); setSent(false); }, [draft]);
   useEffect(() => { setEnh({ busy: false, warnings: [] }); }, [draft?.profileId, draft?.title]);
   const pid = draft?.profileId ?? profiles.find((p) => p.kind === 'video')?.id ?? profiles[0]?.id;
@@ -38,49 +47,122 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
     void (need.length ? api.comfyHas(need) : Promise.resolve({})).then((h) => { if (live) setHas(h); }).catch(() => {});
     return () => { live = false; };
   }, [pid, profiles]);
-  if (!profiles.length) return <div className="pb"><Empty icon="chip" title="No models to use">Turn on at least one workflow in Settings › ComfyUI, or check that ComfyUI is running.</Empty></div>;
-  const d: Draft = draft ?? { profileId: profiles.find((p) => p.kind === 'video')?.id ?? profiles[0]!.id, values: {}, inputs: {}, title: 'Create' };
-  const profile = profiles.find((p) => p.id === d.profileId) ?? profiles[0]!;
+  // a Continue with held frames: take the clip's last frame as a picture, so it can be seen, enhanced and mentioned (as in the Story)
+  const seamKey = draft?.seam && !draft.seam.asset ? `${draft.seam.clip}|${draft.seam.at ?? ''}` : '';
+  useEffect(() => {
+    const sm = draft?.seam; if (!seamKey || !sm) return; let live = true;
+    void api.frameExtract(sm.clip, sm.at !== undefined ? { frame: Math.max(0, sm.at - 1) } : 'last', draft?.origin).then((r) => { if (live && r.ok) setDraft((c) => (c?.seam && c.seam.clip === sm.clip && c.seam.at === sm.at ? { ...c, seam: { ...c.seam, asset: r.assetId } } : c)); }).catch(() => {});
+    return () => { live = false; };
+  }, [seamKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const d0: Draft | null = profiles.length ? draft ?? { profileId: profiles.find((p) => p.kind === 'video')?.id ?? profiles[0]!.id, values: {}, inputs: {}, title: 'Create' } : null;
+  const profile0 = d0 ? profiles.find((p) => p.id === d0.profileId) ?? profiles[0]! : null;
+  const inKey = JSON.stringify(d0?.inputs ?? {});
+  const tags = useMemo(() => (d0 && profile0 ? tagsOf(profile0, d0.inputs) : new Map<string, string>()), [profile0, inKey]);   // eslint-disable-line react-hooks/exhaustive-deps
+  if (!d0 || !profile0) return <div className="pb"><Empty icon="chip" title="No models to use">Turn on at least one workflow in Settings › ComfyUI, or check that ComfyUI is running.</Empty></div>;
+  const d: Draft = d0, profile: Manifest = profile0;
   const set = (patch: Partial<Draft>) => setDraft({ ...d, ...patch });
-  /** Open another form from this one (e.g. Edit on an input) and remember this one, settings and all. */
-  const pushDraft = (n: Draft | null) => { if (n) setStack([...stack, d]); setDraft(n); };
+  /** Back to the form this one was opened from, with all its settings. */
   const popDraft = () => { const prev = stack[stack.length - 1]; if (!prev) return; setStack(stack.slice(0, -1)); setDraft(prev); };
   const setVal = (id: string, v: unknown) => set({ values: { ...d.values, [id]: v } });
 
+  /* ---- inputs: everything ever put in stays with the form until you take it out; a model that cannot take some of it shows them as not used ---- */
+  const heldSlot = (s: { role?: string }) => s.role === 'guide_start' || s.role === 'guide_end';
+  const poolOf = (x: Draft) => [...new Set([...(x.pool ?? []), ...Object.entries(x.inputs).filter(([k]) => { const s = profile.slots.find((y) => y.id === k); return !s || (!heldSlot(s) && s.role !== 'guide_still'); }).flatMap(([, v]) => v)])];
   const changeProfile = (id: string) => {
     const p = profiles.find((x) => x.id === id)!;
-    const all = Object.values(d.inputs).flat();
-    set({ profileId: id, values: { prompt: d.values.prompt }, inputs: autoAssign(p, all) });
+    const pool = poolOf(d), kept = { ...(d.kept ?? {}), [profile.id]: { values: d.values, inputs: d.inputs } };
+    const before = kept[id];
+    let inputs: Record<string, string[]>;
+    if (before) {   // back to a model used in this form: its inputs as they were, plus what came in since
+      const heldIds = p.slots.filter((s) => heldSlot(s) || s.role === 'guide_still').map((s) => s.id);
+      const own = Object.entries(before.inputs).filter(([k]) => !heldIds.includes(k)).flatMap(([, v]) => v).filter((a) => pool.includes(a));
+      inputs = { ...assignAssets(p, [...new Set([...own, ...pool])], kindOf), ...Object.fromEntries(Object.entries(before.inputs).filter(([k]) => heldIds.includes(k))) };
+    } else inputs = assignAssets(p, pool, kindOf);
+    set({ profileId: id, values: { ...(before?.values ?? {}), prompt: d.values.prompt, ...(d.values.__action !== undefined ? { __action: d.values.__action } : {}) }, inputs, pool, kept });
   };
+  const setInput = (slot: string, ids: string[]) => setDraft({ ...d, pool: [...new Set([...poolOf(d), ...ids])], inputs: { ...d.inputs, [slot]: ids } });
+  /** Take an asset out of the form altogether. */
+  const dropAsset = (id: string) => {
+    const out = (m: Record<string, string[]>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.filter((x) => x !== id)]));
+    setDraft({ ...d, pool: poolOf(d).filter((x) => x !== id), inputs: out(d.inputs), kept: d.kept ? Object.fromEntries(Object.entries(d.kept).map(([k, v]) => [k, { ...v, inputs: out(v.inputs) }])) : undefined });
+  };
+  /** Put a prepared (enhanced, resized, edited) picture in the place of another, everywhere in the form, chips in the prompt included. */
+  const swapAsset = (from: string, to: string) => setDraft((c) => {
+    const x = c ?? d; const map = (m: Record<string, string[]>) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, v.map((i) => (i === from ? to : i))]));
+    const prompt = typeof x.values.prompt === 'string' ? x.values.prompt.split(`@[${from}]`).join(`@[${to}]`) : x.values.prompt;
+    return { ...x, values: { ...x.values, prompt }, pool: (x.pool ?? []).map((i) => (i === from ? to : i)), inputs: map(x.inputs), kept: x.kept ? Object.fromEntries(Object.entries(x.kept).map(([k, v]) => [k, { ...v, inputs: map(v.inputs) }])) : undefined };
+  });
+  const openImg = imageSlots(profile).filter((s) => s.role !== 'guide_still');
+  const stills = imageSlots(profile).filter((s) => s.role === 'guide_still');
+  const held = mediaSlots(profile).filter(heldSlot), openMed = mediaSlots(profile).filter((s) => !heldSlot(s));
+  const listImg = openImg.find((s) => s.type === 'image_list');
+  /** Add things of any kind: each goes to the next free place for its kind; what does not fit stays with the form, unused. */
+  const addAny = (ids: string[]) => {
+    const inputs = { ...d.inputs };
+    for (const id of ids) {
+      const k = kindOf(id) ?? 'image';
+      for (const s of k === 'image' ? openImg : openMed.filter((m) => mediaSlotKind(m) === k)) {
+        const cur = inputs[s.id] ?? [], max = s.type === 'image' || s.type === 'video' ? 1 : s.max;
+        if (cur.includes(id)) break;
+        if (cur.length < max) { inputs[s.id] = [...cur, id]; break; }
+      }
+    }
+    setDraft({ ...d, pool: [...new Set([...poolOf(d), ...ids])], inputs });
+  };
+  const used = new Set(inputIds(d.inputs));
+  const parked = [...new Set([...poolOf(d), ...Object.values(d.kept ?? {}).flatMap((k) => Object.entries(k.inputs).filter(([s]) => !s.startsWith('guide_')).flatMap(([, v]) => v))])].filter((id) => !used.has(id) && assets.get(id));
+
   /** The first input picture/clip that has a size: what the "match input" sizes follow. */
-  const src = (() => { for (const s of imageSlots(profile)) for (const id of d.inputs[s.id] ?? []) { const a = assets.get(id); if (a?.width && a.height) return a; } return undefined; })();
-  const frameSlot = profile.kind === 'video' ? imageSlots(profile).find((s) => s.role === 'first_frame') : undefined;
+  const src = (() => { for (const s of openImg) for (const id of d.inputs[s.id] ?? []) { const a = assets.get(id); if (a?.width && a.height) return a; } return undefined; })();
+  const frameSlot = profile.kind === 'video' ? openImg.find((s) => s.role === 'first_frame') : undefined;
   const frame = frameSlot ? assets.get((d.inputs[frameSlot.id] ?? [])[0] ?? '') : undefined;
   const sizeUi = profile.slots.some((s) => s.type === 'enum' && !!(s as { customSize?: unknown }).customSize);
-  const step = (profile.slots.find((s) => (s as Slot).customMultiple) as Slot | undefined)?.customMultiple ?? 8;
+  const step = (profile.slots.find((s) => (s as Slot).customMultiple) as Slot | undefined)?.customMultiple ?? film.step ?? 8;
   const isSizeSlot = (s: Slot) => sizeUi && ((s.type === 'enum' && !!s.customSize) || (s.type === 'number' && /megapixel/.test(s.id)));
-  /** What the chooser shows: the draft's own choice, else a custom size it already carries, else follow the first frame, else the last choice. */
-  const choice: SizeChoice = (d.values.__size as SizeChoice | undefined) ?? (d.values.custom_width !== undefined ? { purpose: 'custom', w: Number(d.values.custom_width), h: Number(d.values.custom_height) } : frame ? { purpose: 'match' } : remembered);
-  const setChoice = (c: SizeChoice) => { setVal('__size', c); setRemembered(c); };
+  /** The size this model starts with: its own default, else pictures / clips, else the project (Settings › Defaults). */
+  const dflt = defaultSize(defs, profile, { purpose: 'film' }).choice;
+  const dfltMp = (() => { try { return Math.round(resolveSize(dflt, film, null, step).mp * 100) / 100; } catch { return undefined; } })();
+  /** What the chooser shows: the draft's own choice, else a custom size it already carries, else follow the first frame, else the default. */
+  const choice: SizeChoice = (d.values.__size as SizeChoice | undefined) ?? (d.values.custom_width !== undefined ? { purpose: 'custom', w: Number(d.values.custom_width), h: Number(d.values.custom_height), ...(d.values.custom_multiple ? { step: Number(d.values.custom_multiple) } : {}) } : frame ? { purpose: 'match', mp: dflt.res ? undefined : dflt.mp ?? dfltMp, res: dflt.res, step: dflt.step } : dflt);
+  const setChoice = (c: SizeChoice) => setVal('__size', c);
   /** The size this generation will run at, so inputs smaller than it can be flagged. */
   const targetMp = (() => { if (!sizeUi) return undefined; try { return Math.round(resolveSize(choice, film, src, step).mp * 100) / 100; } catch { return undefined; } })();
-  const setInput = (slot: string, ids: string[]) => set({ inputs: { ...d.inputs, [slot]: ids } });
   /** Settings of this profile that are not inputs or the size; optional speed-ups only when ComfyUI has their nodes. */
-  const settings = profile.slots.filter((s) => s.type !== 'image' && s.type !== 'image_list' && s.type !== 'video' && s.type !== 'video_list' && s.type !== 'audio_list' && !isSizeSlot(s as Slot)
+  const settings = profile.slots.filter((s) => !IO.includes(s.type) && !isSizeSlot(s as Slot)
     && !(s.type === 'boolean' && s.needsNodes?.some((n) => !has[n]))
     && !(s.role === 'guide_frames' || s.role === 'guide_still_frame' || s.id === 'guide_audio'));
   const advanced = settings.filter((s) => s.advanced);
-  const modelSlot = advanced.find((s) => s.type === 'enum' && s.model === 'unet' || (s.type === 'enum' && s.model === 'checkpoint')) as Slot | undefined;
+  const modelSlot = advanced.find((s) => s.type === 'enum' && (s.model === 'unet' || s.model === 'checkpoint')) as Slot | undefined;
   const shownOf = (s: Slot) => String(d.values[s.id] ?? saved[s.id] ?? s.wfDefault ?? '');
+  const durSlot = profile.slots.find((s) => s.type === 'number' && s.role === 'duration') as (Slot & { min?: number; max?: number }) | undefined;
+  /** The length this form starts with: the one saved for the model, else the project's shot length. */
+  const durDefault = durSlot ? (saved[durSlot.id] as number | undefined) ?? Math.min(durSlot.max ?? 60, Math.max(durSlot.min ?? 1, defs.seconds?.[profile.id] ?? film.seconds)) : undefined;
+  const secs = durSlot ? (d.values[durSlot.id] as number | undefined) ?? durDefault : undefined;
+  const savedFor = (s: Slot) => (durSlot && s.id === durSlot.id ? durDefault : saved[s.id]);
+  /** The draft as it runs: the length on screen is sent even when it was not touched. */
+  const full: Draft = durSlot && d.values[durSlot.id] === undefined && durDefault !== undefined ? { ...d, values: { ...d.values, [durSlot.id]: durDefault } } : d;
   const useBlocks = profile.slots.some((s) => s.role === 'prompt') && profile.kind === 'video';
   const blocks = useBlocks ? activeBlocks(sb.blocks, d.blockUse) : [];
+
+  /* ---- the prompt: @ chips stand for inputs; the model reads <Picture 2>, <Video 1>, ... ---- */
+  const raw = String(d.values.prompt ?? '');
+  const prompt = resolveMentions(raw, (id) => tags.get(id), (id) => (id === 'seam' ? 'the last frame of the clip before' : assets.get(id) ? nameOf(id) : undefined));
+  const seamPic = d.seam?.asset && assets.get(d.seam.asset) ? d.seam.asset : undefined;
+  const known: Record<string, { asset: string; label: string }> = { ...Object.fromEntries([...used, ...parked].map((id) => [id, { asset: id, label: nameOf(id) }])), ...(seamPic ? { seam: { asset: seamPic, label: 'Last frame of the clip before' } } : {}) };
+  const short = (t: string) => t.replace(/[<>]/g, '').replace('Picture ', '').replace('Video ', 'V').replace('Audio ', 'A');
+  const takesKind = (id: string) => (kindOf(id) === 'image' ? openImg.length > 0 : openMed.some((m) => mediaSlotKind(m) === kindOf(id)));
+  const cands: Cand[] = [
+    ...(seamPic ? [{ id: 'seam', asset: seamPic, label: 'Last frame of the clip before', n: 'last', sub: d.seam?.enhanced ? 'Enhanced · pinned at the end of the held frames' : 'End of the held frames' } as Cand] : []),
+    ...[...tags].map(([id, t]) => ({ id, asset: id, label: nameOf(id), n: short(t), sub: t.replace(/[<>]/g, '') })),
+    ...selectedAssets.filter((id) => !used.has(id) && takesKind(id)).slice(0, 6).map((id) => ({ id: 'add-' + id, asset: id, label: nameOf(id), sub: 'Selected on the canvas', add: async () => { addAny([id]); return id; } })),
+  ];
   /** What the user wrote as the action (the prompt box holds the finished prompt after Enhance or Assemble). */
-  const action = String(d.values.__action ?? d.values.prompt ?? '');
+  const action = String(d.values.__action ?? raw);
   /** The prompt versions with the one on screen saved first when it was edited since (so going back never loses typing). */
   const versionsNow = () => {
-    const cur = String(d.values.prompt ?? ''); const list = [...(d.promptVersions ?? [])]; const at = d.promptAt ?? list.length - 1;
-    if (!list.length) return [{ text: cur, label: 'Your text' }];
-    if (list[at]?.text !== cur) list.push({ text: cur, label: 'Edited', action: d.values.__action as string | undefined });
+    const list = [...(d.promptVersions ?? [])]; const at = d.promptAt ?? list.length - 1;
+    if (!list.length) return [{ text: raw, label: 'Your text' }];
+    if (list[at]?.text !== raw) list.push({ text: raw, label: 'Edited', action: d.values.__action as string | undefined });
     return list;
   };
   /** Show a new prompt and keep it as the newest version. */
@@ -101,36 +183,38 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
 
   /** Turn the idea in the prompt box into a prompt written for this model (uses the LLM and the profile's guide). */
   const enhance = async () => {
-    const idea = String(d.values.prompt ?? '');
     const inputs: { n: number; tag?: 'Picture' | 'Video' | 'Audio'; role: string; name?: string }[] = [];
-    for (const s of imageSlots(profile)) for (const id of d.inputs[s.id] ?? []) {
+    let n = 0;
+    for (const s of openImg) for (const id of d.inputs[s.id] ?? []) {
       const role = s.role === 'first_frame' ? 'the literal first frame (opening frame) of the video' : s.role === 'last_frame' ? 'the literal last frame of the video' : s.type === 'image_list' ? 'reference picture' : 'input picture';
-      inputs.push({ n: inputs.length + 1, role, name: metaName(id) });
+      inputs.push({ n: ++n, role, name: story.meta[id]?.name });
     }
-    for (const s of mediaSlots(profile)) {
-      if (s.role === 'guide_start' || s.role === 'guide_end') continue;   // held frames are anchored frames of the new clip, not something the prompt refers to
-      const tag = s.type === 'audio_list' ? 'Audio' as const : 'Video' as const;
-      (d.inputs[s.id] ?? []).forEach((id, i) => inputs.push({ n: i + 1, tag, role: tag === 'Audio' ? 'reference audio: the voice or sound to keep' : 'reference video: the motion or look to follow', name: metaName(id) }));
+    for (const s of openMed) {
+      const tag = mediaSlotKind(s) === 'audio' ? 'Audio' as const : 'Video' as const;
+      (d.inputs[s.id] ?? []).forEach((id, i) => inputs.push({ n: i + 1, tag, role: tag === 'Audio' ? 'reference audio: the voice or sound to keep' : 'reference video: the motion or look to follow', name: story.meta[id]?.name }));
     }
-    const dur = profile.slots.find((s) => s.type === 'number' && s.role === 'duration');
-    const seconds = dur ? ((d.values[dur.id] as number | undefined) ?? (dur as Slot).wfDefault as number | undefined) : undefined;
+    // held frames are not a picture the prompt can point at: the LLM is told so (a Continue from the last frame alone is)
+    const filled = (role: string) => held.some((s) => s.role === role && (d.inputs[s.id] ?? []).length > 0);
+    const kind = filled('guide_end') ? 'bridge-held' as const : filled('guide_start') ? 'continue-held' as const : d.kind;
     setEnh({ busy: true, warnings: [] });
-    const r = await api.llmEnhance({ profileId: profile.id, idea, seconds, inputs, kind: d.kind, blocks, previousPrompt: d.previous });
-    if (r.ok) { setEnh({ busy: false, warnings: r.warnings }); addVersion(r.prompt, `Enhanced ${versionsNow().filter((v) => v.label.startsWith('Enhanced')).length + 1}`, idea); }
+    const r = await api.llmEnhance({ profileId: profile.id, idea: prompt, seconds: secs, inputs, kind, blocks, previousPrompt: d.previous });
+    if (r.ok) { setEnh({ busy: false, warnings: r.warnings }); addVersion(chipify(r.prompt, tags), `Enhanced ${versionsNow().filter((v) => v.label.startsWith('Enhanced')).length + 1}`, raw); }
     else if (r.error === 'Cancelled') setEnh({ busy: false, warnings: ['Stopped: the prompt was not changed.'] });
     else setEnh({ busy: false, warnings: [], error: r.error });
   };
 
+  const promptSlot = profile.slots.find((s) => s.type === 'text' && s.role === 'prompt') as Slot | undefined;
   const go = async () => {
     setError('');
-    const warns = checkPrompt(String(d.values.prompt ?? ''), providedOf(profile.slots, d.inputs), profile.slots);
+    const warns = checkPrompt(prompt, providedOf(profile.slots, d.inputs), profile.slots);
     if (warns.length) {
       const a = await askUser({ title: 'This prompt does not match its inputs', lines: warns, message: 'Run it anyway, or go back and change the prompt, the inputs or the model (a text-to-video model takes no pictures; a first/last-frame model needs them).', buttons: [{ id: 'cancel', label: 'Go back' }, { id: 'run', label: 'Run anyway', kind: 'danger' }] });
       if (a !== 'run') return;
     }
-    let values = valuesOfDraft(profile, d); delete values.__match; delete values.__size; delete values.__action;
+    let values = valuesOfDraft(profile, full); delete values.__match; delete values.__size; delete values.__action;
+    if (promptSlot) values[promptSlot.id] = prompt;
     // the job remembers how its prompt was made, so Continue / Bridge from its clip can carry the same blocks on
-    if (useBlocks) values.__prompt = { action, blocks, storyId: story.activeId ?? undefined } satisfies PromptRecipe;
+    if (useBlocks) values.__prompt = { action: plainMentions(action, (id) => tags.get(id) ?? (assets.get(id) ? nameOf(id) : '')), blocks, storyId: story.activeId ?? undefined } satisfies PromptRecipe;
     if (sizeUi) values = withSize(values, resolveSize(choice, film, src, step));
     const n = Math.max(1, Math.min(12, batch)); const hasSeed = profile.slots.some((s) => s.role === 'seed');
     let failed = '';
@@ -138,107 +222,105 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
       const v = { ...values }; if (n > 1 && hasSeed && (i > 0 || v.seed === undefined)) v.seed = Math.floor(Math.random() * 2 ** 31);   // each of a batch gets its own seed
       const r = await api.generate(profile.id, v, d.origin, d.shotId, { ignoreWarnings: true });
       if (!r.ok) { failed = r.error; break; }
-      if (i === 0 && d.place) addPending(r.job.id, d.place);   // the first result of a batch fills the timeline gap
+      if (i === 0 && d.place) addPending(r.job.id, d.place);   // the first result of a batch goes to its place on the timeline
     }
     if (failed) setError(failed); else setSent(true);
   };
 
-  const promptSlot = profile.slots.find((s) => s.type === 'text' && s.role === 'prompt') as Slot | undefined;
   const isVideo = profile.kind === 'video';
-  const prompt = String(d.values.prompt ?? '');
   const kind = detectPromptKind(prompt).kind;
   const warns = prompt.trim() ? checkPrompt(prompt, providedOf(profile.slots, d.inputs), profile.slots) : [];
   const size = sizeUi ? (() => { try { return resolveSize(choice, film, src, step); } catch { return null; } })() : null;
-  const durSlot = profile.slots.find((s) => s.type === 'number' && s.role === 'duration') as Slot | undefined;
-  const secs = durSlot ? (d.values[durSlot.id] as number | undefined) ?? (saved[durSlot.id] as number | undefined) ?? (durSlot.wfDefault as number | undefined) : undefined;
   const seedSlot = profile.slots.find((s) => s.role === 'seed');
   const seedText = seedSlot ? (d.values[seedSlot.id] !== undefined && batch === 1 ? `seed ${d.values[seedSlot.id]}` : 'a new seed for each result') : '';
   const words = prompt.trim() ? prompt.trim().split(/\s+/).length : 0;
-  const hasInputs = imageSlots(profile).length + mediaSlots(profile).length > 0;
-  const addFromSel = (slot: string, ids: string[], max: number, kindOk: (id: string) => boolean) => setInput(slot, [...ids, ...selectedAssets.filter((a) => !ids.includes(a) && kindOk(a))].slice(0, max));
-  const isImg = (id: string) => assets.get(id)?.kind === 'image';
-  const tileOf = (slot: string, ids: string[], id: string, i: number, list: 'Picture' | 'Video' | 'Audio' | null) => {
+  const hasInputs = openImg.length + mediaSlots(profile).length > 0;
+
+  const tile = (slot: { id: string; type: string }, ids: string[], id: string, i: number, badge: string | undefined) => {
     const a = assets.get(id);
+    const list = slot.type !== 'image' && slot.type !== 'video';
     return (
-      <div className="slotTile" key={id + i}>
-        <Tile src={a?.kind === 'audio' ? undefined : thumbUrl(id)} kind={a?.kind === 'audio' ? 'audio' : 'image'} badge={list ? `${list} ${i + 1}` : undefined} onRemove={() => setInput(slot, ids.filter((_, k) => k !== i))} removeLabel="Remove this input">
-          {a?.kind === 'image' && <PrepInput id={id} selected={selectedAssets} openDraft={pushDraft} targetMp={targetMp} onReplace={(n) => setInput(slot, ids.map((x, k) => (k === i ? n : x)))} />}
+      <div className="slotTile" key={slot.id + id + i} data-peek={id} draggable={list && ids.length > 1} title={`${nameOf(id)}${a?.width ? ` · ${a.width}×${a.height}` : ''}${list && ids.length > 1 ? ' · drag to change the order' : ''} · hold Alt to see it large`}
+        onDragStart={(e) => { dragIn.current = { slot: slot.id, i }; e.dataTransfer.effectAllowed = 'move'; }} onDragOver={(e) => { if (dragIn.current?.slot === slot.id) e.preventDefault(); }}
+        onDrop={(e) => { const from = dragIn.current; dragIn.current = null; if (!from || from.slot !== slot.id || from.i === i) return; e.preventDefault(); e.stopPropagation(); const l = [...ids]; const [x] = l.splice(from.i, 1); l.splice(i, 0, x!); setDraft({ ...d, inputs: { ...d.inputs, [slot.id]: l } }); }}>
+        <Tile src={a?.kind === 'audio' ? undefined : thumbUrl(id)} kind={a?.kind === 'audio' ? 'audio' : 'image'} badge={badge} onRemove={() => dropAsset(id)} removeLabel="Remove this input">
+          {a?.kind === 'image' && <PrepInput id={id} selected={selectedAssets} targetMp={targetMp} onReplace={(n) => swapAsset(id, n)} />}
+          {a?.kind !== 'image' && a?.duration_ms ? <span className="dur">{(a.duration_ms / 1000).toFixed(1)} s</span> : null}
         </Tile>
-        {a && (a.width && a.height ? <span className="meta">{propsOf(a)}</span> : a.duration_ms ? <span className="meta">{(a.duration_ms / 1000).toFixed(1)} s{a.kind === 'audio' && metaName(id) ? ` · ${metaName(id)}` : ''}</span> : null)}
       </div>
     );
   };
-  const imageField = (s: ReturnType<typeof imageSlots>[number], label?: string, extra?: ReactNode) => {
-            const ids = d.inputs[s.id] ?? []; const max = s.type === 'image_list' ? s.max : 1;
-            const n = selectedAssets.filter((a) => !ids.includes(a) && isImg(a)).length;
-            return (
-              <div className="field" key={s.id}>
-                <span className="lbl">{label ?? s.label ?? (s.type === 'image_list' ? 'Reference pictures' : s.id.replace(/_/g, ' '))}{s.type === 'image' && s.required && <span className="req" aria-label="required">*</span>}<span className="sp" /><span className="xs faint">{s.type === 'image_list' ? `up to ${max} · order = Picture 1, 2…` : ''}</span></span>
-                <div className="row wrap" style={{ alignItems: 'flex-start' }}>
-                  {ids.map((id, i) => tileOf(s.id, ids, id, i, s.type === 'image_list' ? 'Picture' : null))}
-                  {ids.length < max && <AddSource kinds={['image']} max={max - ids.length} selected={selectedAssets} exclude={ids} className="tile add" what={`Add ${s.type === 'image_list' ? 'pictures' : 'a picture'} to the form.`} onPick={(p) => setInput(s.id, [...ids, ...p].slice(0, max))}><Icon name="plus" size="s" /><span>{n ? `Add (${n} selected)` : 'Add'}</span></AddSource>}
-                  {extra}
-                </div>
-              </div>
-            );
-          };
-  const mediaField = (s: ReturnType<typeof mediaSlots>[number], label?: string, extra?: ReactNode) => {
-            const ids = d.inputs[s.id] ?? []; const max = s.type === 'video' ? 1 : s.max; const k = mediaSlotKind(s);
-            const usable = selectedAssets.filter((a) => assets.get(a)?.kind === k && !ids.includes(a));
-            return (
-              <div className="field" key={s.id}>
-                <span className="lbl">{label ?? s.label ?? s.id.replace(/_/g, ' ')}{s.type === 'video' && s.required && <span className="req" aria-label="required">*</span>}<span className="sp" /><span className="xs faint">{s.type === 'video' ? 'clip' : `up to ${max} · order = ${k === 'audio' ? 'Audio' : 'Video'} 1, 2…`}</span></span>
-                <div className="row wrap" style={{ alignItems: 'flex-start' }}>
-                  {ids.map((id, i) => tileOf(s.id, ids, id, i, s.type === 'video' ? null : k === 'audio' ? 'Audio' : 'Video'))}
-                  {ids.length < max && <AddSource kinds={[k as 'video' | 'audio']} max={max - ids.length} selected={selectedAssets} exclude={ids} className="tile add" what={`Add a ${k === 'audio' ? 'sound' : 'clip'} to the form.`} onPick={(p) => setInput(s.id, [...ids, ...p].slice(0, max))}><Icon name="plus" size="s" /><span>{usable.length ? `Add (${usable.length} selected)` : 'Add'}</span></AddSource>}
-                </div>
-                {extra}
-              </div>
-            );
-          };
-  /* Inputs in groups: the main ones, then optional cards (references, held frames, storyboard anchors) that stay folded and quiet until used. */
-  const isStill = (s: { id: string; role?: string }) => s.role === 'guide_still';
-  const mainImg = imageSlots(profile).filter((s) => !isStill(s));
-  const stills = imageSlots(profile).filter(isStill);
-  const isHeld = (s: { role?: string }) => s.role === 'guide_start' || s.role === 'guide_end';
-  const isRef = (s: { role?: string }) => s.role === 'reference_video' || s.role === 'reference_audio';
-  const held = mediaSlots(profile).filter(isHeld), refMed = mediaSlots(profile).filter(isRef);
-  const mainMed = mediaSlots(profile).filter((s) => !isHeld(s) && !isRef(s));
-  const filled = (l: { id: string }[]) => l.some((s) => (d.inputs[s.id] ?? []).length > 0);
-  /** The settings that belong to one optional input (shown with it, only when it is filled). */
-  const paramsFor = (s: { id: string; role?: string }) => profile.slots.filter((p) => p.type !== 'image' && p.type !== 'video' && (
-    s.role === 'guide_start' ? p.id === s.id + '_frames' || p.id === 'guide_audio'
-    : s.role === 'guide_end' ? p.id === s.id + '_frames'
-    : p.id === s.id + '_frame'));
-  const heldSec = heldStartSeconds(profile, valuesOfDraft(profile, { ...d, values: { ...d.values, __heldSec: 0 } }));
+  const badgeOf = (id: string) => { const t = tags.get(id); return t ? short(t) : undefined; };
+  const addKinds = [...new Set([...(openImg.length ? ['image' as const] : []), ...openMed.map(mediaSlotKind)])];
+  const exclude = [...used];
+  const selN = selectedAssets.filter((id) => takesKind(id) && !used.has(id)).length;
+  const capText = listImg ? [`${listImg.type === 'image_list' ? listImg.max : 1} pictures`, ...openMed.map((m) => `${m.type === 'video' ? 1 : m.max} ${mediaSlotKind(m) === 'audio' ? 'sounds' : 'clips'}`)].join(', ') : '';
+  const holds = held.some((s) => s.role === 'guide_start' && (d.inputs[s.id] ?? []).length > 0);
+  /** One strip for everything the model is given; it stays in view while the prompt is written. */
+  const strip = (
+    <div className="refStrip">
+      <div className="refHead"><Icon name="import" size="s" /><b>{listImg ? 'References' : 'Inputs'}</b><span className="xs faint">{listImg ? `up to ${capText}` : ''}</span><span className="sp" /><span className="xs faint">@ in the prompt points at one</span></div>
+      <div className="refRow">
+        {seamPic && holds && (
+          <div className="slotTile seam" data-peek={seamPic} title="The last frame of the clip this one carries on from. Enhance it (Prepare) and it is pinned at the end of the held frames, so the clip goes on from a sharp picture.">
+            <Tile src={thumbUrl(seamPic)} badge={d.seam?.enhanced ? 'Enhanced' : 'Last frame'}><PrepInput id={seamPic} selected={selectedAssets} targetMp={targetMp} onReplace={(n) => setDraft((c) => (c?.seam ? { ...c, seam: { ...c.seam, asset: n, enhanced: true } } : c))} /></Tile>
+            {d.seam?.enhanced && <button type="button" className="linkBtn xs" title="Back to the plain last frame" onClick={() => set({ seam: { ...d.seam!, asset: undefined, enhanced: false } })}>Undo enhance</button>}
+          </div>)}
+        {openImg.filter((s) => s.type === 'image').map((s) => {
+          const ids = d.inputs[s.id] ?? [];
+          return <div className="slotOne" key={s.id}><span className="lbl">{s.label ?? s.id.replace(/_/g, ' ')}{s.type === 'image' && s.required && <span className="req" aria-label="required">*</span>}</span>
+            {ids.length ? ids.map((id, i) => tile(s, ids, id, i, badgeOf(id))) : <AddSource kinds={['image']} max={1} selected={selectedAssets} exclude={exclude} className="tile add" what="Add a picture to the form." onPick={(p) => setInput(s.id, p.slice(0, 1))}><Icon name="plus" size="s" /><span>Add</span></AddSource>}</div>;
+        })}
+        {openImg.filter((s) => s.type === 'image_list').flatMap((s) => (d.inputs[s.id] ?? []).map((id, i, ids) => tile(s, ids, id, i, badgeOf(id))))}
+        {openMed.flatMap((s) => (d.inputs[s.id] ?? []).map((id, i, ids) => tile(s, ids, id, i, badgeOf(id))))}
+        {(listImg || openMed.length > 0) && <AddSource kinds={addKinds} selected={selectedAssets} exclude={exclude} className="tile add" what="Add references to the form." onPick={addAny}><Icon name="plus" size="s" /><span>{selN ? `Add (${selN} selected)` : 'Add'}</span></AddSource>}
+      </div>
+      {parked.length > 0 && <div className="refRow parked"><span className="xs faint" title="They stay with this form and come back when you choose a model that takes them">Not used by this model</span>
+        {parked.map((id) => <div className="slotTile mini" key={'p' + id} data-peek={id} title={nameOf(id)}><Tile src={kindOf(id) === 'audio' ? undefined : thumbUrl(id)} kind={kindOf(id) === 'audio' ? 'audio' : 'image'} onRemove={() => dropAsset(id)} removeLabel="Take it out of the form" /></div>)}</div>}
+    </div>
+  );
+  /** The settings that belong to one held-frames input (shown with it, only when it is filled). */
+  const paramsFor = (s: { id: string; role?: string }) => profile.slots.filter((p) => !IO.includes(p.type) && (s.role === 'guide_start' ? p.id === s.id + '_frames' || p.id === 'guide_audio' : p.id === s.id + '_frames'));
+  const heldFilled = held.filter((s) => (d.inputs[s.id] ?? []).length > 0);
+  const stillFilled = stills.filter((s) => (d.inputs[s.id] ?? []).length > 0);
+  const heldSec = heldStartSeconds(profile, valuesOfDraft(profile, { ...full, values: { ...full.values, __heldSec: 0 } }));
+  /** A clip chosen by hand: its last (or first) frames are cut out and held, as Continue on the canvas does. */
+  const pickHeld = async (s: { id: string; role?: string }, clip: string) => {
+    const start = s.role === 'guide_start'; setHeldBusy(start ? 'Taking the last frames of the clip…' : 'Taking the first frames of the clip…');
+    const short2 = (assets.get(clip)?.duration_ms ?? 0) < 1400;   // already a cut of held frames
+    const g = short2 ? null : await api.guideClip(clip, { side: start ? 'tail' : 'head', frames: 22 });
+    setHeldBusy('');
+    if (g && !g.ok) return setError(g.error);
+    setDraft((c) => { const x = c ?? d; return { ...x, kind: start ? x.kind ?? 'continue' : 'bridge', inputs: { ...x.inputs, [s.id]: [g?.ok ? g.assetId : clip] }, values: g?.ok ? { ...x.values, [s.id + '_frames']: g.frames } : x.values, ...(start && g?.ok ? { seam: { clip } } : {}) }; });
+  };
+  const clearSlot = (s: { id: string; role?: string }) => { const { [s.id]: _gone, ...rest } = d.inputs; setDraft({ ...d, inputs: rest, ...(s.role === 'guide_start' ? { seam: undefined } : {}) }); };
+  const moreInputs = held.length > 0 || stillFilled.length > 0 ? (
+    <div className={'moreBar' + (moreOpen ? ' open' : '')}>
+      <button type="button" className="moreH" aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}><Icon name="cont" size="s" /><b>More inputs</b><span className={'xs ' + (heldFilled.length ? 'inUse' : 'faint')}>{heldFilled.length ? heldFilled.map((s) => (s.role === 'guide_start' ? 'continues a clip' : 'arrives at a clip')).join(', ') : 'continue or bridge clips'}</span><span className="sp" /><Icon name={moreOpen ? 'chev' : 'chevR'} size="s" /></button>
+      {moreOpen && <div className="moreB">
+        {held.map((s) => { const ids = d.inputs[s.id] ?? []; return (
+          <div className="field" key={s.id}><span className="lbl">{s.role === 'guide_start' ? 'Start from the end of' : 'Arrive at the start of'}</span>
+            <div className="row wrap" style={{ alignItems: 'flex-start' }}>
+              {ids.map((id) => <div className="slotTile" key={id} data-peek={id}><Tile src={thumbUrl(id)} onRemove={() => clearSlot(s)} removeLabel="Remove" /></div>)}
+              {!ids.length && <AddSource kinds={['video']} max={1} selected={selectedAssets} className="tile add" what="Pick a clip: its frames at that end are held." onPick={(p) => void pickHeld(s, p[0]!)}><Icon name="plus" size="s" /><span>Add</span></AddSource>}
+              {ids.length > 0 && <div className="optSet" style={{ flex: 1 }}>{paramsFor(s).map((p) => <SlotField key={profile.id + p.id} slot={p as Slot} value={d.values[p.id]} onChange={(v) => setVal(p.id, v)} options={options[p.id]} saved={saved[p.id]} />)}</div>}
+            </div></div>); })}
+        {heldBusy && <div className="row"><Spinner /><span className="small">{heldBusy}</span></div>}
+        {stillFilled.map((s) => <div className="field" key={s.id}><span className="lbl">Picture pinned at frame {String(d.values[s.id + '_frame'] ?? 0)}</span><div className="row"><div className="slotTile" data-peek={d.inputs[s.id]![0]}><Tile src={thumbUrl(d.inputs[s.id]![0]!)} onRemove={() => clearSlot(s)} removeLabel="Remove" /></div></div></div>)}
+        <span className="xs faint">The new clip repeats the held frames. On the timeline a mark shows where the new part starts, so you can trim there.</span>
+      </div>}
+    </div>
+  ) : null;
   return (
     <div className="create">
-      <div className="ph"><h2>{d.title === 'Generate' ? 'Create' : d.title}</h2><span className="sp" /><Button size="sm" kind="quiet" icon="plus" title="Start a new empty form" onClick={() => { setStack([]); setDraft(null); }}>New</Button></div>
+      <div className="ph"><h2>{d.title === 'Generate' ? 'Create' : d.title}</h2><span className="sp" /><Button size="sm" kind="quiet" icon="plus" title="Start a new empty form" onClick={() => { setStack([]); setDraft(null); setBatch(1); }}>New</Button></div>
       {stack.length > 0 && <div className="row backRow"><Button size="sm" kind="quiet" icon="back" title="Go back to the form you came from, with all its settings" onClick={popDraft}>Back to {stack[stack.length - 1]!.title}</Button>{stack.length > 1 && <span className="xs faint">{stack.map((x) => x.title).join(' › ')} › {d.title}</span>}</div>}
       <div className="pb">
         <ModelPicker profiles={profiles} current={profile} onPick={changeProfile} />
-        {hasInputs ? <>
-          {mainImg.length + mainMed.length > 0 && <Section title="Inputs" icon="import">
-            {mainImg.map((s) => imageField(s))}
-            {mainMed.map((s) => mediaField(s))}
-          </Section>}
-          {refMed.length > 0 && <OptCard key={'ref' + (filled(refMed) ? 1 : 0)} title="Motion and sound references" icon="video" filled={filled(refMed)} hint="Clips the new one copies motion or look from (<Video n>), voices or sounds to keep (<Audio n>).">
-            {refMed.map((s) => mediaField(s, s.role === 'reference_audio' ? 'Voices or sounds  ·  <Audio n>' : 'Motion or look  ·  <Video n>'))}
-            <span className="xs faint">Each clip is 2–15 s at 24 fps; its own sound counts as the <code>&lt;Audio&gt;</code> of that video.</span>
-          </OptCard>}
-          {held.length > 0 && <OptCard key={'held' + (filled(held) ? 1 : 0)} title="Continue or bridge" icon="cont" filled={filled(held)} hint="Start where a clip ends, or arrive where the next one starts: motion, light and place carry over. Continue and Bridge on the canvas fill this in.">
-            {held.map((s) => mediaField(s, s.role === 'guide_start' ? 'Start from the end of' : 'Arrive at the start of',
-              (d.inputs[s.id] ?? []).length > 0 ? <div className="optSet">{paramsFor(s).map((p) => <SlotField key={profile.id + p.id} slot={p as Slot} value={d.values[p.id]} onChange={(v) => setVal(p.id, v)} options={options[p.id]} saved={saved[p.id]} />)}</div> : undefined))}
-            <span className="xs faint">The new clip repeats the held frames; the app trims them off when it places the clip on the timeline.</span>
-          </OptCard>}
-          {stills.length > 0 && <OptCard key={'still' + (filled(stills) ? 1 : 0)} title="Storyboard anchors" icon="pin" filled={filled(stills)} hint="Pictures the clip must pass through at chosen frames: pin where the shot has to arrive or what it shows halfway.">
-            <span className="xs faint">Each picture is pinned to one frame and the model makes the motion pass through it there. Use one to make the clip end on a planned picture (frame -1, e.g. the next shot's storyboard frame), or to steer the middle of a shot (a pose, a reveal). At 24 fps frame 48 is 2 s in. Unlike Continue / Bridge, nothing is repeated or trimmed.</span>
-            {stills.map((s, i) => imageField(s, `Picture ${String.fromCharCode(65 + i)}`, (d.inputs[s.id] ?? []).length > 0 ? <div className="optSet">{paramsFor(s).map((p) => <SlotField key={profile.id + p.id} slot={{ ...(p as Slot), label: 'At frame (-1 = the last frame)' } as Slot} value={d.values[p.id]} onChange={(v) => setVal(p.id, v)} options={options[p.id]} saved={saved[p.id]} />)}</div> : undefined))}
-          </OptCard>}
-        </> : <Notice>{profile.title} takes no inputs: text only.</Notice>}
+        {hasInputs || parked.length ? <>{strip}{moreInputs}</> : <Notice>{profile.title} takes no inputs: text only.</Notice>}
         {promptSlot && <Section title={isVideo && useBlocks && blocks.length ? 'Action' : 'Prompt'} icon="pencil" actions={prompt.trim() ? <span className={'chip ' + (warns.length ? 'bad' : 'ok')} title="What the prompt is written for, from the inputs it mentions"><Icon name={warns.length ? 'warn' : 'check'} size={12} />Reads as: {KIND_LABEL[kind]}</span> : undefined}>
           {d.previous && <div className="row"><Chip on icon="cont" title={d.previous} onRemove={() => set({ previous: undefined })} removeLabel="Do not use the previous clip's prompt">Previous clip's prompt</Chip><span className="xs faint">carried into Enhance</span></div>}
-          <textarea className="ta" aria-label="Prompt" placeholder={isVideo && blocks.length ? 'What happens in this clip. The film blocks below add the look, place, characters and sound.' : isVideo ? 'What happens in this clip.' : 'Describe the picture.'} value={prompt} onChange={(e) => setVal(promptSlot.id, e.target.value)} />
+          <MentionBox live place="form" rows={6} value={raw} cands={cands} known={known} onSave={(v) => setDraft((c) => ({ ...(c ?? d), values: { ...(c ?? d).values, [promptSlot.id]: v } }))} placeholder={(isVideo && blocks.length ? 'What happens in this clip. The film blocks below add the look, place, characters and sound.' : isVideo ? 'What happens in this clip.' : 'Describe the picture.') + (hasInputs ? ' Type @ to point at an input.' : '')} />
           {warns.length > 0 && <Notice tone="bad">{warns.map((w, i) => <span key={i}>{w}</span>)}<span>Change the prompt, the inputs or the model.</span></Notice>}
           {enh.busy && <div className="working"><div className="row"><Spinner /><b className="small">Writing the prompt with the LLM…</b></div><Progress label="Writing the prompt" /><span className="xs dim">Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</span></div>}
           {enh.warnings.length > 0 && <Notice tone="warn">{enh.warnings.map((w, i) => <span key={i}>{w}</span>)}</Notice>}
@@ -250,7 +332,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
           </div>
           {versions.length > 1 && <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }} title="Earlier versions of the prompt: what you wrote and each Enhance. Typing in between is kept as its own version.">
               <IconButton size="sm" icon="undo" label="Previous version of the prompt" disabled={at <= 0} onClick={() => showVersion(at - 1)} />
-              <span className="xs dim" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>Version {Math.min(at, versions.length - 1) + 1}/{versions.length}: {versions[at]?.label ?? 'Edited'}{versions[at] && versions[at]!.text !== prompt ? ' (edited)' : ''}</span>
+              <span className="xs dim" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, flex: 1 }}>Version {Math.min(at, versions.length - 1) + 1}/{versions.length}: {versions[at]?.label ?? 'Edited'}{versions[at] && versions[at]!.text !== raw ? ' (edited)' : ''}</span>
               <IconButton size="sm" icon="redo" label="Next version of the prompt" disabled={at >= versions.length - 1} onClick={() => showVersion(at + 1)} />
               {at > 0 && <Button size="sm" kind="quiet" title="Back to what you wrote first" onClick={() => showVersion(0)}>Original</Button>}
             </div>}
@@ -258,7 +340,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
         </Section>}
         {sizeUi && <Section title="Size" icon="fit" actions={size ? <span className="mono xs dim">{size.w}×{size.h}</span> : undefined}><SizeChooser value={choice} onChange={setChoice} src={src} frame={frame} step={step} /></Section>}
         {settings.some((s) => !s.advanced && s !== promptSlot) && <Section title="Settings" icon="settings">
-          {settings.filter((s) => !s.advanced && s !== promptSlot).map((s) => <SlotField key={profile.id + s.id} slot={s as Slot} value={d.values[s.id]} onChange={(v) => setVal(s.id, v)} options={options[s.id]} saved={saved[s.id]} />)}
+          {settings.filter((s) => !s.advanced && s !== promptSlot).map((s) => <SlotField key={profile.id + s.id} slot={s as Slot} value={d.values[s.id]} onChange={(v) => setVal(s.id, v)} options={options[s.id]} saved={savedFor(s as Slot)} />)}
         </Section>}
         {advanced.length > 0 && <Section title="Advanced" icon="chip" count={modelSlot ? `· ${shownOf(modelSlot)}` : undefined} fold foldKey="createAdvanced" defaultOpen={false}>
           {advanced.map((s) => <SlotField key={profile.id + s.id} slot={s as Slot} value={d.values[s.id]} onChange={(v) => setVal(s.id, v)} options={options[s.id]} saved={saved[s.id]} />)}
@@ -277,7 +359,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
           <Stepper value={batch} onChange={setBatch} label="Results" />
           <Button kind="primary" icon="create" style={{ flex: 1 }} onClick={go}>Generate{batch > 1 ? ` ${batch}` : ''}{size ? ` · ${size.w}×${size.h}` : ''}{isVideo && secs ? ` · ${secs} s` : ''}</Button>
         </div>
-        <span className="xs faint">{profile.title}{size ? ` · ${size.mp.toFixed(2)} MP · ${ratioText(size.w, size.h)}` : ''}{seedText ? ` · ${seedText}` : ''}{isVideo && secs && heldSec ? ` · runs ${(Number(secs) + heldSec).toFixed(1)} s: the ${heldSec.toFixed(1)} s of held frames are trimmed off on the timeline` : ''}</span>
+        <span className="xs faint">{profile.title}{size ? ` · ${size.mp.toFixed(2)} MP · ${ratioText(size.w, size.h)}` : ''}{seedText ? ` · ${seedText}` : ''}{isVideo && secs && heldSec ? ` · runs ${(Number(secs) + heldSec).toFixed(1)} s: the ${heldSec.toFixed(1)} s of held frames come first (marked on the timeline)` : ''}</span>
       </div>
     </div>
   );
@@ -325,27 +407,6 @@ function ModelPicker({ profiles, current, onPick }: { profiles: Manifest[]; curr
         </div>
         <span className="xs faint">Turn models on or off and set their defaults in Settings › ComfyUI.</span>
       </Popover>}
-    </div>
-  );
-}
-
-/** "960×544 · 0.52 MP · 16:9 · 4.0 s": what a model gets when this picture or clip is an input. */
-const propsOf = (a: { width: number | null; height: number | null; duration_ms: number | null; kind: string }) => {
-  const w = a.width!, h = a.height!; const gcd = (x: number, y: number): number => (y ? gcd(y, x % y) : x); const k = gcd(w, h);
-  const ratio = w / k <= 32 && h / k <= 32 ? `${w / k}:${h / k}` : `${(w / h).toFixed(2)}:1`;
-  return `${w}×${h} · ${((w * h) / 1e6).toFixed(2)} MP · ${ratio}${a.kind === 'video' && a.duration_ms ? ` · ${(a.duration_ms / 1000).toFixed(1)} s` : ''}`;
-};
-
-/** An optional group of inputs: folded and quiet while empty (it says what it is for), open and normal once something is in it. */
-function OptCard({ title, icon, hint, filled, children }: { title: string; icon: IconName; hint: string; filled: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(filled);
-  return (
-    <div className={'optCard' + (filled ? ' filled' : '') + (open ? ' open' : '')}>
-      <button type="button" className="optH" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name={icon} /><b>{title}</b><span className="sp" /><span className="optState">{filled ? 'in use' : 'optional'}</span><Icon name={open ? 'chev' : 'chevR'} size="s" />
-      </button>
-      {!open && <span className="optHint">{hint}</span>}
-      {open && <div className="optBody">{children}</div>}
     </div>
   );
 }

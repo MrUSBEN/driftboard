@@ -54,9 +54,9 @@ export function useUsage(store: EditorStoreApi | null): Map<string, number> {
 /** Tell the editor about assets made since it last looked (e.g. a colour-matched copy) so a clip can be swapped for one. */
 export async function syncEditorAssets(store: EditorStoreApi) { syncAssets(store, (await window.driftboard.assets()) as never); }
 
-/** Assets to put on the timeline: clips made with held frames are swapped for their trimmed copy, and the editor is told about any new copy first. */
+/** Assets to put on the timeline: always the whole clip, the same one the canvas has (a mark on the timeline shows where held frames end). The editor is told about new files first. */
 export async function joinForTimeline(store: EditorStoreApi, ids: string[]): Promise<string[]> {
-  const out = await window.driftboard.joinAssets(ids);
-  if (out.some((x, i) => x !== ids[i])) syncAssets(store, (await window.driftboard.assets()) as never);
-  return out;
+  const known = new Set(getState(store).editorModel.assets.map((a) => a.id));
+  if (ids.some((id) => !known.has(id))) await syncEditorAssets(store);
+  return ids;
 }

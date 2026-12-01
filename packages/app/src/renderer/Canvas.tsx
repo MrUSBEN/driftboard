@@ -16,7 +16,7 @@ import { EditorCtx, joinForTimeline } from './editorBridge.tsx';
 import { openContinuity } from './Continuity.tsx';
 import { appendToTimeline, replaceClip, getState as editorState, selectClips, selectSelectedClipIds } from '@driftboard/editor';
 import { RegenerateDialog } from './Regenerate.tsx';
-import { C, api, requestPlay, type JobView, thumbUrl, type Asset, type Draft, autoAssign, draftFromJob, profilesWithRoles, slotWithRole, sourcePictures } from './shared.tsx';
+import { C, api, requestPlay, type JobView, thumbUrl, type Asset, type Draft, assignAssets, draftFromJob, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, videoModelFor } from './shared.tsx';
 import { hit, combo } from './keys.ts';
 import { CropDialog, TrimDialog } from './MediaDialogs.tsx';
 import { ContextMenu, ParamDialog, arrangeLinear, arrangeLineage, type Field, type MenuItem } from './CanvasMenu.tsx';
@@ -314,9 +314,10 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
   const videoProfiles = profiles.filter((p) => p.kind === 'video');
   const generic = () => {
     const refs = selAssets.map((x) => x.asset.id);
-    const p = (selAssets.length === 1 && selAssets[0]!.asset.kind === 'image' ? profilesWithRoles(videoProfiles, ['first_frame'])[0] : undefined) ?? videoProfiles[0] ?? profiles[0];
+    const count = (k: string) => selAssets.filter((x) => x.asset.kind === k).length;
+    const p = videoModelFor(profiles, { image: count('image'), video: count('video'), audio: count('audio') }) ?? profiles[0];
     if (!p) return;
-    act.openDraft({ profileId: p.id, values: {}, inputs: autoAssign(p, refs), origin: selAssets[0]?.item.id, title: 'Generate' });
+    act.openDraft({ profileId: p.id, values: {}, inputs: assignAssets(p, refs, (id) => selAssets.find((x) => x.asset.id === id)?.asset.kind), pool: refs, origin: selAssets[0]?.item.id, title: 'Generate' });
   };
   const frameDraft = async (roles: Record<string, [string, 'first' | 'last' | { frame: number }][]>, title: string, origin: string, need: string[]) => {
     const p = profilesWithRoles(videoProfiles, need)[0];
@@ -332,7 +333,8 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
       }
     }
     setBusy('');
-    act.openDraft({ profileId: p.id, values: {}, inputs, origin, title, kind: title === 'Continue' ? 'continue' : title === 'Bridge' ? 'bridge' : undefined });
+    const fromClip = Object.values(roles)[0]?.[0]?.[0];
+    act.openDraft({ profileId: p.id, values: fromClip ? settingsFrom(fromClip, jobs, p, assets) : {}, inputs, origin, title, kind: title === 'Continue' ? 'continue' : title === 'Bridge' ? 'bridge' : undefined });
   };
   const doContinuity = () => openContinuity({ title: `Continuity of ${videos.length} clip${videos.length === 1 ? '' : 's'}`, items: videos.map((v) => ({ assetId: v.asset.id })) });
   /** Held frames: the end of the clip (and for Bridge the start of the next one) goes in as a short clip, so motion, light and place carry over, not just one still. */
@@ -342,12 +344,12 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     const a = videos[0]!; const b = videos[1];
     const sId = p.slots.find((s) => s.role === 'guide_start')!.id, eId = p.slots.find((s) => s.role === 'guide_end')?.id;
     setBusy(bridge ? 'Preparing held frames for the bridge' : 'Preparing held frames');
-    const g = await api.guideClip(a.asset.id, { side: 'tail', frames: 22, matchColor: true });
+    const g = await api.guideClip(a.asset.id, { side: 'tail', frames: 22 });
     if (!g.ok) { setBusy(''); return act.notify(g.error); }
     const inputs: Record<string, string[]> = { [sId]: [g.assetId] };
-    const values: Record<string, unknown> = { guide_start_frames: g.frames };
+    const values: Record<string, unknown> = { ...settingsFrom(a.asset.id, jobs, p, assets), guide_start_frames: g.frames };
     if (bridge && b && eId) {
-      const e = await api.guideClip(b.asset.id, { side: 'head', frames: 22, matchColor: true });
+      const e = await api.guideClip(b.asset.id, { side: 'head', frames: 22 });
       if (!e.ok) { setBusy(''); return act.notify(e.error); }
       inputs[eId] = [e.assetId]; values.guide_end_frames = e.frames;
     }
@@ -355,7 +357,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     // the pictures the clip(s) were made from come along, so characters, clothing and place stay; then the held clip's own still
     if (refSlot) { const pics = [...sourcePictures(bridge && b ? [a.asset.id, b.asset.id] : [a.asset.id], jobs, assets), ...(g.keystone ? [g.keystone] : [])]; const max = (refSlot as { max?: number }).max ?? 9; if (pics.length) inputs[refSlot.id] = [...new Set(pics)].slice(0, max); }
     setBusy('');
-    act.openDraft({ profileId: p.id, values, inputs, origin: a.item.id, title: bridge ? 'Bridge (held frames)' : 'Continue (held frames)', kind: bridge ? 'bridge' : 'continue' });
+    act.openDraft({ profileId: p.id, values, inputs, seam: { clip: a.asset.id }, origin: a.item.id, title: bridge ? 'Bridge (held frames)' : 'Continue (held frames)', kind: bridge ? 'bridge' : 'continue' });
   };
   const doContinue = () => { const v = videos[0]!; void frameDraft({ first_frame: [[v.asset.id, 'last']] }, 'Continue', v.item.id, ['first_frame']); };
   const doBranch = () => {

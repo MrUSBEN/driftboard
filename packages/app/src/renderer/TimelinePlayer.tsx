@@ -3,6 +3,7 @@ import { actions as A, selectClips, selectCurrentTime, selectIsPlaying, selectAc
 import { C, proxyUrl, assetUrl, getVolume } from './shared.tsx';
 import { useEditorState, useStore } from './editorBridge.tsx';
 import { IconButton } from './ui/ui.tsx';
+import { FsControls, getQuality, useQuality } from './viewer.tsx';
 
 /**
  * Plays the timeline in the preview: the top-most visual clip at the playhead, taken from its proxy.
@@ -21,6 +22,8 @@ export function TimelinePlayer() {
   const repaint = useRef(new Set<number>());   // elements that were hidden and need a fresh frame
   const lastTime = useRef(-1);
   const [preparing, setPreparing] = useState(0);
+  const q = useQuality();
+  useEffect(() => { holds.current = [null, null]; for (const r of els) { const e = r.current; if (e) { e.dataset.retryAt = '0'; e.removeAttribute('src'); e.load(); } } }, [q]);   // eslint-disable-line react-hooks/exhaustive-deps
   const t = selectCurrentTime(state), playing = selectIsPlaying(state);
   const clock = useRef({ wall: 0, time: 0 });
   const tl = selectActiveTimeline(state);
@@ -69,7 +72,7 @@ export function TimelinePlayer() {
     if (holds.current[idx] !== c.id) {
       if (el.dataset.retryAt && now < Number(el.dataset.retryAt)) return;
       holds.current[idx] = c.id; el.dataset.loadAt = String(now); el.dataset.stuck = '0';
-      const src = proxyUrl(c.assetId); el.src = src;
+      const src = getQuality() === 'full' ? assetUrl(c.assetId) : proxyUrl(c.assetId); el.src = src;
       const seekNow = () => { if (el.src === src || el.currentSrc === src) el.currentTime = Number(el.dataset.want); };
       el.onloadedmetadata = seekNow;
       el.onloadeddata = () => { if (Math.abs(el.currentTime - Number(el.dataset.want)) > 0.05) seekNow(); };   // metadata alone is sometimes not enough to land the seek
@@ -166,8 +169,9 @@ export function TimelinePlayer() {
           <video ref={els[1]} preload="auto" playsInline style={{ opacity: 0 }} />
           <img style={{ display: 'none' }} alt="" />
         </div>
+        <FsControls playing={playing} onToggle={() => store.getState().setStateWithoutHistory((x) => A.togglePlayPause(x))} value={now} max={end} step={1 / 24} onSeek={(v) => store.getState().setStateWithoutHistory((x) => A.setCurrentTime(x, v))} time={`${tc(now)} / ${tc(end)}`} />
       </div>
-      <div className="transport"><span className="mono xs">{tc(now)} / {tc(end)}</span><span className="sp" /><span className="xs dim">{preparing > 0 ? `Preparing ${preparing} preview cop${preparing === 1 ? 'y' : 'ies'}…` : 'Preview copies ready'}</span></div>
+      <div className="transport"><span className="mono xs">{tc(now)} / {tc(end)}</span><span className="sp" /><span className="xs dim">{q === 'full' ? 'Playing the full-quality files' : preparing > 0 ? `Preparing ${preparing} preview cop${preparing === 1 ? 'y' : 'ies'}…` : 'Preview copies ready'}</span></div>
     </>
   );
 }

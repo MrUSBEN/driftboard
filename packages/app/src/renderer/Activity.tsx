@@ -6,7 +6,7 @@ import { confirmUser, tellUser } from './Ask.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { Button, IconButton, Progress, Seg, StatusPill, Tile, Empty, Menu, type MenuItem } from './ui/ui.tsx';
 import { useProfileTitle } from './Shell.tsx';
-import type { LlmTask } from '../main/api.ts';
+import type { ExportRec, LlmTask } from '../main/api.ts';
 import type { LogEntry } from '../main/logger.ts';
 
 export interface Note { id: number; ts: number; msg: string; level: 'info' | 'warn' | 'error' }
@@ -41,6 +41,8 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
   const [filter, setFilter] = useState<Filter>('all');
   const [llmTasks, setLlmTasks] = useState<LlmTask[]>([]);
   useEffect(() => { void api.llmTasks().then(setLlmTasks); return api.onLlmTasks((t) => setLlmTasks([...t])); }, []);
+  const [exports, setExports] = useState<ExportRec[]>([]); const [xf, setXf] = useState(0);
+  useEffect(() => { const load = () => void api.exportsList().then(setExports).catch(() => {}); load(); const a = api.onExports(load), b = api.onExportProgress(setXf); return () => { a(); b(); }; }, []);
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [showHidden, setShowHidden] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -51,16 +53,18 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
 
   const inFilter = (status: string, f: Filter) => f === 'all' || (f === 'active' ? !FINISHED.includes(status) : f === 'done' ? status === 'done' : status === 'failed' || status === 'cancelled');
   const finished = jobs.filter((j) => FINISHED.includes(j.status) && !hidden.has(j.id));
+  const exFinished = exports.filter((x) => x.status !== 'running' && !hidden.has(x.id));
   const llmFinished = llmTasks.filter((t) => t.status !== 'running' && !hidden.has(t.id));
   const clear = async (which: 'finished' | 'failed') => {
-    const ids = [...finished, ...llmFinished].filter((j) => which === 'finished' || j.status === 'failed' || j.status === 'cancelled').map((j) => j.id);
+    const ids = [...finished, ...llmFinished, ...exFinished].filter((j) => which === 'finished' || j.status === 'failed' || j.status === 'cancelled').map((j) => j.id);
     if (!ids.length) return;
     if (!(await confirmUser(`Clear ${ids.length} ${which === 'failed' ? 'failed or cancelled ' : 'finished '}job${ids.length === 1 ? '' : 's'} from the list?`, 'They are only hidden from this list. Their results stay on the canvas and in the Library, and “Show cleared” brings them back.', 'Clear'))) return;
     saveHidden(new Set([...hidden, ...ids]));
   };
   const shown = useMemo(() => jobs.filter((j) => (showHidden || !hidden.has(j.id)) && inFilter(j.status, filter)), [jobs, hidden, showHidden, filter]);
   const llmShown = llmTasks.filter((t) => (showHidden || !hidden.has(t.id)) && inFilter(t.status === 'running' ? 'running' : t.status, filter));
-  const count = (f: Filter) => jobs.filter((j) => !hidden.has(j.id) && inFilter(j.status, f)).length + llmTasks.filter((t) => !hidden.has(t.id) && inFilter(t.status, f)).length;
+  const exShown = exports.filter((x) => (showHidden || !hidden.has(x.id)) && inFilter(x.status, filter));
+  const count = (f: Filter) => exports.filter((x) => !hidden.has(x.id) && inFilter(x.status, f)).length + jobs.filter((j) => !hidden.has(j.id) && inFilter(j.status, f)).length + llmTasks.filter((t) => !hidden.has(t.id) && inFilter(t.status, f)).length;
   const more: MenuItem[] = [
     { label: `Clear finished (${finished.length + llmFinished.length})`, icon: 'check', disabled: !finished.length && !llmFinished.length, onClick: () => void clear('finished') },
     { label: 'Clear failed and cancelled', icon: 'x', disabled: ![...finished, ...llmFinished].some((j) => j.status !== 'done'), onClick: () => void clear('failed') },
@@ -76,7 +80,10 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
         <span className="sp" /><IconButton size="sm" icon="more" label="More: clear finished, show cleared" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 240, y: r.bottom + 4 }); }} />
         {menu && <Menu x={menu.x} y={menu.y} items={more} onClose={() => setMenu(null)} />}
       </div>
-      {!shown.length && !llmShown.length && <Empty icon="activity" title={jobs.length || llmTasks.length ? 'Nothing here' : 'No jobs yet'}>{jobs.length || llmTasks.length ? 'Try another filter.' : 'Generations and LLM work show up here while they run, and stay as a history.'}</Empty>}
+      {exShown.length > 0 && <div className="ilabel"><Icon name="export" size="s" />Exports</div>}
+      {exShown.map((x) => <ExportCard key={x.id} x={x} f={xf} cleared={hidden.has(x.id)} onHide={() => toggleHidden(x.id)} />)}
+      {exShown.length > 0 && shown.length > 0 && <div className="ilabel"><Icon name="create" size="s" />Generations</div>}
+      {!shown.length && !llmShown.length && !exShown.length && <Empty icon="activity" title={jobs.length || llmTasks.length ? 'Nothing here' : 'No jobs yet'}>{jobs.length || llmTasks.length ? 'Try another filter.' : 'Generations and LLM work show up here while they run, and stay as a history.'}</Empty>}
       {shown.map((j) => <JobCard key={j.id} j={j} f={j.status === 'running' ? progress[j.id] ?? j.progress ?? 0 : null} title={title(j.profile_id)} cleared={hidden.has(j.id)} onHide={() => toggleHidden(j.id)} again={(newSeed) => { const d = draftFromJob(j, profiles, newSeed); if (d) openDraft(d); }} focus={focus} />)}
       {llmShown.length > 0 && <div className="ilabel"><Icon name="llm" size="s" />LLM tasks</div>}
       {llmShown.slice().reverse().map((t) => (
@@ -88,6 +95,21 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
           {t.error && <div className="notice bad" style={{ marginTop: 8 }}><Icon name="warn" /><div className="nb xs">{t.error}</div></div>}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** One export: how it went, where the file is, and a way to it. */
+function ExportCard({ x, f, cleared, onHide }: { x: ExportRec; f: number; cleared: boolean; onHide: () => void }) {
+  const now = useNow(x.status === 'running'); const name = x.path.split(String.fromCharCode(92)).pop()!.split('/').pop()!;
+  return (
+    <div className={'card dcard queueCard vcard' + (cleared ? ' cleared' : '')} style={{ margin: 0 }}>
+      <div className="row"><StatusPill status={x.status} pct={x.status === 'running' ? f : undefined} /><b className="small" style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={x.path}>{name}</b>
+        <span className="mono xs faint">{x.kind === 'clips' ? 'clips' : 'film'} · {x.clips} · {fmtDuration((x.finished ?? now) - x.started)}</span>
+        {x.status === 'running' ? <Button size="sm" onClick={() => void api.exportCancel()}>Cancel</Button> : <IconButton size="sm" icon={cleared ? 'eye' : 'x'} label={cleared ? 'Show again in this list' : 'Hide from this list'} onClick={onHide} />}</div>
+      {x.status === 'running' && <Progress value={f} label="Export" style={{ marginTop: 8 }} />}
+      {x.status === 'done' && <div className="row" style={{ marginTop: 6 }}><Button size="sm" icon="ext" disabled={x.missing} title={x.missing ? 'The file was moved or deleted' : x.path} onClick={() => void api.reveal(x.path)}>{x.missing ? 'File is gone' : 'Show in Explorer'}</Button><span className="sp" /><span className="xs faint">{new Date(x.started).toLocaleString()}</span></div>}
+      {x.error && <div className="notice bad" style={{ marginTop: 8 }}><Icon name="warn" /><div className="nb xs">{x.error}</div></div>}
     </div>
   );
 }

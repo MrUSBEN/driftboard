@@ -3,13 +3,13 @@
 import { useSyncExternalStore } from 'react';
 import type { SizeChoice } from './sizeCalc.ts';
 
-export interface Defaults { image?: SizeChoice; video?: SizeChoice; models: Record<string, SizeChoice> }
+export interface Defaults { image?: SizeChoice; video?: SizeChoice; models: Record<string, SizeChoice>; /** clip length per video model, seconds */ seconds?: Record<string, number> }
 const KEY = 'driftboard.defaults.v1', EVT = 'driftboard-defaults';
 let cache: Defaults | null = null;
 
 export function loadDefaults(): Defaults {
   if (cache) return cache;
-  try { const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Defaults> | null; cache = { image: v?.image, video: v?.video, models: v?.models ?? {} }; } catch { cache = { models: {} }; }
+  try { const v = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Defaults> | null; cache = { image: v?.image, video: v?.video, models: v?.models ?? {}, seconds: v?.seconds ?? {} }; } catch { cache = { models: {} }; }
   return cache;
 }
 export function saveDefaults(d: Defaults) {

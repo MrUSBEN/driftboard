@@ -25,7 +25,7 @@ function ProjectDefaults() {
         <Button size="sm" kind="quiet" on={open === key} onClick={() => setOpen(open === key ? '' : key)}>{open === key ? 'Done' : 'Change'}</Button>
         {cur && <Button size="sm" kind="quiet" title={'Back to: ' + fallback} onClick={onClear}>Clear</Button>}
       </div>
-      {open === key && <div className="dfBody"><SizeChooser value={cur ?? (fallbackChoice(key))} onChange={onSet} step={step} /></div>}
+      {open === key && <div className="dfBody"><SizeChooser value={cur ?? (fallbackChoice(key))} onChange={onSet} step={step} />{key.startsWith('m:') && profiles.find((p) => p.id === key.slice(2))?.slots.some((s) => s.role === 'duration') ? <div className="row"><span className="lbl">Clip length</span><input className="inp mono" type="number" min={1} max={60} step={0.5} style={{ width: 80 }} aria-label={`Clip length of ${title}, seconds`} placeholder={String(film.seconds)} value={d.seconds?.[key.slice(2)] ?? ''} onChange={(e) => { const m = { ...(loadDefaults().seconds ?? {}) }; const v = Number(e.target.value); if (v > 0) m[key.slice(2)] = v; else delete m[key.slice(2)]; set({ seconds: m }); }} /><span className="xs faint">s (empty = the project's {film.seconds} s)</span></div> : null}</div>}
     </div>
   );
   const fallbackChoice = (key: string): SizeChoice => { const [k, id] = key.split(':'); const kind = k === 'm' ? profiles.find((p) => p.id === id)?.kind : k; return (kind === 'video' ? d.video : kind === 'image' ? d.image : undefined) ?? project; };

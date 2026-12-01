@@ -43,11 +43,17 @@ export interface Draft {
   promptVersions?: { text: string; label: string; action?: string }[];
   promptAt?: number;
   /** a gap on the timeline this clip is meant to fill: when the job is done it is placed there */
-  place?: { start: number; gap: number; track: number };
+  place?: { start: number; gap: number; track: number; center?: boolean };
   /** how this shot uses the story's film blocks (switched off, changed for this shot) */
   blockUse?: BlockUse;
   /** the prompt of the clip this one continues or bridges from: the LLM keeps it consistent */
   previous?: string;
+  /** everything put into this form, in order, also what the chosen model has no place for (nothing is dropped when the model changes) */
+  pool?: string[];
+  /** inputs and settings of each model as they were left, so switching back brings them back */
+  kept?: Record<string, { values: Record<string, unknown>; inputs: Record<string, string[]> }>;
+  /** a Continue with held frames: the clip it carries on from, its last frame as a picture, and whether that picture was enhanced (then it is pinned at the last held frame) */
+  seam?: { clip: string; /** the frame after the last held one, when the clip is cut there */ at?: number; asset?: string; enhanced?: boolean };
 }
 
 /**
@@ -109,11 +115,65 @@ export const mediaSlotKind = (s: { type: string }): 'video' | 'audio' => (s.type
 export const slotWithRole = (p: Manifest, role: string) => p.slots.find((s) => (s.type === 'image') && s.role === role);
 export const profilesWithRoles = (ps: Manifest[], roles: string[]) => ps.filter((p) => roles.every((r) => slotWithRole(p, r)));
 
-/** Spread an ordered list of assets over a profile's image slots: lists take all, single slots take one each. */
+/** Image slots a picture may be put into without being asked (not the hidden pins at a chosen frame). */
+const openImageSlots = (p: Manifest) => imageSlots(p).filter((s) => s.role !== 'guide_still');
+/** Where a form's own clip and sound references go (not the held frames of a Continue or Bridge). */
+const openMediaSlots = (p: Manifest) => mediaSlots(p).filter((s) => s.role !== 'guide_start' && s.role !== 'guide_end');
+/** Put a mixed, ordered list of assets into a model's inputs: pictures into picture slots, clips and sounds into theirs. What does not fit is left out (the form shows it as not used). */
+export function assignAssets(p: Manifest, refs: string[], kindOf: (id: string) => string | undefined): Record<string, string[]> {
+  const out = autoAssign(p, refs.filter((id) => (kindOf(id) ?? 'image') === 'image'));
+  for (const s of openMediaSlots(p)) {
+    const taken = new Set(Object.values(out).flat()), max = s.type === 'video' ? 1 : s.max;
+    const ids = refs.filter((id) => kindOf(id) === mediaSlotKind(s) && !taken.has(id)).slice(0, max);
+    if (ids.length) out[s.id] = ids;
+  }
+  return out;
+}
+/** How many pictures, clips and sounds a model can take as inputs of its own. */
+export const capacityOf = (p: Manifest) => ({ image: openImageSlots(p).reduce((n, s) => n + (s.type === 'image_list' ? s.max : 1), 0), video: openMediaSlots(p).filter((s) => mediaSlotKind(s) === 'video').reduce((n, s) => n + (s.type === 'video' ? 1 : s.max), 0), audio: openMediaSlots(p).filter((s) => mediaSlotKind(s) === 'audio').reduce((n, s) => n + (s.type === 'video' ? 1 : s.max), 0) });
+/** The video model for what is selected: one picture starts the clip (first frame); two or more pictures, or any clip or sound, are references; nothing is text only. */
+export function videoModelFor(profiles: Manifest[], n: { image: number; video: number; audio: number }): Manifest | undefined {
+  const vids = profiles.filter((p) => p.kind === 'video');
+  if (n.image === 1 && !n.video && !n.audio) return profilesWithRoles(vids, ['first_frame'])[0] ?? vids.find((p) => capacityOf(p).image >= 1) ?? vids[0];
+  if (n.image + n.video + n.audio > 0) return vids.find((p) => { const c = capacityOf(p); return p.slots.some((s) => s.type === 'image_list') && c.image >= n.image && c.video >= n.video && c.audio >= n.audio; }) ?? vids.find((p) => p.slots.some((s) => s.type === 'image_list')) ?? vids[0];
+  return vids.find((p) => !imageSlots(p).length && !mediaSlots(p).length) ?? vids[0];
+}
+/** Every asset of a form, in the order of the model's slots. */
+export const inputIds = (inputs: Record<string, string[]>) => [...new Set(Object.values(inputs).flat())];
+/** What the tags of a prompt mean for these inputs: asset id -> "<Picture 2>", "<Video 1>", "<Audio 1>" (held frames and pins have no tag). */
+export function tagsOf(p: Manifest, inputs: Record<string, string[]>): Map<string, string> {
+  const m = new Map<string, string>(); let n = 0;
+  for (const s of openImageSlots(p)) for (const id of inputs[s.id] ?? []) { n++; if (!m.has(id)) m.set(id, `<Picture ${n}>`); }
+  for (const s of openMediaSlots(p)) (inputs[s.id] ?? []).forEach((id, i) => { if (!m.has(id)) m.set(id, `<${mediaSlotKind(s) === 'audio' ? 'Audio' : 'Video'} ${i + 1}>`); });
+  return m;
+}
+/** The settings a clip was made with (steps, sampler, models, size...), for a Continue, Bridge or Edit of it: everything but the prompt, seed, length and inputs. An imported clip gives its own size. */
+export function settingsFrom(assetId: string, jobs: JobView[], p: Manifest, assets: Map<string, Asset>): Record<string, unknown> {
+  let id = assetId; const out: Record<string, unknown> = {};
+  const own = assets.get(assetId);
+  for (let i = 0; i < 8; i++) {
+    const j = jobs.find((x) => x.status === 'done' && x.outputs.some((o) => o.assetId === id));
+    if (!j) break;
+    if (j.kind === 'edit' || j.kind === 'guide') { const src = j.inputs[0]?.assetId; if (!src) break; id = src; continue; }
+    let v: Record<string, unknown> = {}; try { v = JSON.parse(j.params); } catch { break; }
+    for (const s of p.slots) {
+      if (['text', 'image', 'image_list', 'video', 'video_list', 'audio_list'].includes(s.type) || s.role === 'seed' || s.role === 'duration' || s.role === 'guide_frames' || s.role === 'guide_still_frame' || s.role === 'aspect' || /megapixel|^guide_/.test(s.id)) continue;
+      // a model file only goes along to the same workflow: another one needs its own
+      if (s.type === 'enum' && s.model && j.profile_id !== p.id) continue;
+      if (v[s.id] !== undefined) out[s.id] = v[s.id];
+    }
+    if (v.custom_width && v.custom_height) { out.custom_width = v.custom_width; out.custom_height = v.custom_height; if (v.custom_multiple) out.custom_multiple = v.custom_multiple; }
+    break;
+  }
+  if (!out.custom_width && own?.width && own.height && own.width * own.height < 1.2e6) { out.custom_width = own.width; out.custom_height = own.height; }
+  return out;
+}
+
+/** Spread an ordered list of pictures over a profile's image slots: lists take all, single slots take one each. */
 export function autoAssign(p: Manifest, refs: string[]): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   let i = 0;
-  for (const s of imageSlots(p)) {
+  for (const s of openImageSlots(p)) {
     if (i >= refs.length) break;
     if (s.type === 'image_list') { out[s.id] = refs.slice(i, i + s.max); i += s.max; }
     else { out[s.id] = [refs[i]!]; i++; }
@@ -128,7 +188,7 @@ export function draftFromJob(job: JobView, profiles: Manifest[], newSeed: boolea
   const inputs: Record<string, string[]> = {};
   for (const i of job.inputs) (inputs[i.role] ??= [])[i.idx ?? 0] = i.assetId;
   const values: Record<string, unknown> = {};
-  const known = new Set([...p.slots.map((x) => x.id), 'custom_width', 'custom_height']);   // a recipe from an older profile version may name settings that are gone (e.g. the old upscale switch)
+  const known = new Set([...p.slots.map((x) => x.id), 'custom_width', 'custom_height', 'custom_multiple']);   // a recipe from an older profile version may name settings that are gone (e.g. the old upscale switch)
   for (const [k, v] of Object.entries(params)) if (!(k in inputs) && (known.has(k) || k.startsWith('__'))) values[k] = v;
   if (newSeed) delete values.seed;
   return { profileId: p.id, values, inputs, origin: job.origin ?? undefined, shotId: job.shot_id ?? undefined, title: 'Run again' };
@@ -193,6 +253,26 @@ export function draftForShot(shot: Shot, story: StoryView, profiles: Manifest[],
   return { profileId: p.id, values, inputs, shotId: shot.id, title: `Generate for ${shot.name}` };
 }
 
+/** Held frames inside a generated clip: how many frames at its start repeat the clip before it, and at its end the clip after it (a bridge). Follows colour fixes back to the generation; a trimmed copy has none. */
+export function heldFrames(assetId: string, jobs: JobView[]): { start: number; end: number } {
+  let id = assetId;
+  for (let i = 0; i < 8; i++) {
+    const j = jobs.find((x) => x.status === 'done' && x.outputs.some((o) => o.assetId === id)); if (!j) break;
+    let v: Record<string, unknown> = {}; try { v = JSON.parse(j.params); } catch { break; }
+    if (j.kind === 'edit') { if (!['lookMatch', 'colorMatch', 'seamMatchManual', 'smoothFlash', 'joinSmooth'].includes(String(v.op))) break; const s = j.inputs[0]?.assetId; if (!s) break; id = s; continue; }
+    return { start: j.inputs.some((x) => x.role === 'guide_start') ? Number(v.guide_start_frames ?? 22) : 0, end: j.inputs.some((x) => x.role === 'guide_end') ? Number(v.guide_end_frames ?? 22) : 0 };
+  }
+  return { start: 0, end: 0 };
+}
+/** Trimmed copies an earlier version of the app put on the timeline: copy id -> the whole clip it was made from. */
+export function trimmedCopies(jobs: JobView[]): Map<string, string> {
+  const step = new Map<string, string>();
+  for (const j of jobs) if (j.kind === 'edit' && j.status === 'done' && /"op":"(seamMatch|joinTrim2?|joinSmooth)"/.test(j.params) && j.inputs[0] && j.outputs[0]) step.set(j.outputs[0].assetId, j.inputs[0].assetId);
+  const out = new Map<string, string>();
+  for (const id of step.keys()) { let cur = id; for (let i = 0; i < 10 && step.has(cur); i++) cur = step.get(cur)!; out.set(id, cur); }
+  return out;
+}
+
 /** Seconds of held frames in a clip these values make (0 without held-frames inputs): at the start (Continue, Bridge) plus, for a bridge, at the end. */
 export function heldStartSeconds(p: Manifest, values: Record<string, unknown>): number {
   const fps = (p as { frameGrid?: { fps?: number } }).frameGrid?.fps ?? 24;
@@ -212,8 +292,12 @@ export function valuesOfDraft(p: Manifest, d: Draft): Record<string, unknown> {
   // nothing is left to a hidden default: whatever the form shows (the workflow's own value unless the user changed it) is sent
   // (advanced settings are left out: the runner fills them from Settings → ComfyUI, else the workflow, and records them with the job)
   for (const s of p.slots as Slot[]) if (s.wfDefault !== undefined && s.role !== 'seed' && !s.advanced && values[s.id] === undefined && !(values.custom_width !== undefined && s.type !== 'text' && 'bind' in s && (p.slots as Slot[]).some((e) => e.type === 'enum' && e.customSize && e.bind?.[0]?.node === s.bind?.[0]?.node))) values[s.id] = s.wfDefault;
+  for (const s of p.slots) if (s.type === 'enum' && s.numbers && s.default !== undefined && values[s.id] === undefined) values[s.id] = s.default;
   for (const s of imageSlots(p)) { const ids = d.inputs[s.id] ?? []; if (ids.length) values[s.id] = s.type === 'image' ? ids[0] : ids; }
   for (const s of mediaSlots(p)) { const ids = d.inputs[s.id] ?? []; if (ids.length) values[s.id] = s.type === 'video' ? ids[0] : ids; }
+  // an enhanced last frame is pinned at the last held frame: the clip carries on from a sharp picture, the held frames only give the motion
+  const gs = p.slots.find((s) => s.role === 'guide_start'), still = p.slots.find((s) => s.role === 'guide_still');
+  if (d.seam?.enhanced && d.seam.asset && gs && still && values[gs.id] && !values[still.id]) { values[still.id] = d.seam.asset; values[still.id + '_frame'] = Number(values[gs.id + '_frames'] ?? 22) - 1; }
   // held frames (start, and a bridge's end) are part of the generated length: add them, so the new part is as long as asked (they are trimmed off on the timeline)
   const held = heldStartSeconds(p, values);
   const dur = p.slots.find((s) => s.type === 'number' && s.role === 'duration') as (Slot & { max?: number }) | undefined;

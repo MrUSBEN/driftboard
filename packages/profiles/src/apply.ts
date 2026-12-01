@@ -20,7 +20,7 @@ const isLink = (v: unknown): v is [string, number] => Array.isArray(v) && v.leng
 export function applySlots(profile: Profile, input: SlotValues): Applied {
   const g = clone(profile.workflow);
   const values: SlotValues = {};
-  const unknown = Object.keys(input).filter((k) => k !== 'custom_width' && k !== 'custom_height' && !k.startsWith('__') && !profile.manifest.slots.some((s) => s.id === k));   // __ keys are notes kept with the job (how the prompt was made), never sent
+  const unknown = Object.keys(input).filter((k) => k !== 'custom_width' && k !== 'custom_height' && k !== 'custom_multiple' && !k.startsWith('__') && !profile.manifest.slots.some((s) => s.id === k));   // __ keys are notes kept with the job (how the prompt was made), never sent
   if (unknown.length) throw new SlotError(`Unknown slot(s): ${unknown.join(', ')}`);
   const removed = applyCustomSize(g, profile, input, values);
 
@@ -52,7 +52,14 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
         if (val === undefined || val === null) break;
         if (typeof val !== 'string') throw new SlotError(`${s.id} must be one of the listed options`);
         if (s.options && !s.options.includes(val)) throw new SlotError(`${s.id}: "${val}" is not one of ${s.options.join(', ')}`);
-        values[s.id] = val; bind(g, s.bind, val); break;
+        values[s.id] = val;
+        if (s.numbers) {   // an option that stands for a number: either fixed, or taken from the size this runs at
+          const n = s.numbers[val]; if (n === undefined) throw new SlotError(`${s.id}: no number for "${val}"`);
+          const side = n === 'long_side' ? Math.max(Number(values.custom_width) || 0, Number(values.custom_height) || 0) : n;
+          if (side > 0) setNumber(g, s.bind, side);
+          break;
+        }
+        bind(g, s.bind, val); break;
       }
       case 'boolean': {
         const val = (v ?? s.default) as unknown;
@@ -127,18 +134,30 @@ function applyCustomSize(g: Graph, profile: Profile, input: SlotValues, values: 
   if (typeof w !== 'number' || typeof h !== 'number' || !Number.isFinite(w) || !Number.isFinite(h) || w < 16 || h < 16 || w > 8192 || h > 8192) throw new SlotError('Custom size needs a width and a height between 16 and 8192.');
   const nodeId = slot.customSize.node, node = g[nodeId];
   if (!node) throw new SlotError(`Size node ${nodeId} is missing from the workflow`);
-  const mult = typeof node.inputs.multiple === 'number' && node.inputs.multiple > 0 ? node.inputs.multiple : 8;
+  // the user's own rounding (8, 16, 32, 64) wins over the node's: some models need 8, some 32
+  const own = input.custom_multiple;
+  if (own !== undefined && (typeof own !== 'number' || !Number.isInteger(own) || own < 1 || own > 256)) throw new SlotError('Rounding must be a whole number from 1 to 256.');
+  const mult = typeof own === 'number' ? own : typeof node.inputs.multiple === 'number' && node.inputs.multiple > 0 ? node.inputs.multiple : 8;
   const snap = (n: number) => Math.max(mult, Math.round(n / mult) * mult);
   const W = snap(w), H = snap(h);
   for (const n of Object.values(g)) for (const [k, v] of Object.entries(n.inputs)) if (isLink(v) && v[0] === nodeId) n.inputs[k] = v[1] === 0 ? W : v[1] === 1 ? H : v;
   delete g[nodeId];
-  values.custom_width = W; values.custom_height = H;
+  values.custom_width = W; values.custom_height = H; if (typeof own === 'number') values.custom_multiple = own;
   return nodeId;
 }
 
 /** Set the bound inputs. A node an optional slot already cut out of the graph is skipped on purpose (checkManifest proved it exists). */
 function bind(g: Graph, targets: { node: string; input: string }[], value: unknown) {
   for (const t of targets) if (g[t.node]) g[t.node]!.inputs[t.input] = value;
+}
+
+/** Set bound inputs to a number; a binding with an empty input name replaces everything that reads that node with the number itself. */
+function setNumber(g: Graph, targets: { node: string; input: string }[], n: number) {
+  for (const t of targets) {
+    if (t.input) { if (g[t.node]) g[t.node]!.inputs[t.input] = n; continue; }
+    for (const x of Object.values(g)) for (const [k, v] of Object.entries(x.inputs)) if (isLink(v) && v[0] === t.node) x.inputs[k] = n;
+    delete g[t.node];
+  }
 }
 
 /** Cut a pass-through node out: whatever read its output 0 now reads the node's own `input`, then the node is deleted. */

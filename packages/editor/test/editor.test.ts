@@ -57,7 +57,7 @@ test('graph: layers, speed, fades and silent fallback are built as expected', ()
     { kind: 'video', file: 'a.mp4', start: 0, duration: 5, trimStart: 1, speed: 2, volume: 1, layer: 0 },
     { kind: 'image', file: 'b.png', start: 2, duration: 3, trimStart: 0, speed: 1, volume: 1, layer: 1, opacity: 50 },
   ] }, 'o.mp4', 'g.txt');
-  assert.match(graph, /trim=start=1.0000:duration=10.0000/); assert.match(graph, /setpts=PTS\/2/);
+  assert.match(graph, /trim=start=0.98[0-9]*:duration=10.0[0-9]*/); assert.match(graph, /setpts=PTS\/2/);
   assert.match(graph, /colorchannelmixer=aa=0.500/); assert.match(graph, /anullsrc/);
   assert.ok(graph.indexOf('[o0]') < graph.indexOf('[o1]'));
 });

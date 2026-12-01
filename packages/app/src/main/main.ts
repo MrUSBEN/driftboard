@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Project, projectFile } from '@driftboard/core';
 import { applySlots, loadProfileSet, type Profile } from '@driftboard/profiles';
 import { ComfyPrefs } from './comfyPrefs.ts';
-import { analyzeChain, colorMatchClip, smoothJoins, clipSeries, clipFrameStats, START_SAMPLE_FRAME, type JoinPlan, clipEndStats, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
+import { analyzeChain, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
 import { existsSync, createReadStream, statSync, cpSync, renameSync, rmSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
@@ -13,7 +13,7 @@ import { logger, log } from './logger.ts';
 import { zipStore } from './zip.ts';
 import { registerLlm } from './llmApi.ts';
 import { DirectorService, lintPrompt, type TargetProfile, type Bible } from '@driftboard/director';
-import type { JobView } from './api.ts';
+import type { JobView, ExportRec } from './api.ts';
 
 const MIME: Record<string, string> = { mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', wav: 'audio/wav', mp3: 'audio/mpeg', flac: 'audio/flac', ogg: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac' };
 /**
@@ -24,7 +24,7 @@ function serveFile(file: string, req: Request): Response {
   let size: number; try { size = statSync(file).size; } catch { return new Response('not found', { status: 404 }); }
   const type = MIME[path.extname(file).slice(1).toLowerCase()] ?? 'application/octet-stream';
   const base = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
-  const m = /^bytes=(d*)-(d*)$/.exec((req.headers.get('range') ?? '').trim());
+  const m = /^bytes=(\d*)-(\d*)$/.exec((req.headers.get('range') ?? '').trim());
   if (!m || (m[1] === '' && m[2] === '')) return new Response(Readable.toWeb(createReadStream(file)) as unknown as ReadableStream, { status: 200, headers: { ...base, 'Content-Length': String(size) } });
   let start = m[1] === '' ? Math.max(0, size - Number(m[2])) : Number(m[1]);
   let end = m[1] === '' || m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1);
@@ -63,7 +63,7 @@ async function reloadProfiles() {
 /** A recipe from an older profile version may name settings that no longer exist (e.g. the removed upscale switch): drop them so it still runs. */
 const keepKnown = (profileId: string, values: Record<string, unknown>) => {
   const p = profiles.find((x) => x.manifest.id === profileId); if (!p) return values;
-  const known = new Set([...p.manifest.slots.map((s) => s.id), 'custom_width', 'custom_height']);
+  const known = new Set([...p.manifest.slots.map((s) => s.id), 'custom_width', 'custom_height', 'custom_multiple']);
   return Object.fromEntries(Object.entries(values).filter(([k]) => known.has(k) || k.startsWith('__')));
 };
 if (app.isPackaged && !process.env.DRIFTBOARD_FFMPEG) process.env.DRIFTBOARD_FFMPEG = path.join(process.resourcesPath, 'ffmpeg.exe');   // ffmpeg ships next to the app, not inside app.asar
@@ -415,6 +415,12 @@ function register() {
   });
   let exportAbort: AbortController | null = null;
   h('exportCancel', () => { exportAbort?.abort(); });
+  /* Every export of the project (film or clip bundle), newest first: shown in Activity › Jobs, kept in the project. */
+  const exportsOf = (): ExportRec[] => { try { return JSON.parse(project?.loadBlob('exports') ?? '[]') as ExportRec[]; } catch { return []; } };
+  const exportSave = (r: ExportRec) => { const p = project; if (!p) return; const l = [r, ...exportsOf().filter((x) => x.id !== r.id)].slice(0, 100); p.saveBlob('exports', JSON.stringify(l)); send('exports', l); };
+  const randomId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  h('exportsList', () => exportsOf().map((r) => (r.status === 'running' && !exportAbort ? { ...r, status: 'failed' as const, error: 'Interrupted when the app closed' } : { ...r, missing: r.status === 'done' && !existsSync(r.path) })));
+  h('exportForget', (ids: string[]) => { const p = project; if (!p) return; const l = exportsOf().filter((x) => !ids.includes(x.id) || x.status === 'running'); p.saveBlob('exports', JSON.stringify(l)); send('exports', l); });
   h('exportTimeline', async (plan: RenderPlan, opts: { name?: string; ask?: boolean; dir?: string } = {}) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     if (exportAbort) return { ok: false, error: 'An export is already running.' };
@@ -431,13 +437,47 @@ function register() {
     if (pick.canceled || !pick.filePath) return { ok: false, error: 'Cancelled', cancelled: true };
     const mapped: RenderPlan = { ...plan, clips: plan.clips.map((c) => { const a = project!.assets.get(c.file); if (!a) throw new Error(`Asset ${c.file.slice(0, 8)} is missing`); return { ...c, file: project!.assets.pathFor(a) }; }) };
     exportAbort = new AbortController();
+    const rec: ExportRec = { id: randomId(), kind: 'film', path: pick.filePath, status: 'running', started: Date.now(), clips: plan.clips.filter((c) => c.kind !== 'audio').length };
+    exportSave(rec);
     try {
       log.info('export', `start: ${plan.clips.length} clips → ${pick.filePath}`); const t0 = Date.now();
       await renderTimeline(mapped, pick.filePath, { onProgress: (f) => send('exportProgress', f), signal: exportAbort.signal });
       log.info('export', `done in ${Math.round((Date.now() - t0) / 1000)}s`);
+      exportSave({ ...rec, status: 'done', finished: Date.now() });
       return { ok: true, path: pick.filePath };
-    } catch (e) { return { ok: false, error: (e as Error).message, cancelled: exportAbort.signal.aborted }; }
-    finally { exportAbort = null; }
+    } catch (e) { const cancelled = exportAbort.signal.aborted; exportSave({ ...rec, status: cancelled ? 'cancelled' : 'failed', finished: Date.now(), error: cancelled ? undefined : (e as Error).message }); return { ok: false, error: (e as Error).message, cancelled }; }
+    finally { exportAbort = null; send('exportProgress', 1); }
+  });
+  /** The timeline's source files, whole and untouched, in one zip: named in timeline order, with the sound files (or each clip's sound as WAV) when asked. */
+  h('exportBundle', async (o: { clips: { assetId: string; name: string }[]; sounds: { assetId: string; name: string }[]; clipSound: boolean; name?: string; ask?: boolean }) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    if (exportAbort) return { ok: false, error: 'An export is already running.' };
+    const p = project, fsp = await import('node:fs/promises');
+    const clean = (x: string) => x.replace(/[^\p{L}\p{N} ._()-]+/gu, '_').trim().slice(0, 80) || 'clip';
+    const dir = path.join(p.dir, 'exports'); await fsp.mkdir(dir, { recursive: true });
+    const base = clean(o.name?.trim() || p.info.name) + ' clips';
+    let out = path.join(dir, `${base}.zip`);
+    for (let n = 2; existsSync(out); n++) out = path.join(dir, `${base} (${n}).zip`);
+    if (o.ask) { const r = await dialog.showSaveDialog(win!, { title: 'Export the clips as a zip', defaultPath: out, filters: [{ name: 'Zip archive', extensions: ['zip'] }] }); if (r.canceled || !r.filePath) return { ok: false, error: 'Cancelled', cancelled: true }; out = r.filePath; }
+    const rec: ExportRec = { id: randomId(), kind: 'clips', path: out, status: 'running', started: Date.now(), clips: o.clips.length };
+    exportAbort = new AbortController(); exportSave(rec);
+    const tmp = path.join(p.dir, 'thumbs', `bundle-${Date.now()}`); await fsp.mkdir(tmp, { recursive: true });
+    try {
+      const entries: { name: string; path: string }[] = []; const pad = (n: number) => String(n).padStart(Math.max(2, String(o.clips.length).length), '0');
+      for (const [i, c] of o.clips.entries()) {
+        const a = p.assets.get(c.assetId); if (!a) throw new Error(`Clip ${i + 1} is missing its file.`);
+        const nm = `${pad(i + 1)}_${clean(c.name)}`; entries.push({ name: `${nm}.${a.ext}`, path: p.assets.pathFor(a) });
+        if (o.clipSound && a.kind === 'video' && a.has_audio) { const wav = path.join(tmp, `${i}.wav`); await cutMedia(p.assets.pathFor(a), wav, { start: 0, end: (a.duration_ms ?? 0) / 1000 + 1, mode: 'audio' }); entries.push({ name: `sound/${nm}.wav`, path: wav }); }
+        if (exportAbort.signal.aborted) throw new Error('Export cancelled');
+        send('exportProgress', (0.5 * (i + 1)) / Math.max(1, o.clips.length));
+      }
+      for (const [i, c] of o.sounds.entries()) { const a = p.assets.get(c.assetId); if (a) entries.push({ name: `sound/track_${pad(i + 1)}_${clean(c.name)}.${a.ext}`, path: p.assets.pathFor(a) }); }
+      if (!entries.length) throw new Error('The timeline has no clips.');
+      await zipStore(entries, out, (f) => send('exportProgress', 0.5 + f / 2));
+      exportSave({ ...rec, status: 'done', finished: Date.now() });
+      return { ok: true, path: out, count: entries.length };
+    } catch (e) { const cancelled = exportAbort.signal.aborted; await fsp.rm(out, { force: true }).catch(() => {}); exportSave({ ...rec, status: cancelled ? 'cancelled' : 'failed', finished: Date.now(), error: cancelled ? undefined : (e as Error).message }); return { ok: false, error: (e as Error).message, cancelled }; }
+    finally { exportAbort = null; send('exportProgress', 1); await fsp.rm(tmp, { recursive: true, force: true }); }
   });
   /** Manifests plus what the form needs: each slot's current value in the workflow (shown as the default), and the size node's step. */
   h('profiles', () => profiles.map((p) => ({
@@ -593,65 +633,26 @@ function register() {
     }
     return cur;
   };
-  /** Held frames inside a generated clip: how many frames at the start repeat the clip before it, and at the end repeat the start of the clip after it (a bridge). */
-  const heldOf = (assetId: string): { start: number; end: number; job?: JobView } => {
-    const made = project!.jobs.list().map(jobView).find((j) => j.status === 'done' && j.kind !== 'edit' && j.outputs.some((o) => o.assetId === assetId));
-    if (!made) return { start: 0, end: 0 };
-    const v = JSON.parse(made.params) as Record<string, unknown>;
-    return { job: made, start: made.inputs.some((x) => x.role === 'guide_start') ? Number(v.guide_start_frames ?? 22) : 0, end: made.inputs.some((x) => x.role === 'guide_end') ? Number(v.guide_end_frames ?? 22) : 0 };
-  };
-  /** The clip some held frames were cut from (the guide job's input). */
-  const guideSource = (guideAssetId: string): string | undefined => project!.jobs.list().map(jobView).find((j) => j.kind === 'guide' && j.outputs.some((o) => o.assetId === guideAssetId))?.inputs.find((x) => x.role === 'clip')?.assetId;
-  /**
-   * The finished version of a clip made with held frames: where it joins the clip before it (and for a bridge the clip after it) the level steps
-   * to the neighbour's and fades out over 2 s, and the flicker the model puts right after the held frames is smoothed away (smoothJoins).
-   * The held frames themselves are still in it (joinAssets trims them). Made once and remembered. A clip without held frames is returned as it is.
-   */
   const SEAM_FADE_S = 2;
-  const finalOf = async (assetId: string, depth = 0): Promise<string> => {
-    const p = project!; const fsp = await import('node:fs/promises');
-    const a = p.assets.get(assetId); if (!a || a.kind !== 'video') return assetId;
-    const held = heldOf(assetId); const made = held.job;
-    if (!made || (!held.start && !held.end)) return assetId;
-    const jobs = p.jobs.list().map(jobView);
-    const have = jobs.find((j) => j.kind === 'edit' && j.inputs.some((x) => x.assetId === assetId) && JSON.parse(j.params).op === 'joinSmooth');
-    if (have?.outputs[0]) return have.outputs[0].assetId;
-    const plan: JoinPlan = { fadeSec: SEAM_FADE_S };
-    // start: meet the last frame the film shows of the clip before (its finished version, without its own end held frames)
-    const gs = made.inputs.find((x) => x.role === 'guide_start')?.assetId, prevId = gs ? guideSource(gs) : undefined;
-    if (prevId && depth < 50) {
-      const prevFinal = p.assets.get(await finalOf(prevId, depth + 1));
-      if (prevFinal) { const ps = await clipSeries(p.assets.pathFor(prevFinal)); plan.start = { frame: held.start, target: ps[Math.max(0, ps.length - 1 - heldOf(prevId).end)]! }; }
-    }
-    // end (a bridge): arrive at the first frame the film shows of the clip after
-    const ge = made.inputs.find((x) => x.role === 'guide_end')?.assetId, nextId = ge ? guideSource(ge) : undefined;
-    const nextA = nextId ? p.assets.get(nextId) : undefined;
-    if (nextA) { const ns = await clipSeries(p.assets.pathFor(nextA)); const own = await clipSeries(p.assets.pathFor(a)); plan.end = { frame: own.length - 1 - held.end, target: ns[Math.min(ns.length - 1, heldOf(nextId!).start)]! }; }
-    if (!plan.start && !plan.end) return assetId;   // the held frames were not made by the app: nothing to match to
-    const thumbs = path.join(p.dir, 'thumbs'); const tmp = path.join(thumbs, `seam-${Date.now()}.mp4`);
-    await fsp.mkdir(thumbs, { recursive: true });
-    await smoothJoins(p.assets.pathFor(a), tmp, plan);
-    const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
-    p.jobs.recordDone('edit', [{ assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'joinSmooth', held: held.start, heldEnd: held.end, fade: SEAM_FADE_S });
-    return out.id;
-  };
   /** Put a fixed copy on the canvas next to its original (canvas use of the continuity check); the timeline check keeps the canvas clean. */
   const placeCopy = (srcId: string, outId: string) => {
     const origin = project!.board.items().find((i) => i.kind === 'asset' && i.ref === srcId);
     if (origin) project!.board.placeResults(origin.id, [outId]); else project!.board.addAsset(outId, 0, 0);
   };
-  h('seamMatch', async (assetId: string, prevAssetId: string, opts?: { fadeSec?: number; place?: boolean }) => {
+  h('seamMatch', async (clip: { assetId: string; start?: number; end?: number }, prevCut: { assetId: string; start?: number; end?: number }, opts?: { fadeSec?: number; place?: boolean }) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     const p = project; const fsp = await import('node:fs/promises');
-    const a = p.assets.get(assetId), prev = p.assets.get(prevAssetId);
+    const assetId = clip.assetId, a = p.assets.get(assetId), prev = p.assets.get(prevCut.assetId);
     if (!a || a.kind !== 'video' || !prev || prev.kind !== 'video') return { ok: false, error: 'Both must be video clips.' };
     try {
       const thumbs = path.join(p.dir, 'thumbs'); const tmp = path.join(thumbs, `seam-${Date.now()}.mp4`);
       await fsp.mkdir(thumbs, { recursive: true });
-      const prevLast = (await clipSeries(p.assets.pathFor(prev))).at(-1)!;
-      await smoothJoins(p.assets.pathFor(a), tmp, { start: { frame: 0, target: prevLast }, fadeSec: opts?.fadeSec ?? SEAM_FADE_S });
+      // where the film leaves the clip before: the middle of its last frames, so one odd frame does not set the level
+      const ps = await clipSeries(p.assets.pathFor(prev)), end = Math.min(ps.length, prevCut.end ? Math.round(prevCut.end * (prev.fps ?? 24)) : ps.length), tail = ps.slice(Math.max(0, end - 5), end);
+      const mid = (k: 'y' | 'u' | 'v') => tail.map((x) => x[k]).sort((x, y) => x - y)[tail.length >> 1]!;
+      await smoothJoins(p.assets.pathFor(a), tmp, { start: { frame: clip.start ? Math.round(clip.start * (a.fps ?? 24)) : 0, target: { y: mid('y'), u: mid('u'), v: mid('v') } }, fadeSec: opts?.fadeSec ?? SEAM_FADE_S });
       const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
-      p.jobs.recordDone('edit', [{ assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'seamMatchManual', prev: prevAssetId });
+      p.jobs.recordDone('edit', [{ assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'seamMatchManual', prev: prevCut.assetId });
       if (opts?.place !== false) placeCopy(assetId, out.id);
       send('board');
       return { ok: true, assetId: out.id };
@@ -673,19 +674,18 @@ function register() {
       return { ok: true, assetId: out.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
-  /** The generated clip a timeline copy was made from (follows join/seam edits back), and whether that copy was made by the older join fix. */
+  /** The generated clip a timeline copy of an earlier version was made from (held frames cut off, join smoothed): follows those edits back. */
   const JOIN_OPS = new Set(['seamMatch', 'joinTrim', 'joinSmooth', 'joinTrim2']);
-  const rawOfJoin = (assetId: string): { raw: string; old: boolean } => {
+  const rawOfJoin = (assetId: string): string => {
     const jobs = project!.jobs.list().map(jobView);
-    let cur = assetId, old = false;
+    let cur = assetId;
     for (let i = 0; i < 10; i++) {
       const j = jobs.find((x) => x.kind === 'edit' && x.status === 'done' && x.outputs.some((o) => o.assetId === cur));
       const op = j ? (JSON.parse(j.params) as { op?: string }).op : undefined;
       if (!j || !op || !JOIN_OPS.has(op)) break;
-      if (op === 'seamMatch' || op === 'joinTrim') old = true;
       cur = j.inputs[0]!.assetId;
     }
-    return { raw: cur, old };
+    return cur;
   };
   /*
    * Continuing parts of a long shot: a part waits for a take of the part before it, then starts from that take's last
@@ -837,103 +837,100 @@ function register() {
     const all = loadChains(); all[prevShotId] = [...(all[prevShotId] ?? []).filter((x) => x.shotId !== shotId), c]; saveChains(all);
     return { ok: true, waiting: true };
   });
-  /** Held frames of a clip as a new asset: its last (tail) or first (head) frames, from the finished version of the clip. */
-  const guideOf = async (clipId: string, side: 'tail' | 'head', want: number): Promise<{ ok: true; assetId: string; frames: number; matched: boolean } | { ok: false; error: string }> => {
+  /** Held frames of a clip as a new asset: its last (tail) or first (head) frames, or the ones that end / begin at `at` (a frame of the clip: where the timeline cuts it). */
+  const guideOf = async (clipId: string, side: 'tail' | 'head', want: number, at?: number): Promise<{ ok: true; assetId: string; frames: number; matched: boolean; from: number } | { ok: false; error: string }> => {
     const p = project!; const fsp = await import('node:fs/promises');
     const clip = p.assets.get(clipId);
     if (!clip || clip.kind !== 'video') return { ok: false, error: 'Not a video clip' };
     try {
-      const fps = clip.fps ?? 24; const total = Math.round(((clip.duration_ms ?? (await probe(p.assets.pathFor(clip))).durationMs ?? 0) / 1000) * fps);
+      const fps = clip.fps ?? 24; const src = p.assets.pathFor(clip); const total = (await clipSeries(src)).length;
       const frames = validGuideFrames(want);
-      if (total < frames) return { ok: false, error: `The clip has only ${total} frames; ${frames} are needed.` };
+      const from = side === 'tail' ? Math.min(total, at ?? total) - frames : Math.max(0, at ?? 0);
+      if (from < 0 || from + frames > total) return { ok: false, error: at === undefined ? `The clip has only ${total} frames; ${frames} are needed.` : `${frames} frames are needed at this end of the clip; the cut leaves fewer.` };
       const cut = path.join(p.dir, 'thumbs', `guide-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.mp4`);
-      // the held frames come from the finished version of the clip (the one the film uses), so film and held frames agree
-      const srcId = side === 'tail' ? await finalOf(clipId) : clipId; const src = p.assets.get(srcId)!;
-      await cutFrames(p.assets.pathFor(src), cut, side === 'tail' ? total - frames : 0, frames, fps);
+      await cutFrames(src, cut, from, frames, fps);
       const made = await p.assets.importFile(cut, {}); await probeAsset(p, made.id); await fsp.rm(cut, { force: true });
-      p.jobs.recordDone('guide', [{ assetId: clipId, role: 'clip' }], [{ assetId: made.id, role: 'result' }], { side, frames, matched: srcId !== clipId });
+      p.jobs.recordDone('guide', [{ assetId: clipId, role: 'clip' }], [{ assetId: made.id, role: 'result' }], { side, frames, from });
       send('board');
-      return { ok: true, assetId: made.id, frames, matched: srcId !== clipId };
+      return { ok: true, assetId: made.id, frames, matched: false, from };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   };
-  h('guideClip', async (clipId: string, opts: { side: 'tail' | 'head'; frames: number; matchColor: boolean }) => {
+  h('guideClip', async (clipId: string, opts: { side: 'tail' | 'head'; frames: number; matchColor?: boolean; at?: number }) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
-    const g = await guideOf(clipId, opts.side, opts.frames); if (!g.ok) return g;
+    const g = await guideOf(clipId, opts.side, opts.frames, opts.at); if (!g.ok) return g;
     const rootId = lineageRoot(clipId); const rootA = project.assets.get(rootId);
     return { ...g, keystone: rootA?.kind === 'image' ? rootId : undefined };
   });
-  /** The version of each clip the timeline uses: joins smoothed (finalOf) and the held frames at both ends trimmed off. Made once and remembered. */
-  const joinOne = async (id: string): Promise<string> => {
-    const p = project!; const fsp = await import('node:fs/promises');
-    const a = p.assets.get(id); if (!a || a.kind !== 'video') return id;
-    const held = heldOf(id); if (!held.start && !held.end) return id;
-    const base = await finalOf(id);
-    const done = p.jobs.list().map(jobView).find((j) => j.kind === 'edit' && j.inputs.some((x) => x.assetId === base) && JSON.parse(j.params).op === 'joinTrim2');
-    if (done?.outputs[0]) { const o = done.outputs[0].assetId; if (p.story.meta(o)?.trashed) p.story.trashAssets([o], false); return o; }   // an undone remake comes back from the Trash
-    const baseA = p.assets.get(base)!; const tmp = path.join(p.dir, 'thumbs', `join-${Date.now()}.mp4`);
-    const fps = baseA.fps ?? 24; const total = (await clipSeries(p.assets.pathFor(baseA))).length;
-    await cutFrames(p.assets.pathFor(baseA), tmp, held.start, Math.max(1, total - held.start - held.end), fps);
-    const copy = await p.assets.importFile(tmp, {}); await probeAsset(p, copy.id); await fsp.rm(tmp, { force: true });
-    p.jobs.recordDone('edit', [{ assetId: base, role: 'source' }], [{ assetId: copy.id, role: 'result' }], { op: 'joinTrim2', frames: held.start, framesEnd: held.end });
-    send('board');
-    return copy.id;
-  };
-  h('joinAssets', async (assetIds: string[]) => {
-    if (!project) return assetIds;
-    const out: string[] = [];
-    for (const id of assetIds) { try { out.push(await joinOne(id)); } catch { out.push(id); } }
+  /** For each clip: the generated clip it was trimmed from, when it is a timeline copy an earlier version of the app made (held frames cut off, join smoothed). */
+  h('fullClips', (assetIds: string[]) => Object.fromEntries((project ? assetIds : []).map((id) => [id, rawOfJoin(id)])));
+  /** Fixes the continuity check makes: each is a copy whose job says what it was made from, so Undo works whenever the popup is opened again. */
+  const FIX_OPS = new Set(['seamMatchManual', 'smoothFlash', 'colorMatch', 'lookMatch']);
+  const fixHistory = (assetId: string): string[] => {
+    const jobs = project!.jobs.list().map(jobView), out: string[] = [];
+    for (let cur = assetId, i = 0; i < 20; i++) {
+      const j = jobs.find((x) => x.kind === 'edit' && x.status === 'done' && x.outputs.some((o) => o.assetId === cur));
+      const op = j ? (JSON.parse(j.params) as { op?: string }).op : undefined;
+      if (!j || !op || !FIX_OPS.has(op) || !project!.assets.get(j.inputs[0]!.assetId)) break;
+      cur = j.inputs[0]!.assetId; out.unshift(cur);
+    }
     return out;
-  });
-  /** Remake a timeline copy with the current join fix (trims a bridge's end held frames, smooths the flicker). Returns the same id when there is nothing to remake. */
-  h('refreshJoin', async (assetId: string) => {
-    if (!project) return { ok: false, error: 'Open or create a project first.' };
-    try { const { raw } = rawOfJoin(assetId); const out = await joinOne(raw); return { ok: true, assetId: out }; } catch (e) { return { ok: false, error: (e as Error).message }; }
-  });
-  h('driftCheck', async (assetIds: string[]) => {
+  };
+  /** A clip as the film shows it. */
+  type Cut = { assetId: string; start?: number; end?: number };
+  const framesOf = (c: Cut) => { const a = project!.assets.get(c.assetId)!; const fps = a.fps ?? 24; return { file: project!.assets.pathFor(a), fps, from: c.start ? Math.round(c.start * fps) : 0, to: c.end ? Math.round(c.end * fps) : undefined }; };
+  h('driftCheck', async (list: (string | Cut)[]) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     const p = project; const fsp = await import('node:fs/promises');
     try {
-      const clips = assetIds.map((id) => p.assets.get(id)).filter((a) => a?.kind === 'video');
-      if (clips.length < 1) return { ok: false, error: 'Select one or more video clips.' };
-      const rep = await analyzeChain(clips.map((a) => p.assets.pathFor(a!)), path.join(p.dir, 'thumbs'));
-      const nm = (i: number) => p.docs ? (p.assets.get(assetIds[i]!)?.id ?? '').slice(0, 6) : '';
+      const cuts = list.map((x) => (typeof x === 'string' ? { assetId: x } : x)).filter((c) => p.assets.get(c.assetId)?.kind === 'video');
+      if (cuts.length < 1) return { ok: false, error: 'Select one or more video clips.' };
+      const rep = await analyzeChain(cuts.map(framesOf), path.join(p.dir, 'thumbs'));
       const lines = [
         'Clip | brightness vs clip 1 | colour vs clip 1 | sharpness vs clip 1 | join jump (bright / colour) | flags',
-        ...rep.clips.map((c, i) => `${c.index} (${nm(i)}) | ${c.brightnessPct}% | ${c.saturationPct}% | ${c.sharpnessPct}% | ${c.seamBrightness ?? '-'} / ${c.seamColor ?? '-'} | ${c.flags.join('; ') || 'ok'}`),
+        ...rep.clips.map((c, i) => `${c.index} (${cuts[i]!.assetId.slice(0, 6)}) | ${c.brightnessPct}% | ${c.saturationPct}% | ${c.sharpnessPct}% | ${c.seamBrightness ?? '-'} / ${c.seamColor ?? '-'} | ${c.flags.join('; ') || 'ok'}`),
         rep.ok ? 'Result: no visible drift.' : 'Result: ' + rep.worst + ' (first problem).',
       ];
       const dir = path.join(p.dir, 'exports'); await fsp.mkdir(dir, { recursive: true });
       const file = path.join(dir, `drift-check-${new Date().toISOString().replace(/[:.]/g, '-')}.txt`);
       await fsp.writeFile(file, lines.join('\n') + '\n');
-      const rows = rep.clips.map((c, i) => { const j = rawOfJoin(clips[i]!.id); const h = j.raw !== clips[i]!.id ? heldOf(j.raw) : { start: 0, end: 0 }; return { oldJoin: j.old ? (h.end ? `Repeats ${(h.end / 24).toFixed(1)} s of the next clip's start and was made by the older join fix` : 'Made by the older join fix (no flicker smoothing)') : undefined, flashes: c.flashes, index: c.index, assetId: clips[i]!.id, problems: c.problems, flags: c.flags, brightnessPct: c.brightnessPct, saturationPct: c.saturationPct, startShiftPct: c.startShiftPct, audioJumpDb: c.audioJumpDb, seamBrightness: c.seamBrightness, seamColor: c.seamColor, seamSharpness: c.seamSharpness }; });
+      const rows = rep.clips.map((c, i) => ({ history: fixHistory(cuts[i]!.assetId), flashes: c.flashes, index: c.index, assetId: cuts[i]!.assetId, problems: c.problems, flags: c.flags, brightnessPct: c.brightnessPct, saturationPct: c.saturationPct, startShiftPct: c.startShiftPct, audioJumpDb: c.audioJumpDb, seamBrightness: c.seamBrightness, seamColor: c.seamColor, seamSharpness: c.seamSharpness }));
       return { ok: true, lines, clean: rep.ok, file, rows };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
-  h('colorMatch', async (assetIds: string[], refAssetId?: string, opts?: { place?: boolean }) => {
+  /* Colour match: about a second of this clip against about a second of another (the frames that meet at the join), or the whole of both. */
+  type LookReq = { clip: Cut; ref: Cut; side: 'prev' | 'next' | 'other'; strength: number; whole: boolean; fadeSec: number };
+  const lookPlan = async (r: LookReq) => {
+    const p = project!; const c = framesOf(r.clip), q = framesOf(r.ref);
+    const N = 24, cTotal = (await clipSeries(c.file)).length, qTotal = (await clipSeries(q.file)).length;
+    const cTo = Math.min(cTotal, c.to ?? cTotal), qTo = Math.min(qTotal, q.to ?? qTotal);
+    const n = Math.max(1, Math.min(N, cTo - c.from)), m = Math.max(1, Math.min(N, qTo - q.from));
+    const mine = r.side === 'other' ? { from: c.from, count: Math.max(1, cTo - c.from) } : r.side === 'prev' ? { from: c.from, count: n } : { from: cTo - n, count: n };
+    const other = r.side === 'other' ? { from: q.from, count: Math.max(1, qTo - q.from) } : r.side === 'prev' ? { from: qTo - m, count: m } : { from: q.from, count: m };
+    const map = lookMap(await clipLook(c.file, mine.from, mine.count), await clipLook(q.file, other.from, other.count), r.strength);
+    const fade = r.whole || r.side === 'other' ? undefined : r.side === 'prev' ? { atSec: c.from / c.fps, overSec: r.fadeSec, side: 'start' as const } : { atSec: cTo / c.fps, overSec: r.fadeSec, side: 'end' as const };
+    void p;
+    return { file: c.file, filter: lookFilter(map, fade), still: lookFilter(map), meet: r.side === 'next' ? cTo - 1 : r.side === 'prev' ? c.from : c.from + Math.floor((cTo - c.from) / 2), refFile: q.file, refFrame: r.side === 'next' ? q.from : r.side === 'prev' ? qTo - 1 : q.from + Math.floor((qTo - q.from) / 2) };
+  };
+  h('lookPreview', async (r: LookReq) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try {
+      const x = await lookPlan(r); const url = (b: Buffer) => 'data:image/jpeg;base64,' + b.toString('base64');
+      const [ref, before, after] = await Promise.all([previewFrame(x.refFile, x.refFrame), previewFrame(x.file, x.meet), previewFrame(x.file, x.meet, x.still)]);
+      return { ok: true, ref: url(ref), before: url(before), after: url(after) };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  h('lookMatch', async (r: LookReq, opts?: { place?: boolean }) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     const p = project; const fsp = await import('node:fs/promises');
     try {
-      const clips = assetIds.map((id) => p.assets.get(id)).filter((a) => a?.kind === 'video');
-      if (!clips.length) return { ok: false, error: 'Select one or more video clips.' };
-      const refAsset = refAssetId ? p.assets.get(refAssetId) : clips[0]!;
-      if (!refAsset) return { ok: false, error: 'The reference was not found.' };
-      const thumbs = path.join(p.dir, 'thumbs');
-      let ref;
-      if (refAsset.kind === 'image') { const { frameStats } = await import('@driftboard/media'); ref = await frameStats(p.assets.pathFor(refAsset)); }
-      // the reference clip's look half a second in: its first frame can be a flicker or still settling
-      else ref = (refAsset.duration_ms ?? 0) > 1000 ? await clipFrameStats(p.assets.pathFor(refAsset), START_SAMPLE_FRAME, thumbs) : await clipEndStats(p.assets.pathFor(refAsset), 'first', thumbs);
-      const out: string[] = [];
-      for (const a of clips) {
-        if (a!.id === refAsset.id) continue;   // the reference itself is the look to match
-        const tmp = path.join(thumbs, `cm-${Date.now()}-${out.length}.mp4`);
-        await colorMatchClip(p.assets.pathFor(a!), tmp, ref, thumbs);
-        const made = await p.assets.importFile(tmp, {}); await probeAsset(p, made.id); await fsp.rm(tmp, { force: true });
-        p.jobs.recordDone('edit', [{ assetId: a!.id, role: 'source' }], [{ assetId: made.id, role: 'result' }], { op: 'colorMatch', ref: refAsset.id });
-        if (opts?.place !== false) placeCopy(a!.id, made.id);
-        out.push(made.id);
-      }
+      const x = await lookPlan(r); const thumbs = path.join(p.dir, 'thumbs'); await fsp.mkdir(thumbs, { recursive: true });
+      const tmp = path.join(thumbs, `look-${Date.now()}.mp4`);
+      await lookApply(x.file, tmp, x.filter);
+      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id); await fsp.rm(tmp, { force: true });
+      p.jobs.recordDone('edit', [{ assetId: r.clip.assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'lookMatch', ref: r.ref.assetId, side: r.side, strength: r.strength, whole: r.whole, fadeSec: r.fadeSec });
+      if (opts?.place !== false) placeCopy(r.clip.assetId, out.id);
       send('board');
-      return { ok: true, assetIds: out };
+      return { ok: true, assetId: out.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
   h('frameExtract', async (clipId: string, which: 'first' | 'last' | { frame: number }, origin?: string) => {

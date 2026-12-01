@@ -20,7 +20,13 @@ type Batch<T> = Promise<{ ok: true; value: T } | { ok: false; error: string }>;
 export interface LlmStatus { ok: boolean; /** what the server can do: LM Studio and Ollama load/unload, others only chat */ caps?: import('@driftboard/adapter-llm').BackendCaps; url: string; model: string; models: { id: string; loaded: boolean; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[] }[]; error?: string }
 export interface GuideInfo { id: string; title: string; custom: boolean; body: string; durationLine?: string }
 /** One clip of an analysis: what is wrong with it (problems: drift, start, join, soft) and the measurements. */
-export interface DriftRow { index: number; assetId: string; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flashes?: { from: number; to: number; peak: number }[]; /** set when the clip is a timeline copy made by the older join fix (Remake fixes it) */ oldJoin?: string; flags: string[]; audioJumpDb?: number; brightnessPct: number; saturationPct: number; startShiftPct?: number; seamBrightness?: number; seamColor?: number; seamSharpness?: number }
+export interface DriftRow { index: number; assetId: string; problems: ('drift' | 'start' | 'join' | 'soft' | 'audio' | 'flash')[]; flashes?: { from: number; to: number; peak: number }[]; /** the versions this clip had before each continuity fix, oldest first (from the project's edit history) */ history: string[]; flags: string[]; audioJumpDb?: number; brightnessPct: number; saturationPct: number; startShiftPct?: number; seamBrightness?: number; seamColor?: number; seamSharpness?: number }
+/** A clip as the film shows it: source seconds start..end (the whole clip when left out). */
+export interface ClipCut { assetId: string; start?: number; end?: number }
+/** Colour match: about a second of `clip` against about a second of `ref` where they meet (prev / next), or the whole of both (other). */
+export interface LookReq { clip: ClipCut; ref: ClipCut; side: 'prev' | 'next' | 'other'; /** 0-1 */ strength: number; /** the whole clip, or fading out over fadeSec from the join */ whole: boolean; fadeSec: number }
+/** One export of the project. */
+export interface ExportRec { id: string; kind: 'film' | 'clips'; path: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; finished?: number; clips: number; error?: string; /** the file is no longer there */ missing?: boolean }
 export interface EnhanceInput { n: number; tag?: 'Picture' | 'Video' | 'Audio'; role: string; name?: string }
 export type { LlmTaskRec as LlmTask } from './llmHub.ts';
 import type { LlmTaskRec as LlmTask } from './llmHub.ts';
@@ -51,7 +57,7 @@ export interface AppApi {
   guideSave(id: string, body: string): Promise<void>;
   guideReset(id: string): Promise<void>;
   /** Turn an idea into a prompt with the profile's guide. */
-  llmEnhance(req: { profileId: string; idea: string; seconds?: number; inputs?: EnhanceInput[]; kind?: 'continue' | 'bridge' | 'continue-held'; blocks?: PromptBlock[]; previousPrompt?: string }): Promise<{ ok: true; prompt: string; warnings: string[] } | { ok: false; error: string }>;
+  llmEnhance(req: { profileId: string; idea: string; seconds?: number; inputs?: EnhanceInput[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; blocks?: PromptBlock[]; previousPrompt?: string }): Promise<{ ok: true; prompt: string; warnings: string[] } | { ok: false; error: string }>;
   /** Write prompts for story shots as one LLM batch (the model is freed afterwards if the setting says so). */
   llmWritePrompts(shotIds: string[], profileId: string, force?: boolean): Promise<{ ok: true; written: number; failed: string[]; cancelled: boolean } | { ok: false; error: string }>;
   llmCancel(): Promise<void>;
@@ -107,6 +113,11 @@ export interface AppApi {
   /** Render the timeline plan (file fields hold asset ids) to an mp4 the user picks. */
   exportTimeline(plan: unknown, opts?: { name?: string; ask?: boolean; dir?: string }): Promise<{ ok: true; path: string } | { ok: false; error: string; cancelled?: boolean }>;
   exportCancel(): Promise<void>;
+  /** The timeline's source files as one zip, named in order. */
+  exportBundle(o: { clips: { assetId: string; name: string }[]; sounds: { assetId: string; name: string }[]; clipSound: boolean; name?: string; ask?: boolean }): Promise<{ ok: true; path: string; count: number } | { ok: false; error: string; cancelled?: boolean }>;
+  exportsList(): Promise<ExportRec[]>;
+  exportForget(ids: string[]): Promise<void>;
+  onExports(cb: (l: ExportRec[]) => void): () => void;
   reveal(path: string): Promise<void>;
   exportsDir(): Promise<string>;
   assetReveal(id: string): Promise<void>;
@@ -127,17 +138,19 @@ export interface AppApi {
   /** Cut a frame out of a clip, store it as an asset (lineage: clip -> frame) and put it beside the clip on the board. */
   mediaEdit(assetId: string, op: import('@driftboard/media').MediaOp, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** Measure brightness, colour and sharpness of clips (in the order given) and report drift and join jumps. Also saved as a text file in the exports folder. */
-  driftCheck(assetIds: string[]): Promise<{ ok: true; lines: string[]; clean: boolean; file: string; rows: DriftRow[] } | { ok: false; error: string }>;
-  /** Make colour-matched copies of clips so they look like the first frame of the first clip (or of refAssetId). The originals stay. */
-  colorMatch(assetIds: string[], refAssetId?: string, opts?: { place?: boolean }): Promise<{ ok: true; assetIds: string[] } | { ok: false; error: string }>;
+  driftCheck(clips: (string | ClipCut)[]): Promise<{ ok: true; lines: string[]; clean: boolean; file: string; rows: DriftRow[] } | { ok: false; error: string }>;
+  /** Colour match, shown on one frame before it is made: the reference, this clip now, this clip after (data URLs). */
+  lookPreview(r: LookReq): Promise<{ ok: true; ref: string; before: string; after: string } | { ok: false; error: string }>;
+  /** A colour-matched copy of a clip. The original stays. */
+  lookMatch(r: LookReq, opts?: { place?: boolean }): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
   /** Cut the last (tail) or first (head) frames of a clip into a new clip for the "held frames" inputs. Frames snap to 17k+5. matchColor pulls it toward the look of the chain's very first picture. */
   /** A copy of a clip whose start is matched to the end of the previous clip, fading out over `fadeSec`: the join shows no step, the rest of the clip is untouched. */
-  seamMatch(assetId: string, prevAssetId: string, opts?: { fadeSec?: number; place?: boolean }): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
+  seamMatch(clip: ClipCut, prev: ClipCut, opts?: { fadeSec?: number; place?: boolean }): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
   smoothFlashes(assetId: string, flashes: { from: number; to: number }[], opts?: { place?: boolean }): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
-  refreshJoin(assetId: string): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
-  guideClip(clipAssetId: string, opts: { side: 'tail' | 'head'; frames: number; matchColor: boolean }): Promise<{ ok: true; assetId: string; frames: number; matched: boolean; /** the chain's first picture, when it is a picture: it goes in as <Picture 1> so identity and look are held too */ keystone?: string } | { ok: false; error: string }>;
-  /** Clips made with held frames repeat those frames at their start. This returns, for each asset, the asset to put on the timeline: a copy without the repeated frames (made once), or the asset itself. */
-  joinAssets(assetIds: string[]): Promise<string[]>;
+  /** `at`: the frame of the clip the held frames end at (tail) or begin at (head), when the timeline cuts the clip there. */
+  guideClip(clipAssetId: string, opts: { side: 'tail' | 'head'; frames: number; at?: number }): Promise<{ ok: true; assetId: string; frames: number; matched: boolean; /** the chain's first picture, when it is a picture: it goes in as <Picture 1> so identity and look are held too */ keystone?: string } | { ok: false; error: string }>;
+  /** For each clip: the whole generated clip behind a trimmed copy that an earlier version of the app put on the timeline (itself when there is none). */
+  fullClips(assetIds: string[]): Promise<Record<string, string>>;
   frameExtract(clipAssetId: string, which: 'first' | 'last' | { frame: number }, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** The part of a clip that plays on the timeline (source seconds start..end, speed) as a new file on the canvas. */
   clipToCanvas(assetId: string, cut: { start: number; end: number; speed?: number; mode: 'both' | 'video' | 'audio' }, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;

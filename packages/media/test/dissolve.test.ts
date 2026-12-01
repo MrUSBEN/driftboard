@@ -16,7 +16,7 @@ const plan = (d?: number): RenderPlan => ({ width: 320, height: 180, fps: 24, du
 const frameAtT = async (mp4: string, t: number) => { const png = path.join(dir, `f${t}.png`); execFileSync(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-y', '-ss', String(t), '-i', mp4, '-frames:v', '1', png]); return frameStats(png); };
 
 test('a cross-dissolve blends the two clips across the cut; a plain cut does not', async () => {
-  assert.match(buildRenderArgs(plan(0.5), 'o.mp4', 'g.txt').graph, /tpad=stop_mode=clone:stop_duration=0\.5000/);
+  assert.match(buildRenderArgs(plan(0.5), 'o.mp4', 'g.txt').graph, /tpad=stop=-1:stop_mode=clone,trim=end_frame=60/);
   assert.match(buildRenderArgs(plan(0.5), 'o.mp4', 'g.txt').graph, /fade=t=in:st=0:d=0\.5000:alpha=1/);
   const cut = path.join(dir, 'cut.mp4'), dis = path.join(dir, 'dis.mp4');
   await renderTimeline(plan(), cut); await renderTimeline(plan(0.5), dis);

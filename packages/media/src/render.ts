@@ -40,6 +40,26 @@ export interface RenderPlan {
 }
 
 const f3 = (n: number) => n.toFixed(4);
+const f6 = (n: number) => n.toFixed(6);
+
+/** A gap between two clips of one track shorter than this many frames is not a gap anyone made: the clip before holds its last frame over it. */
+const HOLD_FRAMES = 2;
+/**
+ * Where every visual clip sits in whole output frames: [first frame, frame after the last). Timeline times are seconds (often a
+ * file's rounded length, a few milliseconds longer than its pictures), so clips that touch on the timeline must end and start on the very same
+ * frame here, or a black frame shows through at the join. Pure.
+ */
+export function frameSpans(clips: RenderClip[], fps: number): Map<RenderClip, { from: number; to: number }> {
+  const out = new Map<RenderClip, { from: number; to: number }>();
+  const vis = clips.filter((c) => c.kind !== 'audio').sort((a, b) => a.layer - b.layer || a.start - b.start);
+  for (const c of vis) { const from = Math.round(c.start * fps); out.set(c, { from, to: Math.max(from + 1, Math.round((c.start + c.duration) * fps)) }); }
+  vis.forEach((c, i) => {
+    const n = vis[i + 1]; if (!n || n.layer !== c.layer) return;
+    const a = out.get(c)!, b = out.get(n)!;
+    if (b.from > a.to && b.from - a.to <= HOLD_FRAMES) a.to = b.from;
+  });
+  return out;
+}
 
 /** atempo accepts 0.5-2 per stage; chain stages for other speeds. */
 function atempoChain(speed: number): string[] {
@@ -53,11 +73,12 @@ function atempoChain(speed: number): string[] {
 /** Build the ffmpeg arguments and filter graph for a plan. Pure; tested separately from running ffmpeg. */
 export function buildRenderArgs(plan: RenderPlan, out: string, graphFile: string): { args: string[]; graph: string } {
   const { width: W, height: H, fps: F } = plan;
-  const T = Math.max(0.1, plan.duration);
+  const spans = frameSpans(plan.clips, F);
+  const T = Math.max(0.1, plan.duration, ...[...spans.values()].map((x) => x.to / F));
   const args: string[] = ['-hide_banner', '-y', '-nostdin', '-progress', 'pipe:1', '-nostats'];
   const inputs: { idx: number; clip: RenderClip }[] = [];
   plan.clips.forEach((c) => {
-    if (c.kind === 'image') args.push('-loop', '1', '-framerate', String(F), '-t', f3(c.duration), '-i', c.file);
+    if (c.kind === 'image') args.push('-loop', '1', '-framerate', String(F), '-t', f3(c.duration + 2 / F), '-i', c.file);
     else args.push('-i', c.file);
     inputs.push({ idx: inputs.length, clip: c });
   });
@@ -66,25 +87,28 @@ export function buildRenderArgs(plan: RenderPlan, out: string, graphFile: string
   const videos = inputs.filter((i) => i.clip.kind !== 'audio').sort((a, b) => a.clip.layer - b.clip.layer || a.clip.start - b.clip.start);
   videos.forEach(({ idx, clip: c }, n) => {
     const src = c.speed || 1;
+    const { from, to } = spans.get(c)!;
+    const frames = to - from, dIn = Math.max(0, c.dissolveIn ?? 0), dOut = Math.max(0, c.dissolveOut ?? 0), held = frames + Math.round(dOut * F);
     const chain: string[] = [];
-    if (c.kind === 'video') chain.push(`trim=start=${f3(c.trimStart)}:duration=${f3(c.duration * src)}`, 'setpts=PTS-STARTPTS');
+    // the start is nudged back by less than half a frame, so a cut that lands a hair after a frame's own time still begins with that frame
+    if (c.kind === 'video') chain.push(`trim=start=${f6(Math.max(0, c.trimStart - 0.45 / F))}:duration=${f3(c.duration * src + 0.45 / F)}`, 'setpts=PTS-STARTPTS');
     else chain.push('setpts=PTS-STARTPTS');
     if (c.reversed) chain.push('reverse', 'setpts=PTS-STARTPTS');
     if (src !== 1) chain.push(`setpts=PTS/${src}`);
-    chain.push(`fps=${F}`);
+    chain.push(`fps=${F}:start_time=0`);
     if (c.flipH) chain.push('hflip');
     if (c.flipV) chain.push('vflip');
     chain.push(`scale=${W}:${H}:force_original_aspect_ratio=decrease`, `pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2:black`, 'setsar=1');
-    const dIn = Math.max(0, c.dissolveIn ?? 0), dOut = Math.max(0, c.dissolveOut ?? 0);
-    if (dOut > 0) chain.push(`tpad=stop_mode=clone:stop_duration=${f3(dOut)}`);
+    // exactly as many frames as the clip has on the timeline: the last one is held when the file has a frame less (its sound is often a little longer than its picture)
+    chain.push('tpad=stop=-1:stop_mode=clone', `trim=end_frame=${held}`);
     const op = c.opacity ?? 100;
     chain.push(op < 100 || dIn > 0 ? 'format=yuva420p' : 'format=yuv420p');
     if (dIn > 0) chain.push(`fade=t=in:st=0:d=${f3(Math.min(dIn, c.duration))}:alpha=1`);
     if (op < 100) chain.push(`colorchannelmixer=aa=${(op / 100).toFixed(3)}`);
-    chain.push(`setpts=PTS+${f3(c.start)}/TB`);
+    chain.push(`setpts=PTS+round(${f6(from / F)}/TB)`);   // rounded: a hair under a whole frame would be cut down to the frame before
     g.push(`[${idx}:v]${chain.join(',')}[v${n}]`);
     const next = `o${n}`;
-    g.push(`[${cur}][v${n}]overlay=eof_action=pass:enable='between(t,${f3(c.start)},${f3(c.start + c.duration + dOut)})',format=yuv420p[${next}]`);
+    g.push(`[${cur}][v${n}]overlay=eof_action=pass:enable='between(t,${f6(Math.max(0, (from - 0.5) / F))},${f6((from + held - 0.5) / F)})',format=yuv420p[${next}]`);
     cur = next;
   });
   g.push(`[${cur}]trim=duration=${f3(T)},setpts=PTS-STARTPTS[vout]`);
@@ -135,7 +159,7 @@ export async function renderTimeline(plan: RenderPlan, out: string, opts: { onPr
       });
       opts.signal?.addEventListener('abort', () => { p.kill(); reject(new Error('Export cancelled')); });
       p.on('error', reject);
-      p.on('close', (code) => (code === 0 ? resolve() : reject(new Error(`ffmpeg failed (${code}): ${err.split(String.fromCharCode(10)).slice(-6).join(' ')}`))));
+      p.on('close', (code) => (code === 0 ? (opts.onProgress?.(1), resolve()) : reject(new Error(`ffmpeg failed (${code}): ${err.split(String.fromCharCode(10)).slice(-6).join(' ')}`))));
     });
     await fs.rename(tmpOut, out);
   } finally {

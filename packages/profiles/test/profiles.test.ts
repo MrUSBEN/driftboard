@@ -63,15 +63,22 @@ test('i2v: first frame binds, last frame adds a linked loader only when given', 
 
 test('image edit: 1, 4 images; loaders keep the size links', () => {
   for (const n of [1, 4]) {
-    const { graph } = applySlots(P('h3-image-edit'), { prompt: 'x', images: Array.from({ length: n }, (_, i) => `i${i}.png`) });
+    const { graph } = applySlots(P('h3-image-edit'), { prompt: 'x', images: Array.from({ length: n }, (_, i) => `i${i}.png`), input_detail: '1024 px' });
     const ks = Object.keys(graph['32']!.inputs).filter((k) => k.startsWith('images.'));
     assert.equal(ks.length, n);
     const l = graph['32']!.inputs[ks[0]!] as [string, number];
-    const resize = graph[l[0]]!; assert.equal(resize.class_type, 'ResizeImageMaskNode'); assert.deepEqual(resize.inputs['resize_type.longer_size'], ['71', 0]);
+    const resize = graph[l[0]]!; assert.equal(resize.class_type, 'ResizeImageMaskNode'); assert.equal(resize.inputs['resize_type.longer_size'], 1024);
     const load = graph[(resize.inputs.input as [string, number])[0]]!; assert.equal(load.class_type, 'LoadImage'); assert.equal(load.inputs.image, 'i0.png');
     assert.equal(Object.values(graph).filter((x) => x.class_type === 'LoadImage').length, n, 'the example loaders are gone');
-    assert.ok(graph['71'], 'the shared size box stays');
+    assert.ok(!graph['71'], 'the size box became a number');
   }
+});
+
+test('image edit: input detail can follow the output size', () => {
+  const { graph } = applySlots(P('h3-image-edit'), { prompt: 'x', images: ['a.png'], input_detail: 'Same as the output', custom_width: 1500, custom_height: 2660, custom_multiple: 8 });
+  const l = graph['32']!.inputs['images.image_0'] as [string, number];
+  assert.equal(graph[l[0]]!.inputs['resize_type.longer_size'], 2664);
+  assert.deepEqual([graph['32']!.inputs.width, graph['32']!.inputs.height], [1504, 2664], 'rounded to the chosen 8');
 });
 
 test('input workflow is not mutated', () => {

@@ -8,7 +8,7 @@ export function checkManifest(m: Manifest, g: Graph): string[] {
   const node = (id: string, where: string) => { if (!g[id]) bad.push(`${where}: node ${id} not in workflow`); return g[id]; };
   for (const s of m.slots) {
     if (s.type === 'text' || s.type === 'number' || s.type === 'enum')
-      for (const b of [...s.bind, ...(s.type === 'number' ? s.bindNegative ?? [] : [])]) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs)) bad.push(`slot ${s.id}: node ${b.node} has no input "${b.input}"`); }
+      for (const b of [...s.bind, ...(s.type === 'number' ? s.bindNegative ?? [] : [])]) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs) && !(b.input === '' && s.type === 'enum' && s.numbers)) bad.push(`slot ${s.id}: node ${b.node} has no input "${b.input}"`); }
     if (s.type === 'image') {
       for (const b of s.bind ?? []) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs)) bad.push(`slot ${s.id}: node ${b.node} has no input "${b.input}"`); }
       if (s.addNode) node(s.addNode.linkTo.node, `slot ${s.id}`);

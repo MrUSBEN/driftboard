@@ -16,12 +16,14 @@ import { SettingsSheet, loadSettingsPane } from './SettingsTab.tsx';
 import { Timeline, requestExport } from './Timeline.tsx';
 import { TimelinePlayer } from './TimelinePlayer.tsx';
 import { EditorCtx, useEditor, useUsage, joinForTimeline } from './editorBridge.tsx';
-import { placeInGap, selectAssets, getState as editorState } from '@driftboard/editor';
+import { placeFull, selectAssets, getState as editorState } from '@driftboard/editor';
 import { loadPending, savePending } from './pendingPlace.ts';
 import { installUndoRouter, registerUndo, undoChanged } from './undoRouter.ts';
 import { hit } from './keys.ts';
 import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
+import { MediaPeek } from './MediaPeek.tsx';
+import { QualitySwitch } from './viewer.tsx';
 import { PickBanner } from './AddSource.tsx';
 import { StoryManual } from './StoryManual.tsx';
 import { SketchWorkspace } from './sketch/SketchWorkspace.tsx';
@@ -132,7 +134,8 @@ export function App() {
       if (!selectAssets(editorState(editor)).some((a) => a.id === out)) continue;   // the timeline does not know the new file yet: next round
       delete pend[jobId]; changed = true;
       // a clip made with held frames goes in as its seam-matched copy without the repeated frames
-      void joinForTimeline(editor, [out]).then(([o]) => notify(placeInGap(editor, o!, pl.start, pl.gap, pl.track) ? 'The new clip is in the gap on the timeline.' : 'The new clip is on the canvas; the gap on the timeline was no longer free, so it was not placed.'));
+      void joinForTimeline(editor, [out]).then(([o]) => { const where = placeFull(editor, o!, { start: pl.start, gap: pl.gap, trackIndex: pl.track, center: pl.center });
+        notify(where === 'gap' ? 'The new clip is on the timeline, whole.' : where === 'above' ? 'The new clip is on the timeline, whole, on the track above (it is longer than the space). Marks show where its new part starts and ends: trim there.' : 'The new clip is on the canvas; it could not be placed on the timeline.'); });
     }
     if (changed) savePending(pend);
   }, [jobs, assets, editor, notify]);
@@ -171,6 +174,13 @@ export function App() {
     }
   }, [board.items, takeOf, jobs, story.activeId, setPanel]);
   const focusAsset = useCallback((assetId: string) => setFocus((f) => ({ assetId, n: (f?.n ?? 0) + 1 })), []);
+  const panelRef = useRef(panel); panelRef.current = panel;
+  // Show on canvas, from anywhere: the asset goes on the canvas when it is not there, then the canvas goes to it
+  useEffect(() => {
+    const f = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (panelRef.current === 'sketch') setPanel(null); setMode('asset');
+      void (async () => { if (!boardRef.current.items.some((i) => i.kind === 'asset' && i.ref === id)) await api.boardAddAssets([id], 0, 0); focusAsset(id); })(); };
+    window.addEventListener('driftboard-show-canvas', f); return () => window.removeEventListener('driftboard-show-canvas', f);
+  }, [focusAsset]);   // eslint-disable-line react-hooks/exhaustive-deps
   const act = useMemo(() => ({ onSelect: (ids: string[]) => { setSelected(ids); setMode('asset'); }, editor, openDraft, previewFrame: () => preview.current?.frame() ?? null, notify }), [openDraft, notify, editor]);
 
   // panel sizes: drag the gutters, remembered between sessions
@@ -220,7 +230,7 @@ export function App() {
               <aside className="fright" data-area="viewer" aria-label="Viewer">
                 <div className="vtabs">
                   <Seg label="Viewer" value={mode} onChange={setMode} options={[{ value: 'asset', label: 'Clip', icon: 'image' }, { value: 'timeline', label: 'Film', icon: 'film' }]} />
-                  <span className="sp" /><IconButton size="sm" icon="chevR" label="Hide the viewer" onClick={() => setLayout({ ...layout, rightOpen: false })} />
+                  <span className="sp" /><QualitySwitch /><IconButton size="sm" icon="chevR" label="Hide the viewer" onClick={() => setLayout({ ...layout, rightOpen: false })} />
                 </div>
                 {mode === 'timeline' && editor ? <><div className="viewer"><TimelinePlayer /></div><FilmInspector /></> : <><Preview ref={preview} asset={previewAsset} notify={notify} /><Inspector item={previewItem} asset={previewAsset} notify={notify} showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} /></>}
               </aside>
@@ -238,6 +248,7 @@ export function App() {
       {settings && <SettingsSheet pane={settings} setPane={setSettings} onClose={() => setSettings(null)} notify={notify} />}
       <AskHost />
       <ContinuityHost />
+      {project && <MediaPeek showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} />}
       {project && <CommandPaletteHost {...paletteHost} />}
       <ToastHost />
       </EditorCtx.Provider>

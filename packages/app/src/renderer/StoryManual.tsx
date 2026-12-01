@@ -9,6 +9,7 @@ import { assetName } from './Canvas.tsx';
 import { askText, confirmUser } from './Ask.tsx';
 import { defaultSize, useDefaults } from './defaults.ts';
 import { SizeChooser, resolveSize, sizeInfo, useSizeChoice, withSize } from './size.tsx';
+import { trimmedCopies } from './shared.tsx';
 import { useStore, useUsage, joinForTimeline } from './editorBridge.tsx';
 import { applyPicks } from '@driftboard/editor';
 import { Icon } from './ui/Icon.tsx';
@@ -107,19 +108,13 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
   const busy = (sh: MShot, stage: Stage) => { const s = stateOf(sh, stage); return s.running + s.queued > 0; };
   const cancelStep = (sh: MShot, stage: Stage) => { const e = steps.get(`${sh.id}|${stage}`); for (const j of [...(e?.running ?? []), ...(e?.queued ?? [])]) void api.cancel(j.id); };
 
-  /* The clip as the film uses it: a take made with held frames is shown and sent trimmed (the frames that repeat the shot before are cut off),
-     so an 8 s clip is 8 s here too. Made once per take by the same step the timeline uses, then remembered. */
-  const [joined, setJoined] = useState<Map<string, string>>(new Map());
-  const asked = useRef<Set<string>>(new Set());
-  const clipIds = shots.flatMap((s) => takesOf(s, 'clip')).join(',');
-  useEffect(() => {
-    const todo = [...new Set(clipIds.split(',').filter(Boolean))].filter((id) => !asked.current.has(id)); if (!todo.length) return;
-    todo.forEach((id) => asked.current.add(id));
-    void api.joinAssets(todo).then((out) => setJoined((m) => { const n = new Map(m); todo.forEach((id, i) => { if (out[i] && out[i] !== id) n.set(id, out[i]!); }); return n; })).catch(() => todo.forEach((id) => asked.current.delete(id)));
-  }, [clipIds]);   // eslint-disable-line react-hooks/exhaustive-deps
-  const trimmedOf = (id: string) => { const v = joined.get(id); return v && assets.get(v) ? v : id; };
+  /* Clips go to the timeline whole. Trimmed copies made by an earlier version that are still on the timeline count as the take they were made from. */
   const usage = useUsage(editor);
-  const onTimeline = (id: string | undefined) => !!id && ((usage.get(id) ?? 0) > 0 || (usage.get(trimmedOf(id)) ?? 0) > 0);
+  const copiesOf = useMemo(() => { const m = new Map<string, string[]>(); for (const [copy, raw] of trimmedCopies(jobs)) m.set(raw, [...(m.get(raw) ?? []), copy]); return m; }, [jobs]);
+  const tlCopy = (id: string) => copiesOf.get(id)?.find((c) => (usage.get(c) ?? 0) > 0);
+  const trimmedOf = (id: string) => id;
+  const onTimeline = (id: string | undefined) => !!id && ((usage.get(id) ?? 0) > 0 || !!tlCopy(id));
+  const tlTakes = (sh: MShot) => takesOf(sh, 'clip').flatMap((t) => [t, ...(copiesOf.get(t) ?? [])]);
 
   /* ---- models and sizes ---- */
   const capacity = (x: Manifest) => imageSlots(x).reduce((n, s) => n + (s.type === 'image_list' ? s.max : 1), 0);
@@ -221,7 +216,7 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
     const tileAssets = clipRefs(sh).map((i) => i.asset);
     if (sh.seam === 'held') {
       const prev = prevShot(sh)?.clip.pick; if (!prev) return `Pick a clip for ${prevShot(sh)?.name ?? 'the shot before'} first: the held frames come from it.`;
-      const g = await api.guideClip(prev, { side: 'tail', frames: 22, matchColor: true }); if (!g.ok) return g.error;
+      const g = await api.guideClip(prev, { side: 'tail', frames: 22 }); if (!g.ok) return g.error;
       inputs[slotWithRole(p, 'guide_start')?.id ?? p.slots.find((s) => s.role === 'guide_start')!.id] = [g.assetId]; values.guide_start_frames = g.frames;
       if (refSlot) { const pics = [...new Set([...(pick ? [pick] : []), ...tileAssets, ...(g.keystone ? [g.keystone] : [])])].slice(0, refSlot.max); if (pics.length) inputs[refSlot.id] = pics; }
       // the user's enhanced last frame is pinned at the last held frame: the clip carries on from a sharp picture, the held frames only give the motion
@@ -279,7 +274,8 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
     if (!editor || !pickId) return;
     const all = [...new Set([...takesOf(sh, 'clip'), pickId])];
     const out = await joinForTimeline(editor, all); const jm = new Map(all.map((id, i) => [id, out[i]!]));
-    const r = applyPicks(editor, [{ pick: jm.get(pickId), takes: takesOf(sh, 'clip').map((t) => jm.get(t) ?? t) }], { onlySwap });
+    void jm;
+    const r = applyPicks(editor, [{ pick: tlCopy(pickId) ?? pickId, takes: tlTakes(sh) }], { onlySwap });
     if (!onlySwap) notify(r.appended ? `${sh.name} is on the timeline.` : r.swapped ? `${sh.name}: the timeline clip was replaced.` : `${sh.name} is already on the timeline.`);
     else if (r.swapped) notify(`${sh.name}: the timeline clip was replaced by the new pick.`);
   };
@@ -338,7 +334,8 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
     const picked = shots.filter((s) => s.clip.pick); if (!picked.length) return notify('No clips picked yet: nothing to put on the timeline.');
     const all = [...new Set(picked.flatMap((s) => takesOf(s, 'clip')))];
     const joined = await joinForTimeline(editor, all); const jm = new Map(all.map((id, i) => [id, joined[i]!]));
-    const r = applyPicks(editor, picked.map((s) => ({ pick: jm.get(s.clip.pick!) ?? s.clip.pick, takes: takesOf(s, 'clip').map((t) => jm.get(t) ?? t) })));
+    void jm;
+    const r = applyPicks(editor, picked.map((s) => ({ pick: tlCopy(s.clip.pick!) ?? s.clip.pick, takes: tlTakes(s) })));
     notify(`Timeline: ${r.appended} added, ${r.swapped} swapped, ${picked.length - r.appended - r.swapped} unchanged`);
   };
 

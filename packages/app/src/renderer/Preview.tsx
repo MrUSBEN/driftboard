@@ -1,8 +1,8 @@
 import { hit } from './keys.ts';
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { api, assetUrl, proxyUrl, thumbUrl, getVolume, takePendingPlay, VolumeSlider, type Asset } from './shared.tsx';
-import { Icon } from './ui/Icon.tsx';
 import { Button, IconButton, Empty } from './ui/ui.tsx';
+import { FsControls, useQuality } from './viewer.tsx';
 
 const tc = (s: number) => { const m = Math.floor(s / 60), r = s - m * 60; return `${m}:${r.toFixed(2).padStart(5, '0')}`; };
 
@@ -19,6 +19,11 @@ export const Preview = forwardRef<PreviewHandle, { asset: Asset | null; notify: 
   const setFrame = (f: number) => { frameRef.current = f; setFrameState(f); };
   const [playing, setPlaying] = useState(false);
   const [showFull, setShowFull] = useState(false);
+  const q = useQuality();
+  /** Switching the quality reloads the player: carry on at the same frame. */
+  const resume = useRef<{ f: number; play: boolean } | null>(null);
+  const lastQ = useRef(q);
+  if (lastQ.current !== q) { lastQ.current = q; resume.current = { f: frameRef.current, play: playing }; }
   const [busy, setBusy] = useState(false);
   const idle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const fps = asset?.fps ?? 24;
@@ -44,7 +49,7 @@ export const Preview = forwardRef<PreviewHandle, { asset: Asset | null; notify: 
 
   useEffect(() => { setFrame(0); setPlaying(false); setShowFull(false); }, [asset?.id]);
   useEffect(() => {
-    const apply = () => { if (proxy.current) proxy.current.volume = getVolume(); };
+    const apply = () => { if (proxy.current) proxy.current.volume = getVolume(); if (aud.current) aud.current.volume = getVolume(); };
     apply(); window.addEventListener('driftboard-volume', apply); return () => window.removeEventListener('driftboard-volume', apply);
   }, [asset?.id]);
 
@@ -110,10 +115,12 @@ export const Preview = forwardRef<PreviewHandle, { asset: Asset | null; notify: 
         <IconButton size="sm" className="fsBtn" icon="fullscreen" label="Full screen (P)" onClick={fs} />
         <div className="frame" style={{ aspectRatio: ar }}>
           {isVideo ? <>
-            <video ref={proxy} src={proxyUrl(asset.id)} preload="auto" playsInline onCanPlay={ready} onLoadedMetadata={(e) => setVidDur(e.currentTarget.duration)} onEnded={() => setPlaying(false)} style={{ visibility: showFull ? 'hidden' : 'visible' }} />
+            <video ref={proxy} key={asset.id + q} src={q === 'full' ? assetUrl(asset.id) : proxyUrl(asset.id)} preload="auto" playsInline onCanPlay={ready} onLoadedMetadata={(e) => { const v = e.currentTarget; v.volume = getVolume(); setVidDur(v.duration); const r = resume.current; resume.current = null; if (r) { v.currentTime = (r.f + 0.5) / fps; if (r.play) void v.play(); } }} onEnded={() => setPlaying(false)} style={{ visibility: showFull ? 'hidden' : 'visible' }} />
             <video ref={full} src={assetUrl(asset.id)} preload="auto" muted playsInline style={{ visibility: showFull ? 'visible' : 'hidden' }} />
-          </> : isAudio ? <div className="audioPrev"><img src={thumbUrl(asset.id)} /><audio ref={aud} src={assetUrl(asset.id)} preload="auto" onCanPlay={ready} onLoadedMetadata={(e) => setADur(e.currentTarget.duration)} onTimeUpdate={(e) => setATime(e.currentTarget.currentTime)} onEnded={() => setAPlaying(false)} /></div> : <img src={assetUrl(asset.id)} />}
+          </> : isAudio ? <div className="audioPrev"><img src={thumbUrl(asset.id)} /><audio ref={aud} src={assetUrl(asset.id)} preload="auto" onCanPlay={ready} onLoadedMetadata={(e) => { e.currentTarget.volume = getVolume(); setADur(e.currentTarget.duration); }} onTimeUpdate={(e) => setATime(e.currentTarget.currentTime)} onEnded={() => setAPlaying(false)} /></div> : <img src={assetUrl(asset.id)} />}
         </div>
+        {isVideo && <FsControls playing={playing} onToggle={playing ? pause : play} value={frame} max={total - 1} step={1} onSeek={(f) => { if (playing) { proxy.current?.pause(); setPlaying(false); } seek(f); }} time={`${tc(frame / fps)} / ${tc(total / fps)}`}><IconButton kind="quiet" icon="fback" label="Previous frame (Alt+Left)" onClick={() => step(-1)} /><IconButton kind="quiet" icon="ffwd" label="Next frame (Alt+Right)" onClick={() => step(1)} /></FsControls>}
+        {isAudio && <FsControls playing={aPlaying} onToggle={toggleNow} value={aTime} max={aDur} step={0.01} onSeek={(v) => { const a = aud.current; if (a) { a.currentTime = v; setATime(v); } }} time={`${tc(aTime)} / ${tc(aDur)}`} />}
       </div>
       {isAudio && <div className="transport">
         <input className="scrub" type="range" aria-label="Position" min={0} max={Math.max(0.01, aDur)} step={0.01} value={aTime} onChange={(e) => { const a = aud.current; if (a) { a.currentTime = Number(e.target.value); setATime(a.currentTime); } }} />

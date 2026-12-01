@@ -1,6 +1,8 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import { C, api, autoAssign, imageSlots, thumbUrl, valuesOfDraft, type Draft } from './shared.tsx';
-import { resolveSize, sizeInfo, withSize } from './size.tsx';
+import { MPS, resolveSize, sizeInfo, withSize } from './size.tsx';
+import { PREP_MPS } from './sizeCalc.ts';
+import { MentionBox, resolveMentions } from './MentionBox.tsx';
 import { AddSource } from './AddSource.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { Button, Notice, Popover, Spinner, Tile } from './ui/ui.tsx';
@@ -13,46 +15,54 @@ export const ENHANCE_PROMPT = 'Make the image high resolution: restore sharp fin
 const loadPrompt = () => { try { return localStorage.getItem('driftboard.enhancePrompt') || ENHANCE_PROMPT; } catch { return ENHANCE_PROMPT; } };
 
 /**
- * The "prepare this input" button every picture input has (Generate slots, story shot inputs, Assistant attachments, Storyboard...):
- * shows the real size, upscales to a chosen size, edits with an image model, or swaps in the picture selected on the canvas.
+ * The "prepare this input" button every picture input has (Create, Story shots, Assistant attachments, Storyboard...):
+ * shows the real size, resizes to a chosen size, enhances with the edit model, or swaps in another picture.
  * The original asset is never changed: every option makes a new asset and calls onReplace with it.
  * `targetMp` (the size the generation will run at) marks inputs that are smaller than that.
  */
-export function PrepInput({ id, onReplace, selected, openDraft, targetMp }: { id: string; onReplace: (newId: string) => void; selected?: string[]; openDraft?: (d: Draft) => void; targetMp?: number }) {
+export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; onReplace: (newId: string) => void; selected?: string[]; targetMp?: number }) {
   const { assets, profiles } = useContext(C);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [busy, setBusy] = useState('');
   const [err, setErr] = useState('');
   const [form, setForm] = useState(false);
   const [prompt, setPrompt] = useState(loadPrompt);
-  const [outMp, setOutMp] = useState<number | 'same'>('same');
+  const [out, setOut] = useState<{ mp?: number; custom?: { w: number; h: number } }>({});   // empty = the same size as the input
   const [job, setJob] = useState<string | null>(null);
   const alive = useRef(true);
-  useEffect(() => () => { alive.current = false; }, []);
+  const ghost = useRef<HTMLSpanElement>(null);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const a = assets.get(id);
   if (!a || a.kind !== 'image') return null;
   const mp = a.width && a.height ? (a.width * a.height) / 1e6 : 0;
   const small = !!targetMp && mp > 0 && mp < targetMp * 0.9;
   const editor = profiles.find((p) => p.kind === 'image' && imageSlots(p).length > 0 && p.slots.some((s) => s.role === 'prompt'));
-  const ghost = useRef<HTMLSpanElement>(null);
-  /** A new picture at about `toMp` megapixels, ratio kept: upscaled (Lanczos) when bigger, scaled down when smaller. */
-  const upscale = async (toMp: number) => {
-    const down = toMp < mp;
-    setBusy(`${down ? 'Scaling down' : 'Upscaling'} to ${toMp} MP…`); setErr('');
-    const r = await api.mediaEdit(id, down ? { op: 'resize', scale: Math.sqrt(toMp / mp) } : { op: 'upscale', toMp });
+  const step = editor ? sizeInfo(editor).step : 8;
+  const ratio = a.width && a.height ? a.width / a.height : 1;
+  /** A new picture at about `toMp` megapixels (ratio kept) or at an exact size: plain resize (Lanczos). */
+  const resize = async (to: { mp?: number; w?: number; h?: number }) => {
+    const label = to.mp ? `${to.mp} MP` : `${to.w}×${to.h}`;
+    setBusy(`Resizing to ${label}…`); setErr('');
+    const k = to.mp ? Math.sqrt(to.mp / mp) : 1;
+    const r = await api.mediaEdit(id, to.mp ? (k < 1 ? { op: 'resize', scale: k } : { op: 'upscale', toMp: to.mp }) : { op: 'resize', width: to.w, height: to.h });
     setBusy('');
     if (r.ok) { setAnchor(null); onReplace(r.assetId); } else setErr(r.error);
   };
+  /** What the enhanced picture will measure. */
+  const outSize = (() => { try { return resolveSize(out.custom ? { purpose: 'custom', ...out.custom } : out.mp ? { purpose: 'match', mp: out.mp } : { purpose: 'same' }, { aspect: '16:9', mp: 1, seconds: 5 }, a, step); } catch { return null; } })();
   /** Run the image-edit model on this picture with the (editable) prompt and wait for its result, which replaces the picture. */
   const enhance = async () => {
     if (!editor) return;
     setErr(''); try { localStorage.setItem('driftboard.enhancePrompt', prompt); } catch { /* ignore */ }
-    const d: Draft = { profileId: editor.id, values: { prompt }, inputs: autoAssign(editor, [id]), title: 'Enhance picture' };
+    const text = resolveMentions(prompt, () => '<Picture 1>', () => undefined);
+    const d: Draft = { profileId: editor.id, values: { prompt: text }, inputs: autoAssign(editor, [id]), title: 'Enhance picture' };
     let values = valuesOfDraft(editor, d); delete values.__match; delete values.__size; delete values.__action;
-    const si = sizeInfo(editor);
-    if (si.ok) { try { values = withSize(values, resolveSize({ purpose: outMp === 'same' ? 'same' : 'match', mp: outMp === 'same' ? undefined : outMp }, { aspect: '16:9', mp: 1, seconds: 5 }, a, si.step)); } catch { /* the model's own size */ } }
+    // one picture in: let the model see all of it
+    const det = editor.slots.find((s) => s.type === 'enum' && s.numbers && Object.values(s.numbers).includes('long_side'));
+    if (det && det.type === 'enum') values[det.id] = Object.keys(det.numbers!).find((k) => det.numbers![k] === 'long_side');
+    if (sizeInfo(editor).ok && outSize) values = withSize(values, outSize);
     values.seed = Math.floor(Math.random() * 2 ** 31);
-    setBusy('Enhancing with the image model…');
+    setBusy('Enhancing with the edit model…');
     const r = await api.generate(editor.id, values, undefined, undefined, { ignoreWarnings: true });
     if (!r.ok) { setBusy(''); return setErr(r.error); }
     setJob(r.job.id);
@@ -62,40 +72,65 @@ export function PrepInput({ id, onReplace, selected, openDraft, targetMp }: { id
       else if (j.status === 'failed' || j.status === 'cancelled') { off(); setBusy(''); setJob(null); if (alive.current) setErr(j.error || 'The edit did not finish.'); }
     });
   };
-  const sizes = [...new Set([0.25, 0.5, 1, 2, ...(targetMp ? [Math.round(targetMp * 100) / 100] : [])])].sort((x, y) => x - y);
+  const sizes = [...new Set([...PREP_MPS, ...(targetMp && !PREP_MPS.some((x) => Math.abs(x - targetMp) / x < 0.04) ? [Math.round(targetMp * 100) / 100] : [])])].sort((x, y) => x - y);
   return (
     <span className="prep" onClick={(e) => e.stopPropagation()}>
-      <button type="button" className={`prepB${small ? ' small' : ''}`} aria-haspopup="dialog" aria-expanded={!!anchor} title={small ? `${sizeText(a)}: smaller than the ${targetMp} MP this runs at. Click to upscale or edit.` : `${sizeText(a)}. Prepare this input: upscale, edit, replace`} onClick={(e) => { setAnchor(anchor ? null : e.currentTarget); setErr(''); }}><Icon name="prep" size={10} />{small ? 'small' : 'Prepare'}</button>
-      {anchor && <Popover anchor={anchor} onClose={() => setAnchor(null)} width={320}>
+      <button type="button" className={`prepB${small ? ' small' : ''}`} aria-haspopup="dialog" aria-expanded={!!anchor} title={small ? `${sizeText(a)}: smaller than the ${targetMp} MP this runs at. Click to enhance or resize.` : `${sizeText(a)}. Prepare this input: enhance, resize, replace`} onClick={(e) => { setAnchor(anchor ? null : e.currentTarget); setErr(''); }}><Icon name="prep" size={10} />{small ? 'small' : 'Prepare'}</button>
+      {anchor && <Popover anchor={anchor} onClose={() => setAnchor(null)} width={360}>
         <div className="row" style={{ alignItems: 'flex-start' }}><Tile src={thumbUrl(id)} style={{ width: 84 }} />
           <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><h4>Prepare input</h4><span className="mono xs">{sizeText(a) || 'size unknown'}</span>
             {targetMp ? (small ? <span className="xs" style={{ color: 'var(--warn)' }}>smaller than the {targetMp} MP this runs at</span> : mp > targetMp * 1.5 ? <span className="xs faint">bigger than the {targetMp} MP this runs at (scaled when it runs; scale it down here to keep a smaller copy)</span> : <span className="xs faint">fits the {targetMp} MP this runs at</span>) : null}</div></div>
-        <span className="lbl">Resize (a new picture; the original stays)</span>
-        <div className="row wrap">{sizes.map((x) => <Button key={x} size="sm" disabled={!!busy || !(mp > 0) || Math.abs(x - mp) / mp < 0.03} title={mp > 0 && x < mp ? `Scale down to about ${x} MP` : `Upscale to about ${x} MP`} onClick={() => upscale(x)}>{x} MP{x === targetMp ? ' (target)' : ''}</Button>)}</div>
-        <span className="xs faint">Plain resize (Lanczos): more pixels but no new detail. To make it sharper, use Enhance with the edit model.</span>
-        {openDraft
-          ? <Button size="sm" icon="wand" style={{ justifyContent: 'flex-start' }} disabled={!editor} title={editor ? 'Open the image-edit form with this picture as the input. The result lands on the canvas: select it, then use Replace it with another picture.' : 'No image-edit workflow is installed'} onClick={() => { setAnchor(null); const d: Draft = { profileId: editor!.id, values: {}, inputs: autoAssign(editor!, [id]), title: 'Edit this input' }; openDraft(d); }}>Edit with the image model…</Button>
-          : <>
-            <Button size="sm" icon="wand" style={{ justifyContent: 'flex-start' }} disabled={!editor} on={form} title={editor ? 'Sharpen and add detail with the image-edit model, using the prompt below. It only enhances this one picture (no other edits or added references); the result replaces it here' : 'No image-edit workflow is installed'} onClick={() => setForm((f) => !f)}>Enhance with the edit model…</Button>
-            {form && editor && <div className="prepForm">
-              <span className="lbl">How to enhance the picture ({editor.title})</span>
-              <textarea className="ta" rows={4} value={prompt} aria-label="Edit prompt" disabled={!!busy} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => e.stopPropagation()} />
-              <div className="row wrap"><span className="xs faint">Result size</span>
-                {(['same', 0.5, 1, 2] as const).map((x) => <Button key={x} size="sm" on={outMp === x} disabled={!!busy} onClick={() => setOutMp(x)}>{x === 'same' ? 'Same as input' : `${x} MP`}</Button>)}</div>
-              <div className="row">
-                <Button size="sm" kind="primary" disabled={!!busy || !prompt.trim()} onClick={() => void enhance()}>Make the new picture</Button>
-                <Button size="sm" kind="quiet" disabled={!!busy || prompt === ENHANCE_PROMPT} onClick={() => setPrompt(ENHANCE_PROMPT)}>Back to the default prompt</Button>
-                {job && <Button size="sm" kind="quiet" onClick={() => void api.cancel(job)}>Cancel</Button>}
-              </div>
-              <span className="xs faint">The original stays. The new picture is saved in the Library and takes its place in this shot.</span>
-            </div>}
-          </>}
+        <Button size="sm" icon="wand" style={{ justifyContent: 'flex-start' }} disabled={!editor} on={form} title={editor ? 'Sharpen, add detail or change the picture with the edit model, using the prompt below. The result replaces it here' : 'No image-edit workflow is installed'} onClick={() => setForm((f) => !f)}>Enhance with the edit model…</Button>
+        {form && editor && <div className="prepForm">
+          <span className="lbl">What to do with the picture ({editor.title})</span>
+          <MentionBox live rows={4} place="form" disabled={!!busy} value={prompt} cands={[{ id, asset: id, label: 'This picture', n: 1 }]} known={{ [id]: { asset: id, label: 'This picture' } }} placeholder="Describe the change. Type @ to point at the picture." onSave={setPrompt} />
+          <SizeRow label="Result size" ratio={ratio} step={step} value={out} onChange={setOut} disabled={!!busy} />
+          {outSize && <span className="xs faint mono">{'→'} {outSize.w}×{outSize.h} · {outSize.mp.toFixed(2)} MP</span>}
+          <div className="row">
+            <Button size="sm" kind="primary" disabled={!!busy || !prompt.trim()} onClick={() => void enhance()}>Make the new picture</Button>
+            <Button size="sm" kind="quiet" disabled={!!busy || prompt === ENHANCE_PROMPT} onClick={() => setPrompt(ENHANCE_PROMPT)}>Back to the default prompt</Button>
+            {job && <Button size="sm" kind="quiet" onClick={() => void api.cancel(job)}>Cancel</Button>}
+          </div>
+          <span className="xs faint">The original stays. The new picture is saved in the Library and takes its place here.</span>
+        </div>}
+        <span className="lbl">Resize only (a new picture; the original stays)</span>
+        <div className="row wrap">{sizes.map((x) => <Button key={x} size="sm" disabled={!!busy || !(mp > 0) || Math.abs(x - mp) / mp < 0.03} title={mp > 0 && x < mp ? `Scale down to about ${x} MP` : `Upscale to about ${x} MP`} onClick={() => void resize({ mp: x })}>{x} MP{x === targetMp ? ' (target)' : ''}</Button>)}</div>
+        <CustomSize ratio={ratio} step={2} disabled={!!busy} go={(w, h) => void resize({ w, h })} />
+        <span className="xs faint">Plain resize (Lanczos): more pixels but no new detail.</span>
         <Button size="sm" icon="restore" style={{ justifyContent: 'flex-start' }} title="Use another picture instead: from the canvas, the Library or your computer" onClick={() => { setAnchor(null); setTimeout(() => ghost.current?.querySelector<HTMLButtonElement>('button')?.click(), 0); }}>Replace with another picture…</Button>
         {busy && <div className="row"><Spinner /><span className="small">{busy}</span></div>}
         {err && <Notice tone="bad">{err}</Notice>}
       </Popover>}
-      {/* the shared Add menu (selected on the canvas / select on the canvas / Library / computer), opened from the Replace button above; it lives outside the popover so closing that does not close it */}
+      {/* the shared Add menu, opened from the Replace button above; it lives outside the popover so closing that does not close it */}
       <span ref={ghost} className="prepGhost"><AddSource kinds={['image']} max={1} selected={selected ?? []} exclude={[id]} className="prepGhostB" what="Pick the picture that replaces this one." onPick={(ids) => onReplace(ids[0]!)}>Replace</AddSource></span>
     </span>
   );
+}
+
+/** Width × height boxes that keep the picture's ratio (type one, the other follows), with a button. */
+function CustomSize({ ratio, step, disabled, go }: { ratio: number; step: number; disabled?: boolean; go: (w: number, h: number) => void }) {
+  const [w, setW] = useState(0), [h, setH] = useState(0);
+  const snap = (n: number) => Math.max(step, Math.round(n / step) * step);
+  return <div className="row"><span className="xs faint">Custom</span>
+    <input className="inp mono" type="number" style={{ width: 76 }} aria-label="Width" placeholder="width" value={w || ''} onChange={(e) => { const v = Number(e.target.value); setW(v); setH(v > 0 ? snap(v / ratio) : 0); }} /><span className="dim">×</span>
+    <input className="inp mono" type="number" style={{ width: 76 }} aria-label="Height" placeholder="height" value={h || ''} onChange={(e) => { const v = Number(e.target.value); setH(v); setW(v > 0 ? snap(v * ratio) : 0); }} />
+    <Button size="sm" disabled={disabled || !(w > 15 && h > 15 && w <= 8192 && h <= 8192)} onClick={() => go(snap(w), snap(h))}>Resize</Button></div>;
+}
+
+/** The size of a result made from one picture: the same, a quick MP pick, any MP, or an exact width × height. */
+export function SizeRow({ label, ratio, step, value, onChange, disabled }: { label: string; ratio: number; step: number; value: { mp?: number; custom?: { w: number; h: number } }; onChange: (v: { mp?: number; custom?: { w: number; h: number } }) => void; disabled?: boolean }) {
+  const snap = (n: number) => Math.max(step, Math.round(n / step) * step);
+  const mode = value.custom ? 'custom' : value.mp ? String(value.mp) : 'same';
+  return <div className="row wrap" style={{ gap: 6 }}><span className="lbl">{label}</span>
+    <select className="selc" style={{ width: 'auto' }} aria-label={label} disabled={disabled} value={MPS.includes(value.mp ?? 0) || mode === 'same' || mode === 'custom' ? mode : 'x'} onChange={(e) => { const v = e.target.value; onChange(v === 'same' ? {} : v === 'custom' ? { custom: { w: snap(Math.sqrt(1e6 * ratio)), h: snap(Math.sqrt(1e6 / ratio)) } } : v === 'x' ? value : { mp: Number(v) }); }}>
+      <option value="same">Same as the input</option>
+      {value.mp && !MPS.includes(value.mp) ? <option value="x">{value.mp} MP</option> : null}
+      {MPS.map((m) => <option key={m} value={m}>{m} MP</option>)}
+      <option value="custom">Exact size…</option>
+    </select>
+    {value.custom ? <>
+      <input className="inp mono" type="number" style={{ width: 76 }} aria-label="Width" disabled={disabled} step={step} value={value.custom.w} onChange={(e) => { const w = Number(e.target.value); onChange({ custom: { w, h: w > 0 ? snap(w / ratio) : value.custom!.h } }); }} /><span className="dim">×</span>
+      <input className="inp mono" type="number" style={{ width: 76 }} aria-label="Height" disabled={disabled} step={step} value={value.custom.h} onChange={(e) => onChange({ custom: { w: value.custom!.w, h: Number(e.target.value) } })} /></>
+      : <input className="inp mono" type="number" min={0.1} max={16} step={0.1} style={{ width: 64 }} aria-label="Megapixels" title="Any MP" placeholder="MP" disabled={disabled} value={value.mp ?? ''} onChange={(e) => { const v = Number(e.target.value); onChange(v > 0 ? { mp: v } : {}); }} />}
+  </div>;
 }

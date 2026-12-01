@@ -3,11 +3,11 @@ import { hit, combo, bindOf } from './keys.ts';
 import { startCanvasPick } from './AddSource.tsx';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
-  actions as A, edit, getState, rippleDelete, rippleAfter, setSpeed, replaceClip, snapPoints, buildRenderPlan, timelineEnd,
+  actions as A, edit, getState, rippleDelete, rippleAfter, setSpeed, replaceClip, swapSource, snapPoints, buildRenderPlan, timelineEnd,
   selectOrderedTracks, selectClips, selectCurrentTime, selectIsPlaying, selectSelectedClipIds, selectSnapEnabled, selectClipMaxDuration, selectActiveTimeline,
   type TimelineClip,
 } from '@driftboard/editor';
-import { C, api, thumbUrl, VolumeSlider, profilesWithRoles, slotWithRole, sourcePictures } from './shared.tsx';
+import { C, api, thumbUrl, VolumeSlider, heldFrames, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, trimmedCopies } from './shared.tsx';
 import { useEditorState, useStore, joinForTimeline, syncEditorAssets } from './editorBridge.tsx';
 import { openContinuity } from './Continuity.tsx';
 import { confirmUser } from './Ask.tsx';
@@ -15,9 +15,11 @@ import { ContextMenu, ParamDialog, type Field, type MenuItem } from './CanvasMen
 import { registerUndo, undoChanged } from './undoRouter.ts';
 import { RegenerateDialog, jobOfAsset } from './Regenerate.tsx';
 import type { Draft, JobView } from './shared.tsx';
+import type { ExportRec } from '../main/api.ts';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Field as FieldBox, IconButton, Menu, Notice, Popover, Progress, Spinner, type MenuItem as UiMenuItem } from './ui/ui.tsx';
+import { Button, Field as FieldBox, IconButton, Menu, Notice, Popover, Progress, Seg, Spinner, type MenuItem as UiMenuItem } from './ui/ui.tsx';
 import { assetName } from './Canvas.tsx';
+import { showOnCanvas } from './MediaPeek.tsx';
 
 const ROW = 46, LABEL = 76;
 /** Chain on a clip: closed = linked to its audio/video, broken = on its own. */
@@ -43,7 +45,7 @@ function LinkIcon({ on }: { on: boolean }) {
     : <svg className="linkIcon" viewBox="0 0 16 16" width="14" height="14"><title>Not linked: this clip moves on its own (right-click to link)</title><rect x="0.8" y="5.5" width="5.6" height="5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><rect x="9.6" y="5.5" width="5.6" height="5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M7 3.5 L9 12.5" stroke="currentColor" strokeWidth="1.4" /></svg>;
 }
 const XQ = { draft: { label: 'Draft (small, fast)', crf: 28, preset: 'veryfast' }, standard: { label: 'Standard', crf: 23, preset: 'medium' }, high: { label: 'High', crf: 18, preset: 'medium' }, master: { label: 'Master (largest, slow)', crf: 14, preset: 'slow' } } as const;
-const XDEF = { quality: 'high' as const, res: 'timeline', fps: 'timeline', audio: 192, name: '', ask: false };
+const XDEF = { what: 'film' as 'film' | 'clips', clipSound: false, sounds: true, quality: 'high' as const, res: 'timeline', fps: 'timeline', audio: 192, name: '', ask: false };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 
@@ -76,6 +78,10 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   const snap = selectSnapEnabled(state);
   const end = timelineEnd(state);
   const width = Math.max((end + 20) * pps, 800);
+  /** Where the new part of a clip made with held frames starts (and, for a bridge, ends): source seconds. Drawn on the clip, snapped to, never cut by itself. */
+  const marksOf = useMemo(() => { const m = new Map<string, number[]>(); for (const id of new Set(clips.map((c) => c.assetId).filter((x): x is string => !!x))) { const h = heldFrames(id, jobs), a = assets.get(id), fps = a?.fps ?? 24; if (!h.start && !h.end) continue; const total = Math.round(((a?.duration_ms ?? 0) / 1000) * fps); m.set(id, [...(h.start ? [h.start / fps] : []), ...(h.end ? [(total - h.end) / fps] : [])]); } return m; }, [clips, jobs, assets]);
+  /** A clip's marks as timeline times, only those inside what is shown of it. */
+  const marksAt = (c: TimelineClip) => (c.assetId && !c.reversed ? marksOf.get(c.assetId) ?? [] : []).map((s) => c.startTime + (s - c.trimStart) / (c.speed || 1)).filter((x) => x > c.startTime + 0.01 && x < c.startTime + c.duration - 0.01);
   const rowOf = useMemo(() => new Map(tracks.map((e) => [e.realIndex, e.displayRow])), [tracks]);
 
   useEffect(() => registerUndo('timeline', {
@@ -122,12 +128,12 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
     const dur = p.slots.find((x) => x.role === 'duration') as { id: string; min?: number; max?: number } | undefined;
     const values: Record<string, unknown> = {};
     if (gap > 0.05 && dur) values[dur.id] = Math.min(dur.max ?? 15, Math.max(dur.min ?? 1, Math.round(gap * 10) / 10));
-    const place = gap > 0.05 && a.trackIndex === b.trackIndex ? { start: a.startTime + a.duration, gap, track: a.trackIndex } : undefined;
+    const place = gap > 0.05 && a.trackIndex === b.trackIndex ? { start: a.startTime + a.duration, gap, track: a.trackIndex, center: true } : undefined;
     setMsg('Bridge: taking the two frames…');
     const r1 = await api.frameExtract(a.assetId!, whichA, origin); if (!r1.ok) return setMsg(r1.error);
     const r2 = await api.frameExtract(b.assetId!, whichB, origin); if (!r2.ok) return setMsg(r2.error);
     setMsg(place ? `Gap on the timeline: ${gap.toFixed(2)} s. The result is placed in it when it is done.` : gap > 0.05 ? `Gap: ${gap.toFixed(2)} s (the clips are on different tracks, so the result is not placed automatically).` : 'The two clips touch: there is no gap to fill.');
-    openDraft({ profileId: p.id, values, place, inputs: { [slotWithRole(p, 'first_frame')!.id]: [r1.assetId], [slotWithRole(p, 'last_frame')!.id]: [r2.assetId] }, origin, title: 'Bridge', kind: 'bridge' });
+    openDraft({ profileId: p.id, values: { ...settingsFrom(a.assetId!, jobs, p, assets), ...values }, place, inputs: { [slotWithRole(p, 'first_frame')!.id]: [r1.assetId], [slotWithRole(p, 'last_frame')!.id]: [r2.assetId] }, origin, title: 'Bridge', kind: 'bridge' });
   };
   /** Bridge with held frames: the end of the first clip and the start of the second anchor both ends of the new clip (only where the clips are not trimmed at the join). */
   const bridgeHeld = async (a: TimelineClip, b: TimelineClip) => {
@@ -135,57 +141,58 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
     if (!p) return setMsg('No video profile takes held frames.');
     const aa = assets.get(a.assetId!); const durA = (aa?.duration_ms ?? 0) / 1000;
     const endA = a.trimStart + a.duration * (a.speed || 1);
-    if (!(durA && endA >= durA - 0.05) || b.trimStart > 0.05) return setMsg('Held frames need the clips to be whole at the join (not trimmed there). Use the first/last-frame bridge instead, or restore the trim.');
+    const atA = durA && endA < durA - 0.05 ? Math.round(endA * (aa?.fps ?? 24)) : undefined, atB = b.trimStart > 0.05 ? Math.round(b.trimStart * (assets.get(b.assetId!)?.fps ?? 24)) : undefined;   // where the timeline cuts them
     const origin = board.items.find((i) => i.kind === 'asset' && i.ref === a.assetId)?.id;
     const gap = Math.round((b.startTime - (a.startTime + a.duration)) * 100) / 100;
     const dur = p.slots.find((x) => x.role === 'duration') as { id: string; min?: number; max?: number } | undefined;
     const values: Record<string, unknown> = {};
     if (gap > 0.05 && dur) values[dur.id] = Math.min(dur.max ?? 15, Math.max(dur.min ?? 1, Math.round(gap * 10) / 10));
-    const place = gap > 0.05 && a.trackIndex === b.trackIndex ? { start: a.startTime + a.duration, gap, track: a.trackIndex } : undefined;
+    const place = gap > 0.05 && a.trackIndex === b.trackIndex ? { start: a.startTime + a.duration, gap, track: a.trackIndex, center: true } : undefined;
     setMsg('Bridge: preparing the held frames…');
-    const g = await api.guideClip(a.assetId!, { side: 'tail', frames: 22, matchColor: true }); if (!g.ok) return setMsg(g.error);
-    const e = await api.guideClip(b.assetId!, { side: 'head', frames: 22, matchColor: true }); if (!e.ok) return setMsg(e.error);
+    const g = await api.guideClip(a.assetId!, { side: 'tail', frames: 22, at: atA }); if (!g.ok) return setMsg(g.error);
+    const e = await api.guideClip(b.assetId!, { side: 'head', frames: 22, at: atB }); if (!e.ok) return setMsg(e.error);
+    Object.assign(values, { ...settingsFrom(a.assetId!, jobs, p, assets), ...values });
     values.guide_start_frames = g.frames; values.guide_end_frames = e.frames;
     const inputs: Record<string, string[]> = { [p.slots.find((s) => s.role === 'guide_start')!.id]: [g.assetId], [p.slots.find((s) => s.role === 'guide_end')!.id]: [e.assetId] };
     const refSlot = p.slots.find((s) => s.type === 'image_list'); if (refSlot) { const pics = [...new Set([...sourcePictures([a.assetId!, b.assetId!], jobs, assets), ...(g.keystone ? [g.keystone] : [])])].slice(0, (refSlot as { max?: number }).max ?? 9); if (pics.length) inputs[refSlot.id] = pics; }
-    setMsg(place ? `Gap on the timeline: ${gap.toFixed(2)} s. The result is placed in it when it is done.` : 'Bridge ready in the Generate tab.');
-    openDraft({ profileId: p.id, values, place, inputs, origin, title: 'Bridge (held frames)', kind: 'bridge' });
+    setMsg(place ? `Gap on the timeline: ${gap.toFixed(2)} s. The result is placed over it, whole, when it is done.` : 'Bridge ready in Create.');
+    openDraft({ profileId: p.id, values, place, inputs, seam: { clip: a.assetId!, at: atA }, origin, title: 'Bridge (held frames)', kind: 'bridge' });
   };
   /** Continue a timeline clip: a new clip that carries on from its end, placed right after it when that space is free. held = the last 22 frames anchor the start, otherwise just the last frame. */
   const continueClip = async (c: TimelineClip, held: boolean) => {
     const a = assets.get(c.assetId!); const durA = (a?.duration_ms ?? 0) / 1000;
     const endSrc = c.trimStart + c.duration * (c.speed || 1);
-    if (held && !(durA && endSrc >= durA - 0.05)) return setMsg('Held frames come from the end of the clip, which is trimmed here. Restore the trim, or use "Continue from last frame only".');
+    const at = durA && endSrc < durA - 0.05 ? Math.round(endSrc * (a?.fps ?? 24)) : undefined;   // a trimmed clip is continued from where the timeline cuts it
     const origin = board.items.find((i) => i.kind === 'asset' && i.ref === c.assetId)?.id;
     const end = c.startTime + c.duration;
     const next = clips.filter((x) => x.trackIndex === c.trackIndex && x.startTime >= end - 0.01 && x.id !== c.id && x.type === c.type).sort((x, y) => x.startTime - y.startTime)[0];
-    const free = next ? Math.round((next.startTime - end) * 100) / 100 : 5;
-    const place = free >= 1 ? { start: end, gap: free, track: c.trackIndex } : undefined;
+    const free = next ? Math.round((next.startTime - end) * 100) / 100 : 1e6;   // nothing after it: all the room there is
+    const place = { start: end, gap: free, track: c.trackIndex };
     const p = held ? profiles.find((x) => x.kind === 'video' && x.slots.some((s) => s.role === 'guide_start')) : profilesWithRoles(profiles.filter((x) => x.kind === 'video'), ['first_frame'])[0];
     if (!p) return setMsg(held ? 'No video profile takes held frames.' : 'No video profile has a first-frame slot.');
     const dur = p.slots.find((x) => x.role === 'duration') as { id: string; min?: number; max?: number } | undefined;
-    const values: Record<string, unknown> = {};
-    if (dur) values[dur.id] = Math.min(dur.max ?? 15, Math.max(dur.min ?? 1, Math.min(5, free >= 1 ? free : 5)));
+    const values: Record<string, unknown> = settingsFrom(c.assetId!, jobs, p, assets);
+    if (dur && next && free >= 1) values[dur.id] = Math.min(dur.max ?? 15, Math.max(dur.min ?? 1, free));   // fill a gap that is there; otherwise the form's own length
     setMsg(held ? 'Continue: preparing the held frames…' : 'Continue: taking the last frame…');
     const inputs: Record<string, string[]> = {};
     if (held) {
-      const g = await api.guideClip(c.assetId!, { side: 'tail', frames: 22, matchColor: true }); if (!g.ok) return setMsg(g.error);
+      const g = await api.guideClip(c.assetId!, { side: 'tail', frames: 22, at }); if (!g.ok) return setMsg(g.error);
       inputs[p.slots.find((s) => s.role === 'guide_start')!.id] = [g.assetId]; values.guide_start_frames = g.frames;
       const refSlot = p.slots.find((s) => s.type === 'image_list'); if (refSlot) { const pics = [...new Set([...sourcePictures([c.assetId!], jobs, assets), ...(g.keystone ? [g.keystone] : [])])].slice(0, (refSlot as { max?: number }).max ?? 9); if (pics.length) inputs[refSlot.id] = pics; }
     } else {
-      const r = await api.frameExtract(c.assetId!, 'last', origin); if (!r.ok) return setMsg(r.error);
+      const r = await api.frameExtract(c.assetId!, at !== undefined ? { frame: Math.max(0, at - 1) } : 'last', origin); if (!r.ok) return setMsg(r.error);
       inputs[slotWithRole(p, 'first_frame')!.id] = [r.assetId];
     }
-    setMsg(place ? `The result is placed after the clip (${free.toFixed(1)} s free) when it is done.` : 'No free space after the clip: the result lands on the canvas.');
-    openDraft({ profileId: p.id, values, place, inputs, origin, title: held ? 'Continue (held frames)' : 'Continue', kind: 'continue' });
+    setMsg('The result goes after this clip when it is done, whole (on the track above when the space is too short).');
+    openDraft({ profileId: p.id, values, place, inputs, ...(held ? { seam: { clip: c.assetId!, at } } : {}), origin, title: held ? 'Continue (held frames)' : 'Continue', kind: 'continue' });
   };
   const setTime = (time: number) => store.getState().setStateWithoutHistory((s) => A.setCurrentTime(s, Math.max(0, time)));
   const group = (c: TimelineClip) => [c.id, ...(c.linkedClipIds ?? [])];
   const selectedGroup = () => { const ids = new Set<string>(); for (const c of clips) if (selected.has(c.id)) for (const i of group(c)) ids.add(i); return [...ids]; };
 
-  const snapTo = (time: number, exclude: Set<string>) => {
+  const snapTo = (time: number, exclude: Set<string>, own: number[] = []) => {
     if (!snap) return time;
-    const pts = snapPoints(getState(store), exclude, t), tol = 14 / pps;
+    const pts = [...snapPoints(getState(store), exclude, t), ...clips.filter((c) => !exclude.has(c.id)).flatMap(marksAt), ...own], tol = 14 / pps;
     let best = time, bd = tol;
     for (const p of pts) { const d = Math.abs(p - time); if (d < bd) { bd = d; best = p; } }
     return best;
@@ -229,12 +236,12 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       setDrag({ ...drag, dt, row });
     } else if (drag.kind === 'start') {
       const lim = lead.startTime + lead.duration - 0.1;
-      dt = clamp(snapTo(lead.startTime + dt, ex) - lead.startTime, -lead.trimStart / (lead.speed || 1), lim - lead.startTime);
+      dt = clamp(snapTo(lead.startTime + dt, ex, marksAt(lead)) - lead.startTime, -lead.trimStart / (lead.speed || 1), lim - lead.startTime);
       dt = Math.max(dt, -lead.startTime);
       setDrag({ ...drag, dt });
     } else {
       const max = selectClipMaxDuration(getState(store), lead);
-      dt = clamp(snapTo(lead.startTime + lead.duration + dt, ex) - (lead.startTime + lead.duration), 0.1 - lead.duration, max - lead.duration);
+      dt = clamp(snapTo(lead.startTime + lead.duration + dt, ex, marksAt(lead)) - (lead.startTime + lead.duration), 0.1 - lead.duration, max - lead.duration);
       setDrag({ ...drag, dt });
     }
   };
@@ -313,6 +320,21 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   };
 
   /* ---------- right-click menu: what can be done to the selected clips ---------- */
+  const copies = useMemo(() => trimmedCopies(jobs), [jobs]);
+  /** Cut each clip (and its sound) at its marks; the clips after it follow when Ripple is on. One undo step. */
+  const trimToMarks = (list: TimelineClip[]) => edit(store, (s0) => {
+    let s = s0;
+    for (const c0 of [...list].sort((a, b) => a.startTime - b.startTime)) {
+      const c = selectClips(s).find((x) => x.id === c0.id); if (!c?.assetId) continue;
+      const h = heldFrames(c.assetId, jobs), fps = assets.get(c.assetId)?.fps ?? 24, sp = c.speed || 1, ids = [c.id, ...(c.linkedClipIds ?? [])];
+      const total = (assets.get(c.assetId)?.duration_ms ?? 0) / 1000;
+      const cutS = h.start ? Math.max(0, h.start / fps - c.trimStart) / sp : 0, endSrc = h.end ? total - h.end / fps : Infinity, cutE = Math.max(0, c.trimStart + c.duration * sp - endSrc) / sp;
+      const oldEnd = c.startTime + c.duration, oldStart = c.startTime;
+      for (const id of ids) { if (cutS > 0.001) s = A.resizeClip(s, { clipId: id, edge: 'start', deltaTime: cutS }); if (cutE > 0.001) s = A.resizeClip(s, { clipId: id, edge: 'end', deltaTime: -cutE }); }
+      if (ripple) { if (cutS > 0.001) s = A.moveClips(s, { clipIds: ids, deltaTime: oldStart - selectClips(s).find((x) => x.id === c.id)!.startTime }); const now = selectClips(s).find((x) => x.id === c.id)!; s = rippleAfter(s, ids, oldEnd, now.startTime + now.duration - oldEnd); }
+    }
+    return s;
+  });
   const openMenu = (e: React.MouseEvent, c?: TimelineClip) => {
     e.preventDefault(); e.stopPropagation(); onFocus();
     if (c && !selected.has(c.id)) store.getState().setStateWithoutHistory((x) => A.selectClipsById(x, e.altKey ? [c.id] : group(c), { mode: 'replace' }));
@@ -335,6 +357,8 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       { label: 'Delete', icon: 'trash', hint: bindOf('timeline.delete'), onClick: () => edit(store, (x) => A.deleteClips(x, gids)) },
       { label: 'Ripple delete (close the gap)', icon: 'ripple', hint: bindOf('timeline.rippleDelete'), onClick: () => rippleDelete(store, gids) },
       { label: 'Duplicate', icon: 'copy', onClick: () => edit(store, (x) => A.duplicateClips(x, gids)) },
+      ...(vids.some((c) => marksAt(c).length) ? [{ label: 'Trim to the marks', icon: 'trim' as const, title: 'Cuts off the frames that repeat the neighbouring clip (held frames), in one step. You can drag the edge back any time.', onClick: () => trimToMarks(vids.filter((c) => marksAt(c).length)) }] : []),
+      ...(() => { const back = vids.filter((c) => c.assetId && copies.get(c.assetId)); return back.length ? [{ label: 'Put the full clip back', icon: 'restore' as const, title: 'This is a trimmed copy an earlier version made. The whole generated clip takes its place; a mark shows where the repeated part ends.', onClick: () => void (async () => { await syncEditorAssets(store); for (const c of back) replaceClip(store, c.id, copies.get(c.assetId!)!, true); })() }] : []; })(),
       { header: 'Link and sound' },
     ];
     if (linked) items.push({ icon: 'unlink', label: 'Unlink audio and video', title: 'Then each can be selected, moved and deleted on its own', onClick: () => run((x, id) => A.unlinkClipGroup(x, id), sel.map((c) => c.id)) });
@@ -364,6 +388,8 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       setMsg(n ? `Sent ${n} cut${n === 1 ? '' : 's'} to the canvas` : 'Nothing to send.');
     };
     items.push({ header: 'To the canvas' });
+    const srcIds = [...new Set(sel.map((c) => c.assetId).filter((x): x is string => !!x))];
+    if (srcIds.length) items.push({ icon: 'pin', label: 'Show on canvas', title: 'Goes to this clip on the canvas (put there when it is not)', onClick: () => showOnCanvas(srcIds[0]!) }, { icon: 'ext', label: 'Show in Explorer', onClick: () => void api.assetReveal(srcIds[0]!) });
     if (vids.some((c) => c.type !== 'audio' && c.assetId)) {
       items.push({ icon: 'grab', label: 'Send the cut to the canvas', title: 'Saves the part of the clip that plays here (trim and speed applied) as a new clip on the canvas, with its sound', onClick: () => void toCanvas('both', 'video') });
       items.push({ icon: 'image', label: 'Send the picture only', title: 'The same cut without sound', onClick: () => void toCanvas('video', 'video') });
@@ -406,9 +432,9 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
     items.push({ icon: 'chart', label: 'Check continuity of the whole timeline…', title: 'Measures every video clip and join in playing order, lists what looks irregular and offers a fix for each', onClick: () => {
       const clips = selectClips(getState(store)).filter((c) => c.type === 'video' && c.assetId).sort((x, y) => x.startTime - y.startTime);
       if (!clips.length) return notify('No video clips on the timeline.');
-      openContinuity({ title: `Continuity of the timeline (${clips.length} clips)`, items: clips.map((c) => ({ assetId: c.assetId!, clipId: c.id })),
-        // ripple: a remade bridge is shorter (its repeated end is gone), so later clips move up instead of leaving a gap; same-length fixes move nothing
-        replace: async (clipId, assetId) => { await syncEditorAssets(store); return replaceClip(store, clipId, assetId, true); },
+      openContinuity({ title: `Continuity of the timeline (${clips.length} clips)`, items: clips.map((c) => ({ assetId: c.assetId!, clipId: c.id, start: c.trimStart, end: c.trimStart + c.duration * (c.speed || 1) })),
+        // the fixed copy has the same length: place, trims and links of the clip stay
+        replace: async (clipId, assetId) => { await syncEditorAssets(store); return swapSource(store, clipId, assetId) ? clipId : false; },
         dissolve: (l, r) => edit(store, (x) => A.addCrossDissolve(x, l, r)),
         setAudio: (clipId, prevId, deltaDb) => {
           // louder clip: lower it; quieter clip: raise it if its level has room, otherwise lower the clip before it
@@ -464,7 +490,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   });
 
   /* ---- export: options are remembered; the file goes straight into the project's exports folder unless "ask where" is on ---- */
-  type XSet = { quality: keyof typeof XQ; res: string; fps: string; audio: number; name: string; ask: boolean };
+  type XSet = { what: 'film' | 'clips'; clipSound: boolean; sounds: boolean; quality: keyof typeof XQ; res: string; fps: string; audio: number; name: string; ask: boolean };
   const [xs, setXs] = useState<XSet>(() => { try { return { ...XDEF, ...JSON.parse(localStorage.getItem('driftboard.export') ?? '{}') } as XSet; } catch { return XDEF; } });
   const setX = (p: Partial<XSet>) => setXs((c) => { const n = { ...c, ...p }; try { localStorage.setItem('driftboard.export', JSON.stringify(n)); } catch { /* ignore */ } return n; });
   const [xOpen, setXOpen] = useState(() => takeExportRequest());
@@ -488,7 +514,19 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       if (r.ok) setLast(r.path);
     } catch (e) { setExporting(null); setMsg((e as Error).message); }
   };
+  const doBundle = async () => {
+    setMsg(''); setXOpen(false); setExporting(0);
+    const s = getState(store); const vis = selectClips(s).filter((c) => c.assetId && c.type !== 'audio' && c.type !== 'text').sort((a, b) => a.startTime - b.startTime || a.trackIndex - b.trackIndex);
+    const snd = selectClips(s).filter((c) => c.assetId && c.type === 'audio' && assets.get(c.assetId)?.kind === 'audio').sort((a, b) => a.startTime - b.startTime);
+    const nm = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta, takeOf.get(id)?.shot.name) : 'clip'; };
+    const off = api.onExportProgress((f) => setExporting(f));
+    const r = await api.exportBundle({ clips: vis.map((c) => ({ assetId: c.assetId!, name: nm(c.assetId!) })), sounds: xs.sounds ? snd.map((c) => ({ assetId: c.assetId!, name: nm(c.assetId!) })) : [], clipSound: xs.clipSound, name: xs.name || undefined, ask: xs.ask });
+    off(); setExporting(null);
+    if (r.ok) { setMsg(`Exported ${r.count} file${r.count === 1 ? '' : 's'} to ${r.path}`); setLast(r.path); } else if (!r.cancelled) setMsg(`Export failed: ${r.error}`);
+  };
   const [last, setLast] = useState('');
+  useEffect(() => { const pick = (l: ExportRec[]) => setLast(l.find((x) => x.status === 'done' && !x.missing)?.path ?? ''); void api.exportsList().then(pick).catch(() => {}); return api.onExports(pick); }, []);
+  const showExport = () => void (last ? api.reveal(last) : api.exportsDir().then((d) => api.reveal(d)));
 
   const ticks = useMemo(() => { const step = pps >= 80 ? 1 : pps >= 30 ? 5 : pps >= 12 ? 10 : 30; return Array.from({ length: Math.ceil(width / pps / step) + 1 }, (_, i) => i * step); }, [pps, width]);
   const canUndo = state.history.undoStack.length > 0, canRedo = state.history.redoStack.length > 0;
@@ -498,7 +536,8 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   const scrub = (e: React.PointerEvent) => {
     onFocus();
     const el = scroller.current!; const rect = el.getBoundingClientRect();
-    const at = (x: number) => setTime((x - rect.left + el.scrollLeft - LABEL) / pps);
+    const marks = snap ? clips.flatMap(marksAt) : [];
+    const at = (x: number) => { const tm = (x - rect.left + el.scrollLeft - LABEL) / pps; const m = marks.find((k) => Math.abs(k - tm) * pps < 7); setTime(m ?? tm); };
     at(e.clientX); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     const mv = (ev: PointerEvent) => at(ev.clientX), up = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); };
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
@@ -557,11 +596,18 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
         {exporting === null
           ? <button ref={xBtn} type="button" className="btn sm pri" aria-haspopup="dialog" aria-expanded={xOpen} onClick={() => setXOpen(!xOpen)}><Icon name="export" size="s" /><span className="t2">Export…</span></button>
           : <span className="row exportRun"><Spinner /><span className="mono xs">Exporting {Math.round(exporting * 100)}%</span><Progress value={exporting} label="Export" style={{ width: 70 }} /><Button size="sm" onClick={() => void api.exportCancel()}>Cancel</Button></span>}
+        <IconButton size="sm" icon="folder" label={last ? 'Show the last export in Explorer' : 'Open the exports folder in Explorer'} onClick={showExport} />
         <IconButton size="sm" icon="chev" label="Hide the timeline" onClick={onCollapse} />
       </div>
       {xOpen && basePlan && xBtn.current && (() => { const fz = finalSize(basePlan); return (
-        <Popover anchor={xBtn.current} align="end" onClose={() => setXOpen(false)} title="Export the film" width={360} style={{ top: Math.max(60, xBtn.current.getBoundingClientRect().top - 470) }}>
+        <Popover anchor={xBtn.current} align="end" onClose={() => setXOpen(false)} title="Export" width={360} style={{ top: Math.max(60, xBtn.current.getBoundingClientRect().top - 470) }}>
+          <Seg label="What to export" value={xs.what} onChange={(v) => setX({ what: v })} options={[{ value: 'film', label: 'The film (MP4)', icon: 'film' }, { value: 'clips', label: 'All clips (zip)', icon: 'folder' }]} />
           <FieldBox label="File name"><input className="inp" value={xs.name} placeholder={tl?.name && tl.name !== 'Main' ? tl.name : "(the project's name)"} onChange={(e) => setX({ name: e.target.value })} /></FieldBox>
+          {xs.what === 'clips' ? <>
+            <span className="small">Every clip as its whole original file (no trims, no effects), numbered in timeline order: <span className="mono">01_name.mp4</span>, <span className="mono">02_name.mp4</span>…</span>
+            <label className="check"><input type="checkbox" checked={xs.sounds} onChange={(e) => setX({ sounds: e.target.checked })} />Sound files of the timeline too (music, voices)</label>
+            <label className="check"><input type="checkbox" checked={xs.clipSound} onChange={(e) => setX({ clipSound: e.target.checked })} />Each clip's own sound as a separate WAV too</label>
+          </> : <>
           <div className="row" style={{ alignItems: 'flex-end' }}>
             <FieldBox label="Quality" style={{ flex: 1 }}><select className="selc" value={xs.quality} onChange={(e) => setX({ quality: e.target.value as XSet['quality'] })}>{Object.entries(XQ).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></FieldBox>
             <FieldBox label="Resolution" style={{ flex: 1 }}><select className="selc" value={xs.res} onChange={(e) => setX({ res: e.target.value })}><option value="timeline">As the timeline ({basePlan.width}×{basePlan.height})</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K (2160p)</option></select></FieldBox>
@@ -572,10 +618,11 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
           </div>
           <div className="mono xs" style={{ color: 'var(--text)' }}>→ {fz.w}×{fz.h} · {xs.fps === 'timeline' ? basePlan.fps : xs.fps} fps · H.264 + AAC (MP4) · {fmt(basePlan.duration)}</div>
           {fz.h > basePlan.height && <Notice tone="warn">That is larger than the timeline's own size: clips are scaled up, not sharper.</Notice>}
+          </>}
           <label className="check"><input type="checkbox" checked={xs.ask} onChange={(e) => setX({ ask: e.target.checked })} />Ask where to save each time</label>
           {!xs.ask && <span className="xs faint">Saved in <span className="mono pathText">{xDir}</span>, never over an earlier export. <button type="button" className="linkBtn" onClick={() => void api.reveal(xDir)}>Open folder</button></span>}
           {!clips.length && <Notice>Add clips to the timeline first.</Notice>}
-          <div className="row"><span className="sp" /><Button kind="quiet" onClick={() => setXOpen(false)}>Close</Button><Button kind="primary" icon="export" disabled={!clips.length} onClick={() => void doExport()}>Export</Button></div>
+          <div className="row"><span className="sp" /><Button kind="quiet" onClick={() => setXOpen(false)}>Close</Button><Button kind="primary" icon="export" disabled={!clips.length} onClick={() => void (xs.what === 'clips' ? doBundle() : doExport())}>Export</Button></div>
         </Popover>); })()}
       {msg && <div className="tlMsg row"><Icon name={msg.startsWith('Export failed') ? 'warn' : 'info'} size="s" /><span className="small" style={{ flex: 1 }}>{msg}</span>{last && msg.startsWith('Exported') && <Button size="sm" kind="quiet" onClick={() => void api.reveal(last)}>Show in folder</Button>}<IconButton size="sm" icon="x" label="Dismiss" onClick={() => setMsg('')} /></div>}
       <div className="tlScroll" ref={scroller}>
@@ -603,6 +650,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
                       onPointerDown={(e) => { if (e.button === 0) startDrag(e, c, 'move'); else e.stopPropagation(); }} onContextMenu={(e) => openMenu(e, c)} onPointerMove={(e) => onMove(e, c)} onPointerUp={() => onUp(c)}>
                       {c.transitionIn?.type === 'dissolve' && <span className="dissolve in" style={{ width: Math.max(6, c.transitionIn.duration * pps) }} title={`Dissolve in (${c.transitionIn.duration.toFixed(1)} s)`} />}
                       {c.transitionOut?.type === 'dissolve' && <span className="dissolve out" style={{ width: Math.max(6, c.transitionOut.duration * pps) }} title={`Dissolve out (${c.transitionOut.duration.toFixed(1)} s)`} />}
+                      {c.type !== 'audio' && marksAt(c).map((m, k) => <span key={k} className="heldMark" style={{ left: (m - c.startTime) * pps }} title="The new part starts here: what lies on the other side repeats the neighbouring clip (held frames). Edges and the playhead snap to it; right-click › Trim to the marks." />)}
                       <div className="handle l" onPointerDown={(e) => startDrag(e, c, 'start')} onPointerMove={(e) => onMove(e, c)} onPointerUp={() => onUp(c)} />
                       <span className="clipLabel">{c.type === 'audio' && <Icon name="sound" size={11} />}{clipName(c, asset)}</span>
                       <span className="fx">

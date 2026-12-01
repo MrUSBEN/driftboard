@@ -1,6 +1,7 @@
 /* A prompt box where typing @ opens a list of the shot's pictures, and the pick becomes a small chip with its thumbnail.
    The chip is tied to the picture, not its name: it is stored as @[inputId] and turned into "Picture N" when the step runs. */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { thumbUrl } from './shared.tsx';
 import { Icon } from './ui/Icon.tsx';
 
@@ -36,8 +37,9 @@ function paint(el: HTMLElement, value: string, known: Record<string, { asset: st
   if (at < value.length) el.appendChild(document.createTextNode(value.slice(at)));
 }
 
-export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known }: {
-  value: string; onSave: (v: string) => void; placeholder: string; rows?: number; cands: Cand[]; known: Record<string, { asset: string; label: string }>;
+/** `live`: every keystroke is saved (Create); otherwise on leaving the box. `place`: what the list calls the things already there. */
+export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known, live, place = 'shot', disabled }: {
+  value: string; onSave: (v: string) => void; placeholder: string; rows?: number; cands: Cand[]; known: Record<string, { asset: string; label: string }>; live?: boolean; place?: 'shot' | 'form' | 'message'; disabled?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const last = useRef(value);
@@ -87,6 +89,15 @@ export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known 
     if (pick && e.key === 'Escape') { e.preventDefault(); setPick(null); return; }
     if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertText', false, '\n'); }
   };
+  /** The list floats by the line being typed, above it when there is more room, so nothing around the box cuts it off. */
+  const spot = (): React.CSSProperties => {
+    const b = box.current?.getBoundingClientRect(); if (!b) return {};
+    const r = document.createRange(); let c = b;
+    try { if (pick?.node.isConnected) { r.setStart(pick.node, Math.min(pick.start, pick.node.length)); r.collapse(true); const x = r.getBoundingClientRect(); if (x.height) c = x; } } catch { /* the box itself */ }
+    const below = window.innerHeight - c.bottom - 12, above = c.top - 12, w = Math.min(360, window.innerWidth - 16);
+    const left = Math.max(8, Math.min(c.left, window.innerWidth - w - 8));
+    return below >= 240 || below >= above ? { left, top: c.bottom + 4, width: w, maxHeight: Math.max(120, below) } : { left, bottom: window.innerHeight - c.top + 4, width: w, maxHeight: Math.max(120, above) };
+  };
   const inShot = items.filter((c) => !c.add), more = items.filter((c) => c.add);
   const row = (c: Cand, i: number) => (
     <button key={c.id + i} type="button" role="option" aria-selected={i === hi} className={'mOpt' + (i === hi ? ' hi' : '')} onMouseDown={(e) => { e.preventDefault(); void insert(c); }} onMouseEnter={() => setHi(i)}>
@@ -96,18 +107,17 @@ export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known 
   return (
     <div className={'mMention-wrap' + (fold ? ' folded' : '')}>
       <button type="button" className="mFoldB" aria-expanded={!fold} title={fold ? 'Show the whole prompt' : 'Fold the prompt to two lines'} aria-label={fold ? 'Show the whole prompt' : 'Fold the prompt'} onClick={toggleFold}><Icon name="chev" size={12} /></button>
-      <div ref={box} className={'ta mPrompt mEdit' + (empty ? ' empty' : '')} role="textbox" aria-multiline="true" aria-label={placeholder} data-ph={placeholder} contentEditable suppressContentEditableWarning spellCheck style={{ minHeight: `${rows * 1.45 + 1.2}em` }}
-        onInput={() => { setEmpty(!ser(box.current!)); detect(); }} onKeyUp={(e) => { if (e.key.length === 1 || e.key === 'Backspace') detect(); }} onClick={detect} onKeyDown={onKey}
+      <div ref={box} className={'ta mPrompt mEdit' + (empty ? ' empty' : '')} role="textbox" aria-multiline="true" aria-label={placeholder} data-ph={placeholder} contentEditable={!disabled} suppressContentEditableWarning spellCheck style={{ minHeight: `${rows * 1.45 + 1.2}em` }}
+        onInput={() => { if (live) commit(); else setEmpty(!ser(box.current!)); detect(); }} onKeyUp={(e) => { if (e.key.length === 1 || e.key === 'Backspace') detect(); }} onClick={detect} onKeyDown={onKey}
         onPaste={(e) => { e.preventDefault(); document.execCommand('insertText', false, e.clipboardData.getData('text/plain')); }}
         onBlur={() => { setTimeout(() => setPick(null), 120); commit(); }} />
-      {pick && items.length > 0 && <div className="mPicker" role="listbox" aria-label="Pictures of this shot">
-        {inShot.length > 0 && <div className="sec">In this shot</div>}
+      {pick && createPortal(<div className="mPicker fixed" role="listbox" aria-label={`Inputs of this ${place}`} style={spot()}>{items.length > 0 ? <>
+        {inShot.length > 0 && <div className="sec">In this {place}</div>}
         {inShot.map((c, i) => row(c, i))}
-        {more.length > 0 && <div className="sec">Add to this shot</div>}
+        {more.length > 0 && <div className="sec">Add to this {place}</div>}
         {more.map((c, i) => row(c, inShot.length + i))}
         <div className="foot"><span>↑↓ move</span><span>Enter insert</span><span>Esc close</span><span>Type to filter, or a number</span></div>
-      </div>}
-      {pick && !items.length && <div className="mPicker"><div className="sec">{q ? 'No picture matches' : 'This shot has no pictures yet: add some above'}</div></div>}
+      </> : <div className="sec">{q ? 'Nothing matches' : `This ${place} has no inputs yet: add some above`}</div>}</div>, document.body)}
     </div>
   );
 }
@@ -118,3 +128,8 @@ export function resolveMentions(text: string, number: (id: string) => string | u
 }
 /** The same prompt for a person to read (names, not numbers). */
 export function plainMentions(text: string, label: (id: string) => string | undefined): string { return text.replace(MENTION, (_m, id: string) => label(id) ?? ''); }
+/** The tags a prompt carries ("<Picture 2>") as @ chips again, for the inputs they stand for. */
+export function chipify(text: string, tags: Map<string, string>): string {
+  const back = new Map([...tags].map(([id, t]) => [t.toLowerCase(), id]));
+  return text.replace(/<(Picture|Video|Audio) +([0-9]+)>/gi, (m, k: string, n: string) => { const id = back.get(`<${k.toLowerCase()} ${n}>`); return id ? `@[${id}]` : m; });
+}

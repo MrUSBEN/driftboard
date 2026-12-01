@@ -229,6 +229,7 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
   useEffect(() => { if (!llmTask) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [llmTask]);
   useEffect(() => api.onDirectorProgress((p) => setDir(p.running ? p : null)), []);
   useEffect(() => api.onExportProgress((f) => setExp(f >= 1 ? null : f)), []);
+  useEffect(() => api.onExports((l) => { if (!l.some((x) => x.status === 'running')) setExp(null); }), []);
   useEffect(() => api.onLog((e) => { if (e.level === 'error') setAlert(e); }), []);
   const running = jobs.find((j) => j.status === 'running');
   const queued = jobs.filter((j) => j.status === 'queued').length;
@@ -251,7 +252,7 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
       {!llm && !dir && llmTask && item('llmt', <><Spinner /><span className="lbl">LLM · {llmTask.label}</span><Progress label="LLM working" style={{ width: 50 }} /><span className="mono">{since(llmTask.started)}</span></>, () => openActivity('jobs'), { label: 'Cancel the LLM work', run: () => void api.llmCancel() })}
       {dir && item('dir', <><Spinner /><span className="lbl">Story plan · {dir.label}{dir.total > 0 ? ` ${dir.done}/${dir.total}` : ''}</span></>, () => openActivity('jobs'), { label: 'Cancel', run: () => void api.directorCancel() })}
       {Object.entries(misc).filter(([id]) => !(id.startsWith('director-') && dir)).map(([id, label]) => item(id, <><Spinner /><span className="lbl">{label}</span></>))}
-      {exp !== null && item('exp', <><Spinner /><span className="lbl">Exporting the film</span><span className="mono">{pct(exp)}</span></>, undefined, { label: 'Cancel the export', run: () => void api.exportCancel() })}
+      {exp !== null && item('exp', <><Spinner /><span className="lbl">Exporting</span><span className="mono">{pct(exp)}</span></>, () => openActivity('jobs'), { label: 'Cancel the export', run: () => void api.exportCancel() })}
       {idle && !alert && <span className="it faint"><span className="itMain">Idle</span></span>}
       {alert && item('err', <><Icon name="warn" size="s" /><span className="lbl">{alert.source}: {alert.msg.slice(0, 160)}</span></>, () => openActivity('log'), { label: 'Dismiss', run: () => setAlert(null) }, 'it err', `${alert.msg}
 

@@ -105,7 +105,7 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
                 <div className="dcard proposal">
                   <div className="row"><Chip on icon={k.icon}>{k.label}</Chip>{x && <span className="xs dim">{x.p.title}</span>}</div>
                   <div className="prompt full"><PromptText text={m.proposal.prompt} /></div>
-                  {ins.length > 0 && <div className="row wrap">{ins.map((id) => <Tile key={id} src={thumbUrl(id)}><PrepInput id={id} selected={selectedAssets} openDraft={openDraft} onReplace={(n) => setMsgs((mm) => mm.map((y, kk) => (kk === i - 1 && y.images ? { ...y, images: y.images.map((z) => (z === id ? n : z)) } : y)))} /></Tile>)}</div>}
+                  {ins.length > 0 && <div className="row wrap">{ins.map((id) => <Tile key={id} src={thumbUrl(id)}><PrepInput id={id} selected={selectedAssets} onReplace={(n) => setMsgs((mm) => mm.map((y, kk) => (kk === i - 1 && y.images ? { ...y, images: y.images.map((z) => (z === id ? n : z)) } : y)))} /></Tile>)}</div>}
                   {x ? <>
                     {si?.ok && <SizeChooser value={size} onChange={setSize} src={ins.length ? assets.get(ins[0]!) : undefined} step={si.step} />}
                     <div className="row">
@@ -135,7 +135,7 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
       <div className="pf">
         {err && <Notice tone="bad"><span>{err}</span><span>Check that the LLM server is running (top bar), then send again.</span></Notice>}
         <Seg label="Mode" value={action} onChange={setAction} options={ACTIONS.map((x) => ({ value: x.id, label: x.label, title: x.hint }))} />
-        {attach.length > 0 && <div className="row wrap">{attach.map((id) => <Tile key={id} src={thumbUrl(id)} onRemove={() => setAttach(attach.filter((x) => x !== id))} removeLabel="Remove this attachment"><PrepInput id={id} selected={selectedAssets} openDraft={openDraft} onReplace={(n) => setAttach(attach.map((x) => (x === id ? n : x)))} /></Tile>)}</div>}
+        {attach.length > 0 && <div className="row wrap">{attach.map((id) => <Tile key={id} src={thumbUrl(id)} onRemove={() => setAttach(attach.filter((x) => x !== id))} removeLabel="Remove this attachment"><PrepInput id={id} selected={selectedAssets} onReplace={(n) => setAttach(attach.map((x) => (x === id ? n : x)))} /></Tile>)}</div>}
         <textarea className="ta" aria-label="Message" value={text} placeholder="Message… (Ctrl+Enter sends)" style={{ minHeight: 70 }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
         <div className="row">
           <AddSource kinds={['image']} max={6} selected={selectedAssets} exclude={attach} className="btn sm" label="Attach pictures" what="Attach pictures to your next message." title="Attach pictures to your next message: from the canvas, the Library or your computer" onPick={(p) => setAttach([...new Set([...attach, ...p])].slice(0, 6))} />

@@ -24,7 +24,9 @@ export const Slot = z.discriminatedUnion('type', [
     /** A model file choice: options are the files ComfyUI has for this kind; `family` (a regex) lists the matching ones first. */
     model: z.enum(MODEL_KINDS).optional(), family: z.string().optional(),
     /** A node whose outputs 0 and 1 are width and height (e.g. ResolutionSelector): custom_width/custom_height replace it with fixed numbers. */
-    customSize: z.object({ node: z.string() }).optional() }),
+    customSize: z.object({ node: z.string() }).optional(),
+    /** Options that stand for a number (e.g. "1024 px" -> 1024). "long_side" = the longer side of the size the job runs at. A bind with an empty input name puts the number wherever the node's output was read. */
+    numbers: z.record(z.string(), z.union([z.number(), z.literal('long_side')])).optional() }),
   z.object({
     ...Base, type: z.literal('boolean'), default: z.boolean().default(false),
     /** Nodes to delete from the graph when the toggle is off / on. */
