@@ -63,15 +63,15 @@ Models are described by small **profiles** (a ComfyUI workflow plus a manifest),
 <p align="center"><img src=".github/readme/prompt-versions.png" alt="The prompt after Enhance, with Back, Forward and Original" width="40%" /></p>
 
 **Continuity between shots**
-- **Continue** and **Bridge** from any clip: from its last frame, or with *held frames* (the end of one clip anchors the start of the next, so motion, light and place carry over; the held frames are added to the length you choose and trimmed off again on the timeline, so the new part is as long as you asked). The new shot keeps the earlier clip's film blocks and prompt, and the pictures it was made from (first frame, reference pictures) go along as references, so the characters, their clothing and the place stay the same.
-- **Smooth joins:** where a clip continues another, its start meets the previous clip's last frame and fades back over two seconds, and the quick exposure flicker the model puts right after the held frames is evened out frame by frame; a bridge also arrives exactly at the next clip's start. Slower light changes in the story stay.
+- **Continue** and **Bridge** from any clip: from its last frame, or with *held frames* (the end of one clip anchors the start of the next, so motion, light and place carry over; the held frames are added to the length you choose and marked on the timeline). The new shot keeps the earlier clip's film blocks and prompt, and the pictures it was made from (first frame, reference pictures) go along as references, so the characters, their clothing and the place stay the same.
+- Clips go on the timeline whole: a mark shows where the held frames end, and you decide where to cut.
 - **Check continuity** of clips or the whole timeline: brightness and colour drift, jumps at joins, flashes inside a clip, soft joins, sound level jumps, with one-click fixes (smooth the join, smooth a flash, add a dissolve, even out the sound). Every fix is a copy and can be undone.
 
 <p align="center"><img src=".github/readme/continuity.png" alt="Continuity of the timeline: each clip with what was measured, fixes and Undo fix" width="80%" /></p>
 - Prepare any input picture: see its real size, scale it up or down (a new copy; the original stays), or edit it with an image model first.
 
 **Story workspace**
-- **Story (manual) and Auto:** the **Story** panel is now the hands-on way to make a film: shots in an ordered list, each a card with **Frame** and **Clip** tabs that share one strip of pictures (each picture can be Both, Frame or Clip, On or Off, and numbered as the model receives it). Type **@** in a prompt to pick a picture; it becomes a chip that turns into "Picture N" when the step runs. Each tab has the model and a folded Settings section (sampler, size, advanced) so you never need the Create form. Import any clip or picture as a shot's pick, send clips from the canvas, the Library or the timeline to the Story, set seams between shots (cut, last frame, held frames) and send the picks to the timeline. The previous LLM-driven system lives on as **Auto** (experimental).
+- **Story (manual) and Auto:** the **Story** panel is now the hands-on way to make a film: shots in an ordered list, each a card with **Frame** and **Clip** tabs that share one strip of pictures (each picture can be Both, Frame or Clip, On or Off, and numbered as the model receives it). Type **@** in a prompt to pick a picture; it becomes a chip that turns into "Picture N" when the step runs. Each tab has the model and a folded Settings section (sampler, size, advanced) so you never need the Create form. Import any clip or picture as a shot's pick, send clips from the canvas, the Library or the timeline to the Story, set seams between shots (cut, last frame, held frames) and send the picks to the timeline. With **Script** in its header you paste a script, the LLM plans the shots, and the ones you tick become cards. The previous LLM-driven system (**Auto**, described below) is off unless you switch it on in *Settings › Appearance*.
 - **Add anywhere:** every + / Add button offers the selection on the canvas, picking on the canvas (the app waits), the Library in a small picker, or an upload from your computer.
 - Stories, scenes, shots and takes, with picks that go straight to the timeline.
 - One Story workspace with four stages: **Script**, **Bible**, **Board** and **Shots**. The LLM turns a script (or any text) into a screenplay, a bible of characters, places and props with reference pictures, scenes, shots and prompts; or start from your own storyboard pictures. The plan reaches the story's shots by itself, and takes, picks and edited prompts stay.
@@ -80,6 +80,8 @@ Models are described by small **profiles** (a ComfyUI workflow plus a manifest),
 - An Assistant chat that can see pictures you attach and proposes generations you can run with one click.
 
 **Edit and export**
+- **Edit area:** select a part of any picture and describe the change; everything outside the selection stays exactly as it was.
+- **Sketch:** layers, brushes, shapes, text, cut-outs; scale and rotate; sketch over any picture.
 - Timeline with ripple editing, split, trim, speed, linked audio, a clip menu (regenerate, replace, continue, bridge into a gap), zoom and full-screen preview.
 - Export with quality, resolution, frame rate and audio settings.
 - Crop, trim, resize and upscale on the canvas; nothing is ever overwritten (every edit is a new copy).
@@ -124,16 +126,18 @@ The exe is not code-signed yet, so Windows SmartScreen may warn the first time: 
 ## How to use it
 
 **Make a first clip**
-1. Open **Story**, create a story and fill in its **Film blocks** in the Bible stage (film look, location, sound, music...). Empty blocks are simply not used.
-2. Open **Create**, choose a model, write only the action (*"The keeper climbs the stairs with a lantern"*) and press **Enhance**. The LLM writes the full prompt with your blocks. **Assemble** puts them together without the LLM.
-3. Choose the size and press **Generate**. The result lands on the canvas; failed jobs never do.
+1. Open **Create**, choose a model, write only the action (*"The keeper climbs the stairs with a lantern"*) and press **Enhance**. The LLM writes the full prompt with your blocks. **Assemble** puts them together without the LLM.
+2. Choose the size and press **Generate**. The result lands on the canvas; failed jobs never do.
 
 **Build a sequence**
 - Right-click a clip on the canvas: **Continue with held frames** makes the next shot from the end of this one; **Bridge** fills the space between two clips. The film blocks and the previous prompt come along: write only what happens next.
 - Make shots in Story › Shots, pick the best take of each, then **Picks → timeline**.
 - On the timeline, right-click a clip or a gap for regenerate, replace, continue or bridge; **Check continuity of the whole timeline** finds jumps, flicker and flashes between shots and fixes them; each fix can be undone.
 
-**From a script or storyboard**
+**From a script**
+- **Story › Script**: paste it, *Plan the shots*, make or choose pictures of the characters and places, tick shots, *Add to the story*.
+
+**With the old Auto panel** (switch it on in Settings › Appearance)
 - **Script**: paste a script or a short story. *Interpret* turns it into a screenplay you can check; then the Bible, the shots and the prompts are written step by step. The shots appear in the Shots stage as soon as they are planned.
 - **Board**: once the shots are planned (*Plan the shots* is right there too), it shows one storyboard frame per cut. *Make the missing frames* makes them in order, each from the bible's pictures and the frame before it; view them as a grid (small, medium, large) or as a list with every beat, and click a frame to see it full size.
 - **Board, from your own pictures**: drop your own pictures in order, let the LLM describe them and build the story, then write the prompts. Pictures can be chained so each one ends where the next begins.
@@ -145,7 +149,7 @@ Everything can be undone (Ctrl+Z works on the area under the mouse pointer; the 
 ## Making it your own
 
 - **Guides** (*Settings → Guides*): every LLM task follows a plain text guide (one per model, plus the Director, Assistant and storyboard steps). Edit one and your version is used from then on; *Reset to built-in* brings the original back. Your edits stay in your user folder.
-- **Profiles** (*Settings → ComfyUI*): choose the model files of each profile, set defaults (steps, CFG, speed-ups) for every generation, switch profiles off, or reset them to stock. To add a model, put a folder with a `manifest.json` and a ComfyUI `workflow.json` (*Export (API)*) into the user profiles folder (*Open folder* in the same tab); a folder with the same id replaces a built-in profile.
+- **Profiles** (*Settings → ComfyUI*): choose the model files of each profile, set defaults (steps, CFG, speed-ups) for every generation, switch profiles off, or reset them to stock. To add a model, use *Add a ComfyUI workflow…* on the same page: any workflow of yours becomes a form you set up by ticking fields. (By hand: a folder with a `manifest.json` and a `workflow.json` in the user profiles folder; the same id replaces a built-in one.)
 - **LLM servers**: LM Studio and Ollama are detected automatically and get full control (load with the right context size, unload to free the graphics card). Other OpenAI-compatible servers (llama.cpp server, KoboldCpp, Jan, text-generation-webui, vLLM...) work for chat; unload their model yourself before generating if memory is tight.
 
 ## Privacy
@@ -188,6 +192,21 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 ## Changelog
 
 <details open>
+<summary><b>0.3.0</b> (1 Dec 2026): Edit area, your own workflows, Script panel, LoRAs, Sketch</summary>
+
+- **Your own ComfyUI workflows:** *Settings › ComfyUI › Add a ComfyUI workflow…* takes a JSON (both formats), a picture or clip ComfyUI made, one of ComfyUI's saved workflows, or a paste. It finds the prompt, size, pictures, seed, models and LoRA place; you tick, name and order what the form shows. Built-in workflows can be copied and changed.
+- **Edit area:** paint over a part of a picture, say what should change, and only that part changes: the model edits the whole picture, the app lines the result up, fits its colours and blends it in. From the canvas, Library, viewer, inputs and Sketch (there as a new layer).
+- **Story › Script:** paste a script; the LLM plans the shots, you tick the ones that become cards, and pictures of its characters and places go to the shelf. The old **Auto** panel is off unless switched on in *Settings › Appearance*.
+- **LoRA cards** for every model, with strength, on/off and saved defaults.
+- **Inputs:** one References strip; one picture means first frame, two or more mean reference video; inputs stay when the model changes; **@** works in every prompt box; every Continue shows the last frame to enhance, pin or mention.
+- **Sizes:** draft to 10 MP choices, rounding to 8/16/32/64; Enhance and Prepare work at the size you choose.
+- **Timeline:** clips go on whole with a mark where held frames end (no cut ends, no smoothing copies); proxy or full quality; no black frames; export cannot stick at 100 %, exports are listed in Activity; a zip of the source files in timeline order, with sound options.
+- **Continuity:** colour match looks at the whole row of clips; Undo works after reopening.
+- **Canvas:** new results land beside what they came from, in grids; borders by kind, a glow on the newest, a *Latest* button; Show on canvas everywhere; full-screen controls; Alt shows a silent preview of any picture or clip.
+- **Sketch:** draw and paint with layers, text, selections, scale and rotate.
+</details>
+
+<details>
 <summary><b>0.2.0</b> (22 Nov 2026): manual Story, Add menu, folders and groups</summary>
 
 - New manual **Story** panel; the old Director/Story system is now **Auto**. Shots and dividers in one list; each shot a card with Frame and Clip tabs, one shared Pictures strip (Both/Frame/Clip, On/Off, order, numbers as the model gets them), takes, picks, seams (cut, last frame, held frames), batch Make frames / Make clips / Picks to timeline, Write for me per step.
