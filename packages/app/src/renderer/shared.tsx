@@ -159,7 +159,7 @@ export function settingsFrom(assetId: string, jobs: JobView[], p: Manifest, asse
     for (const s of p.slots) {
       if (['text', 'image', 'image_list', 'video', 'video_list', 'audio_list'].includes(s.type) || s.role === 'seed' || s.role === 'duration' || s.role === 'guide_frames' || s.role === 'guide_still_frame' || s.role === 'aspect' || /megapixel|^guide_/.test(s.id)) continue;
       // a model file only goes along to the same workflow: another one needs its own
-      if (s.type === 'enum' && s.model && j.profile_id !== p.id) continue;
+      if ((s.type === 'lora_list' || (s.type === 'enum' && s.model)) && j.profile_id !== p.id) continue;
       if (v[s.id] !== undefined) out[s.id] = v[s.id];
     }
     if (v.custom_width && v.custom_height) { out.custom_width = v.custom_width; out.custom_height = v.custom_height; if (v.custom_multiple) out.custom_multiple = v.custom_multiple; }

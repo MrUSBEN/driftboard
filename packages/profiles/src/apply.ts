@@ -1,5 +1,5 @@
 import { randomInt } from 'node:crypto';
-import type { Graph, Manifest, Profile, Slot } from './manifest.ts';
+import type { Graph, LoraUse, Manifest, Profile, Slot } from './manifest.ts';
 
 export interface SlotValues { [slotId: string]: unknown }
 /** Name ComfyUI knows an uploaded asset by (what goes in a LoadImage "image" input). */
@@ -94,6 +94,13 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
         if (list.length > s.max) throw new SlotError(`${s.id} accepts at most ${s.max} image(s)`);
         values[s.id] = list; autogrow(g, s, list as string[]); break;
       }
+      case 'lora_list': {
+        const list = v === undefined || v === null ? [] : v;
+        if (!Array.isArray(list) || list.some((x) => !x || typeof (x as LoraUse).name !== 'string' || typeof (x as LoraUse).strength !== 'number' || !Number.isFinite((x as LoraUse).strength))) throw new SlotError(`${s.id} must be a list of LoRAs (file and strength)`);
+        if (list.length > s.max) throw new SlotError(`${s.id} accepts at most ${s.max} LoRAs`);
+        if (list.length) values[s.id] = list;
+        loras(g, s, (list as LoraUse[]).filter((x) => x.on !== false && x.strength !== 0 && x.name)); break;
+      }
       case 'video': {
         if (v === undefined || v === null || v === '') {
           if (s.required) throw new SlotError(`${s.id} is required`);
@@ -149,6 +156,22 @@ function applyCustomSize(g: Graph, profile: Profile, input: SlotValues, values: 
 /** Set the bound inputs. A node an optional slot already cut out of the graph is skipped on purpose (checkManifest proved it exists). */
 function bind(g: Graph, targets: { node: string; input: string }[], value: unknown) {
   for (const t of targets) if (g[t.node]) g[t.node]!.inputs[t.input] = value;
+}
+
+/** Chain one loader per LoRA after the model output (and the text encoder's, when the slot names it). */
+function loras(g: Graph, s: Extract<Slot, { type: 'lora_list' }>, list: LoraUse[]) {
+  if (!list.length || !g[s.after.node]) return;
+  const readers = (node: string, out: number) => Object.values(g).flatMap((n) => Object.entries(n.inputs).filter(([, v]) => isLink(v) && v[0] === node && v[1] === out).map(([k]) => ({ n, k })));
+  const useM = readers(s.after.node, s.after.output), useC = s.clip && g[s.clip.node] ? readers(s.clip.node, s.clip.output) : [];
+  let model: [string, number] = [s.after.node, s.after.output], clip: [string, number] | undefined = s.clip && g[s.clip.node] ? [s.clip.node, s.clip.output] : undefined;
+  list.forEach((l, i) => {
+    const id = freeId(g, `m_${s.id}`);
+    g[id] = clip ? { class_type: 'LoraLoader', inputs: { lora_name: l.name, strength_model: l.strength, strength_clip: l.strength, model, clip }, _meta: { title: `Driftboard LoRA ${i + 1}` } }
+      : { class_type: 'LoraLoaderModelOnly', inputs: { lora_name: l.name, strength_model: l.strength, model }, _meta: { title: `Driftboard LoRA ${i + 1}` } };
+    model = [id, 0]; if (clip) clip = [id, 1];
+  });
+  for (const { n, k } of useM) n.inputs[k] = model;
+  if (clip) for (const { n, k } of useC) n.inputs[k] = clip;
 }
 
 /** Set bound inputs to a number; a binding with an empty input name replaces everything that reads that node with the number itself. */

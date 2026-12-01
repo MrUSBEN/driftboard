@@ -3,10 +3,11 @@
 import { useEffect, useState } from 'react';
 import { api, type Manifest, type Slot } from './shared.tsx';
 import { SlotField } from './SlotField.tsx';
+import { LoraCard } from './LoraCard.tsx';
 import { SizeChooser, sizeInfo, type SizeChoice } from './size.tsx';
 import { Button, Section } from './ui/ui.tsx';
 
-const IO = new Set(['image', 'image_list', 'video', 'video_list', 'audio_list']);
+const IO = new Set(['image', 'image_list', 'video', 'video_list', 'audio_list', 'lora_list']);
 
 /** The settings of a model that are neither inputs, the prompt nor the size: what the Generate form shows under Settings and Advanced. */
 export function settingsOf(p: Manifest, has: Record<string, boolean>): Slot[] {
@@ -44,6 +45,7 @@ export function StepSettings({ profile, values, onChange, onReset, size, onSize,
     <Section title="Settings" icon="settings" count={changed ? `· ${changed} changed` : undefined} fold foldKey={foldKey} defaultOpen={false}
       actions={changed ? <Button size="sm" kind="quiet" title="Back to the model's defaults" onClick={onReset}>Reset</Button> : undefined}>
       {sizeUi && <div className="field"><span className="lbl">Size for this {profile.kind === 'video' ? 'clip' : 'frame'}</span><SizeChooser value={size!} onChange={onSize!} step={sizeInfo(profile).step} /></div>}
+      {profile.slots.filter((s) => s.type === 'lora_list').map((s) => <LoraCard key={s.id} profileId={profile.id} slot={s as Slot} value={values[s.id]} saved={saved[s.id]} files={options[s.id]} onChange={(v) => onChange(s.id, v)} onSaved={(v) => setSaved((x) => ({ ...x, [s.id]: v }))} />)}
       {main.map(field)}
       {adv.length > 0 && <>
         <span className="xs faint">Advanced</span>

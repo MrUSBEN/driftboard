@@ -4,6 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { askUser } from './Ask.tsx';
 import { PrepInput } from './PrepInput.tsx';
 import { SlotField } from './SlotField.tsx';
+import { LoraCard } from './LoraCard.tsx';
 import { checkPrompt, providedOf, detectPromptKind, KIND_LABEL } from './promptKind.ts';
 import { Icon } from './ui/Icon.tsx';
 import { Button, Chip, Empty, IconButton, Notice, Popover, Progress, Section, Spinner, Stepper, Tile } from './ui/ui.tsx';
@@ -15,7 +16,7 @@ import { assetName } from './Canvas.tsx';
 import { BlocksPanel } from './BlocksPanel.tsx';
 import { activeBlocks, assemblePrompt } from '@driftboard/director/src/blocks.ts';
 
-const IO = ['image', 'image_list', 'video', 'video_list', 'audio_list'];
+const IO = ['image', 'image_list', 'video', 'video_list', 'audio_list', 'lora_list'];
 
 export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }: { draft: Draft | null; setDraft: React.Dispatch<React.SetStateAction<Draft | null>>; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void }) {
   const { profiles, story, assets, film } = useContext(C);
@@ -338,6 +339,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
             </div>}
           {useBlocks && <BlocksPanel blocks={sb.blocks} source={sb.source} use={d.blockUse ?? {}} onUse={(u) => set({ blockUse: u })} onSaveToStory={(id, t) => void saveBlockToStory(id, t)} storyName={story.stories.find((x) => x.id === story.activeId)?.name} />}
         </Section>}
+        {profile.slots.filter((s) => s.type === 'lora_list').map((s) => <LoraCard key={profile.id + s.id} profileId={profile.id} slot={s as Slot} value={d.values[s.id]} saved={saved[s.id]} files={options[s.id]} onChange={(v) => setVal(s.id, v)} onSaved={(v) => setSaved((x) => ({ ...x, [s.id]: v }))} />)}
         {sizeUi && <Section title="Size" icon="fit" actions={size ? <span className="mono xs dim">{size.w}×{size.h}</span> : undefined}><SizeChooser value={choice} onChange={setChoice} src={src} frame={frame} step={step} /></Section>}
         {settings.some((s) => !s.advanced && s !== promptSlot) && <Section title="Settings" icon="settings">
           {settings.filter((s) => !s.advanced && s !== promptSlot).map((s) => <SlotField key={profile.id + s.id} slot={s as Slot} value={d.values[s.id]} onChange={(v) => setVal(s.id, v)} options={options[s.id]} saved={savedFor(s as Slot)} />)}

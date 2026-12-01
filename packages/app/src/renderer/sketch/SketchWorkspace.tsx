@@ -1,3 +1,4 @@
+import { setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
 /* Sketch tab: the workspace. Header with sketch tabs (New, Add), tools and library button on the left, canvas in the middle,
    layers on the right, a thin context bar at the bottom. Open sketches live in memory (model.ts) until saved to the sketch library. */
@@ -25,12 +26,12 @@ export function sketchOnAssets(ids: string[]) { pendingAssets = ids; window.disp
 let loadedFor: string | null = null;
 
 const TOOLS: { group: string; items: Tool[] }[] = [
-  { group: 'Select', items: ['select', 'lasso', 'move'] },
+  { group: 'Select', items: ['select', 'lasso', 'move', 'transform'] },
   { group: 'Draw', items: ['brush', 'eraser', 'fill', 'picker'] },
   { group: 'Shapes', items: ['line', 'rect', 'ellipse', 'triangle', 'text'] },
   { group: 'Canvas', items: ['crop'] },
 ];
-const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', lasso: 'lasso', move: 'move', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
+const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', lasso: 'lasso', move: 'move', transform: 'resize', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
 
 export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void; onLeave: () => void }) {
   const S = useSketches(); const { assets, story } = useContext(C);
@@ -153,6 +154,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
       const { opts: o, tab: t, crop: cr } = keyRef.current; const ctrl = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
       if (ctrl) {
         if (k === 's' && t) { e.preventDefault(); void save(t); }
+        else if (k === 't' && t) { e.preventDefault(); setOpts({ tool: 'transform' }); }
         else if (k === 'j' && t?.sel) { e.preventDefault(); cutToLayer(false); }
         else if (k === 'x' && t?.sel) { e.preventDefault(); cutToLayer(true); }
         else if (k === 'd' && t) { e.preventDefault(); if (t.sel) setSelection(t, null); }
@@ -277,6 +279,7 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
           <div className="skPopRow"><Num label="W" slider={false} value={Math.round(crop.x1 - crop.x0)} min={1} max={tab.w} onChange={(v) => setCrop({ ...crop, x1: Math.min(tab.w, crop.x0 + v) })} /><Num label="H" slider={false} value={Math.round(crop.y1 - crop.y0)} min={1} max={tab.h} onChange={(v) => setCrop({ ...crop, y1: Math.min(tab.h, crop.y0 + v) })} /></div>
           <div className="skPopRow"><Button size="sm" kind="primary" icon="check" onClick={done(() => { if (applyCrop(tab, crop)) requestDraw(); })}>Apply crop</Button><Button size="sm" kind="quiet" onClick={() => setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h })}>Reset</Button></div>
         </>}
+        {t === 'transform' && <XfBar tab={tab} />}
         {(t === 'select' || t === 'lasso' || t === 'move' || t === 'picker') && !tab.sel && <span className="xs faint">{info.hint}</span>}
       </div>
       {tab.sel && <div className="skPopS"><span className="xs faint">Selection</span><div className="skPopRow"><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={done(() => cutToLayer(true))}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={done(() => cutToLayer(false))}>Copy</Button></div><div className="skPopRow"><Button size="sm" icon="export" onClick={done(saveSelCutout)}>Save as cutout</Button><Button size="sm" kind="quiet" title="Ctrl+D" onClick={done(() => setSelection(tab, null))}>Deselect</Button></div></div>}
@@ -294,6 +297,21 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
 function Num({ label, value, min = 1, max = 500, unit, onChange, slider = true }: { label: string; value: number; min?: number; max?: number; unit?: string; onChange: (n: number) => void; slider?: boolean }) {
   return <label className="skOpt"><span>{label}</span>{slider && <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} />}<input className="inp mono" type="number" min={min} max={max} value={value} aria-label={`${label} value`} onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value) || min)))} />{unit && <em>{unit}</em>}</label>;
 }
+/** Numbers for Resize and rotate: exact size, turn, mirror, back to the original. */
+function XfBar({ tab }: { tab: STab }) {
+  const [lock, setLock] = useState(true);
+  const tg = targetOf(tab); if (!tg) return <span className="xs faint">Nothing to resize on this layer</span>;
+  const z = sizeOf(tg.xf), deg = Math.round((tg.xf.rot * 180) / Math.PI), text = tg.kind === 'text';
+  const setW = (w: number) => { setXf(tab, text || lock ? { w, h: (z.h * w) / z.w } : { w }); }, setH = (h: number) => { setXf(tab, text || lock ? { h, w: (z.w * h) / z.h } : { h }); };
+  return <>
+    <Num label="W" slider={false} value={Math.round(z.w)} min={1} max={8192} onChange={setW} /><Num label="H" slider={false} value={Math.round(z.h)} min={1} max={8192} onChange={setH} />
+    {!text && <label className="skOpt"><span>Keep ratio</span><Toggle on={lock} onChange={setLock} label="Keep the ratio" /></label>}
+    <Num label="Turn" slider={false} value={deg} min={-180} max={180} unit="°" onChange={(d) => setXf(tab, { deg: d })} />
+    {!text && <><Button size="sm" kind="quiet" title="Mirror left to right" onClick={() => setXf(tab, { flip: 'h' })}>Flip ↔</Button><Button size="sm" kind="quiet" title="Mirror top to bottom" onClick={() => setXf(tab, { flip: 'v' })}>Flip ↕</Button></>}
+    <Button size="sm" kind="quiet" title="Original size, not turned" onClick={() => setXf(tab, { reset: true })}>Reset</Button>
+  </>;
+}
+
 function ContextBar({ tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, saveSelCutout }: { tab: STab | null; opts: Opts; setOpts: (p: Partial<Opts>) => void; setColor: (hex: string) => void; crop: Crop | null; setCrop: (c: Crop | null) => void; cutToLayer: (cut: boolean) => void; saveSelCutout: () => void }) {
   const p = usePointer(); useViewRev(); useSketches();
   const t = opts.tool; const info = TOOL_INFO[t];
@@ -319,6 +337,7 @@ function ContextBar({ tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, s
           <Num label="W" slider={false} value={Math.round(crop.x1 - crop.x0)} min={1} max={tab.w} onChange={(v) => setCrop({ ...crop, x1: Math.min(tab.w, crop.x0 + v) })} /><Num label="H" slider={false} value={Math.round(crop.y1 - crop.y0)} min={1} max={tab.h} onChange={(v) => setCrop({ ...crop, y1: Math.min(tab.h, crop.y0 + v) })} />
           <Button size="sm" kind="primary" icon="check" onClick={() => { if (applyCrop(tab, crop)) requestDraw(); }}>Apply</Button><Button size="sm" kind="quiet" onClick={() => setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h })}>Reset</Button>
         </>}
+        {t === 'transform' && <XfBar tab={tab} />}
         {(t === 'select' || t === 'lasso') && (tab.sel && selB
           ? <><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
           : <span className="xs faint">Nothing selected</span>)}

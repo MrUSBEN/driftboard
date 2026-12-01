@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { activeLayer, emit, commitPixels, drawLayers, drawPaper, g2, inPoly, layerCtx, liftFloat, dropFloat, moveLayerBy, onDraw, polyBounds, polyPath, rectPoly, requestDraw, setCanvasGeometry, setSelection, snapOf, mkCanvas, type Pt, type STab, type Stage } from './model.ts';
 import { Stroke, drawShape, shapeBounds, shapeBox, snapAngle, lengthAngle, type ShapeKind } from './draw.ts';
 import { isShape, type Opts, type Tool } from './opts.ts';
+import { HANDLE_IDS, beginXf, cancelXf, corners, dragXf, finishXf, handleAt, rotHandle, sizeOf, targetOf, type HandleId, type Session, type Xf } from './transform.ts';
 import { applyTextLayer, bucketFill, createTextLayer, fontCss } from './fill.ts';
 
 export interface Crop { x0: number; y0: number; x1: number; y1: number }
@@ -41,6 +42,7 @@ type Ix =
   | { mode: 'layer'; layerId: string; start: Pt; ox: number; oy: number; dx: number; dy: number }
   | { mode: 'pick' }
   | { mode: 'resize'; sx: number; start: number; erase: boolean; at: Pt }
+  | { mode: 'xf'; s: Session; h: HandleId; from: Pt }
   | { mode: 'crop'; kind: string; start: Pt; orig: Crop };
 
 const HANDLES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'] as const;
@@ -73,6 +75,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     const { tab: t, opts: o } = R.current; const s = ix.current; const st: Stage = { layerId: t.active, clip: t.sel };
     if (s?.mode === 'stroke') { st.strokeBuf = s.stroke.buf; st.strokeAlpha = (s.erase ? o.eOpacity : o.opacity) / 100; st.strokeErase = s.erase; }
     else if (s?.mode === 'shape') { const box = shapeBox(s.kind, { a: s.start, b: s.cur, shift: s.shift, alt: s.alt, step: o.step }); st.preview = (c) => drawShape(c, s.kind, box, { color: o.color, width: o.shapeW, fill: o.fill, stroke: o.stroke, alpha: o.opacity / 100 }); }
+    else if (s?.mode === 'xf') { st.layerId = s.s.target.layerId; st.clip = null; st.preview = s.s.preview; }
     else if (s?.mode === 'float') st.float = { canvas: s.f.canvas, x: s.f.x + s.dx, y: s.f.y + s.dy };
     return st;
   };
@@ -98,9 +101,21 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     const { zoom, px, py } = t.view; const S = (p: Pt): Pt => ({ x: p.x * zoom + px, y: p.y * zoom + py });
     const ants = (pts: Pt[], dx = 0, dy = 0) => { c.save(); c.beginPath(); pts.forEach((p, i) => { const q = S({ x: p.x + dx, y: p.y + dy }); i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); }); c.closePath(); c.lineWidth = 1.5; c.setLineDash([]); c.strokeStyle = '#fff'; c.stroke(); c.setLineDash([5, 5]); c.strokeStyle = '#111'; c.stroke(); c.restore(); };
     const s = ix.current;
-    if (t.sel) ants(t.sel, s?.mode === 'float' ? s.dx : 0, s?.mode === 'float' ? s.dy : 0);
+    if (t.sel && !(s?.mode === 'xf' && s.s.target.kind === 'selection')) ants(t.sel, s?.mode === 'float' ? s.dx : 0, s?.mode === 'float' ? s.dy : 0);
     if (s?.mode === 'marquee') { const b = marquee(s, op); ants(rectPoly(b.x0, b.y0, b.x1, b.y1)); }
     if (s?.mode === 'lasso' && s.pts.length > 1) { c.save(); c.beginPath(); s.pts.forEach((p, i) => { const q = S(p); i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y); }); c.lineWidth = 1.5; c.strokeStyle = '#fff'; c.stroke(); c.setLineDash([5, 5]); c.strokeStyle = '#111'; c.stroke(); c.restore(); }
+    if (op.tool === 'transform') {
+      const x: Xf | undefined = s?.mode === 'xf' ? s.s.now : targetOf(t)?.xf;
+      if (x) {
+        const q = corners(x).map(S), r = S(rotHandle(x, 26 / zoom)), n = S(handleAt(x, 'n'));
+        c.save(); c.lineWidth = 1.5; c.strokeStyle = '#FF6B4A'; c.beginPath(); q.forEach((p, i) => (i ? c.lineTo(p.x, p.y) : c.moveTo(p.x, p.y))); c.closePath(); c.stroke();
+        c.beginPath(); c.moveTo(n.x, n.y); c.lineTo(r.x, r.y); c.stroke();
+        c.fillStyle = '#fff'; c.strokeStyle = '#111'; c.lineWidth = 1; c.beginPath(); c.arc(r.x, r.y, 6, 0, Math.PI * 2); c.fill(); c.stroke();
+        for (const h of HANDLE_IDS) { const p = S(handleAt(x, h)); c.save(); c.translate(p.x, p.y); c.rotate(x.rot); c.beginPath(); c.rect(-4.5, -4.5, 9, 9); c.fill(); c.stroke(); c.restore(); }
+        if (s?.mode === 'xf') { const z = sizeOf(x), txt = `${Math.round(z.w)} × ${Math.round(z.h)}  ${Math.round((x.rot * 180) / Math.PI)}°`; c.font = '600 12px "JetBrains Mono Variable", monospace'; const w = c.measureText(txt).width + 16; c.fillStyle = 'rgba(15,27,45,.88)'; c.beginPath(); c.roundRect(r.x + 14, r.y - 13, w, 26, 8); c.fill(); c.fillStyle = '#fff'; c.textBaseline = 'middle'; c.fillText(txt, r.x + 22, r.y + 1); }
+        c.restore();
+      }
+    }
     if (op.tool === 'crop' && cr) {
       const a = S({ x: cr.x0, y: cr.y0 }), b = S({ x: cr.x1, y: cr.y1 });
       c.save(); c.fillStyle = 'rgba(8,10,14,.55)'; c.beginPath(); c.rect(px, py, t.w * zoom, t.h * zoom); c.rect(a.x, a.y, b.x - a.x, b.y - a.y); c.fill('evenodd');
@@ -186,6 +201,14 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       if (t.sel && inPoly(p, t.sel)) { const f = liftFloat(t); if (f) { ix.current = { mode: 'float', f, start: p, dx: 0, dy: 0 }; schedule(); return; } }
       ix.current = tool === 'select' ? { mode: 'marquee', start: p, cur: p, shift: e.shiftKey, alt: e.altKey } : { mode: 'lasso', pts: [p] }; drawOverlay(); return;
     }
+    if (tool === 'transform') {
+      const tg = targetOf(t); const h = tg ? hitXf(p, tg.xf, t.view.zoom) : null;
+      if (h && tg) { const ss = beginXf(t); if (ss) { ix.current = { mode: 'xf', s: ss, h, from: p }; schedule(); } return; }
+      // a click on something drawn on another layer takes that layer
+      const other = [...t.layers].reverse().find((q) => { if (!q.visible || q.id === t.active) return false; const x = Math.floor(p.x - q.x), y = Math.floor(p.y - q.y); return x >= 0 && y >= 0 && x < q.canvas.width && y < q.canvas.height && g2(q.canvas).getImageData(x, y, 1, 1).data[3]! > 8; });
+      if (other) { if (t.sel) setSelection(t, null); t.active = other.id; emit(); } else if (!tg) R.current.notify('Nothing is drawn on this layer yet.');
+      schedule(); return;
+    }
     if (tool === 'move') { ix.current = { mode: 'layer', layerId: l.id, start: p, ox: l.x, oy: l.y, dx: 0, dy: 0 }; return; }
     if (tool === 'crop') {
       const cr = R.current.crop ?? { x0: 0, y0: 0, x1: t.w, y1: t.h }; const kind = hitCrop(p, cr);
@@ -197,7 +220,8 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     const { tab: t, opts: o } = R.current; const p = toDoc(e); const s = ix.current;
     if (s?.mode !== 'resize') hover.current = p; const inside = p.x >= 0 && p.y >= 0 && p.x < t.w && p.y < t.h;
     setPos(p.x, p.y, inside, s?.mode === 'shape' ? '' : '');
-    if (!s) { const cr = R.current.crop; if (o.tool === 'crop' && cr && ov.current) ov.current.style.cursor = cursorFor(hitCrop(p, cr)); drawOverlay(); return; }
+    if (!s) { const cr = R.current.crop; if (o.tool === 'crop' && cr && ov.current) ov.current.style.cursor = cursorFor(hitCrop(p, cr)); if (o.tool === 'transform' && ov.current) { const tg = targetOf(t); const h = tg ? hitXf(p, tg.xf, t.view.zoom) : null; ov.current.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h ? cursorFor(turned(h, tg!.xf)) : 'default'; } drawOverlay(); return; }
+    if (s.mode === 'xf') { s.s.now = dragXf(s.s.start, s.h, s.from, p, { shift: e.shiftKey, alt: e.altKey, text: s.s.target.kind === 'text' }); const z = sizeOf(s.s.now); setPos(p.x, p.y, inside, `${Math.round(z.w)} × ${Math.round(z.h)}`); schedule(); return; }
     if (s.mode === 'pan') { t.view = { ...t.view, px: s.px + e.clientX - s.sx, py: s.py + e.clientY - s.sy, fitted: false }; schedule(); viewChanged(); return; }
     if (s.mode === 'resize') { R.current.setSize(s.erase, Math.max(1, Math.min(300, Math.round(s.start + (e.clientX - s.sx) * 0.4)))); drawOverlay(); return; }
     if (s.mode === 'pick') { const c = sample(p); if (c) R.current.setColor(c); return; }
@@ -225,6 +249,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
   const up = (e: React.PointerEvent) => {
     const { tab: t, opts: o } = R.current; const s = ix.current; ix.current = null; if (!s) return;
     if (s.mode === 'resize') { drawOverlay(); return; }
+    if (s.mode === 'xf') { if (e.type === 'pointercancel') cancelXf(t, s.s); else finishXf(t, s.s, s.h === 'rot' ? 'Rotate' : s.h === 'move' ? 'Move' : 'Resize'); schedule(); return; }
     try { (e.target as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already released */ }
     if (s.mode === 'stroke') {
       const sk = s.stroke; if (!sk.empty) {
@@ -285,6 +310,15 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     </div>
   );
 }
+/** Which part of the resize frame a point is on. */
+function hitXf(p: Pt, x: Xf, zoom: number): HandleId | null {
+  const near = (q: Pt, r: number) => Math.hypot(p.x - q.x, p.y - q.y) <= r / zoom;
+  if (near(rotHandle(x, 26 / zoom), 11)) return 'rot';
+  for (const h of ['nw', 'ne', 'se', 'sw', 'n', 'e', 's', 'w'] as const) if (near(handleAt(x, h), 10)) return h;
+  return inPoly(p, corners(x)) ? 'move' : null;
+}
+/** The compass name a handle points to once the frame is turned (for the cursor). */
+function turned(h: HandleId, x: Xf): string { const list = ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']; const i = list.indexOf(h); return i < 0 ? h : list[(((i + Math.round((x.rot * 180) / Math.PI / 45)) % 8) + 8) % 8]!; }
 const o2cursor = (t: Tool) => (t === 'brush' || t === 'eraser' ? 'none' : t === 'text' ? 'text' : t === 'move' ? 'move' : t === 'picker' ? 'copy' : 'crosshair');
 const cursorFor = (h: string) => (h === 'move' ? 'move' : h === 'new' ? 'crosshair' : h === 'n' || h === 's' ? 'ns-resize' : h === 'e' || h === 'w' ? 'ew-resize' : h === 'nw' || h === 'se' ? 'nwse-resize' : 'nesw-resize');
 const lenAng = (a: Pt, b: Pt) => { const { len, ang } = lengthAngle(a, b); return `${Math.round(len)} px at ${Math.round(ang)}°`; };

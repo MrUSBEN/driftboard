@@ -6,7 +6,7 @@ import { undoChanged } from '../undoRouter.ts';
 
 export type Pt = { x: number; y: number };
 /** An editable text layer keeps its words and style; its canvas is just the rendering of them. Painting on it turns it into a plain picture layer. */
-export interface TextData { text: string; font: string; size: number; bold: boolean; italic: boolean; color: string; w: number }
+export interface TextData { text: string; font: string; size: number; bold: boolean; italic: boolean; color: string; w: number; /** turned, in radians */ rot?: number }
 export interface SLayer { id: string; name: string; visible: boolean; opacity: number; x: number; y: number; canvas: HTMLCanvasElement; text?: TextData }
 export interface SView { zoom: number; px: number; py: number; fitted: boolean }
 export interface Act { label: string; undo(): void; redo(): void; key?: string; at?: number; data?: unknown }

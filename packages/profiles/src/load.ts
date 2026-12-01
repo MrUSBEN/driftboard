@@ -22,6 +22,7 @@ export function checkManifest(m: Manifest, g: Graph): string[] {
       for (const b of s.whenAbsent?.bypass ?? []) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs)) bad.push(`slot ${s.id}: bypass node ${b.node} has no input "${b.input}"`); }
       for (const id of s.whenAbsent?.remove ?? []) node(id, `slot ${s.id}`);
     }
+    if (s.type === 'lora_list') { node(s.after.node, `slot ${s.id}`); if (s.clip) node(s.clip.node, `slot ${s.id}`); }
     if (s.type === 'boolean') {
       for (const id of [...(s.off?.remove ?? []), ...(s.on?.remove ?? [])]) node(id, `slot ${s.id}`);
       for (const b of [...(s.off?.bypass ?? []), ...(s.on?.bypass ?? [])]) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs)) bad.push(`slot ${s.id}: bypass node ${b.node} has no input "${b.input}"`); }

@@ -178,6 +178,17 @@
       "note": "Every input picture is scaled to this before the model sees it. More keeps fine detail of large pictures and needs more memory."
     },
     {
+      "id": "loras",
+      "type": "lora_list",
+      "label": "LoRAs",
+      "max": 8,
+      "after": {
+        "node": "29",
+        "output": 0
+      },
+      "note": "Each LoRA that is on is loaded right after the model, in this order."
+    },
+    {
       "id": "model",
       "type": "enum",
       "model": "unet",

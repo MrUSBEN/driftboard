@@ -514,6 +514,8 @@ function register() {
         const opts = Array.isArray(def?.[0]) ? (def![0] as string[]) : ((def?.[1] as { options?: string[] } | undefined)?.options);
         if (Array.isArray(opts) && opts.length) out[s.id] = opts.map(String);
       }
+      const lo = p.manifest.slots.filter((s) => s.type === 'lora_list');
+      if (lo.length) { const files = await client.modelFiles('lora').catch(() => [] as string[]); for (const s of lo) out[s.id] = files; }
       if (Object.keys(out).length) optionCache.set(profileId, out);
     } catch { /* ComfyUI not reachable: the form falls back to a plain field */ }
     return out;
@@ -594,10 +596,12 @@ function register() {
     }
     changed(() => project!.docs.batch('Import', () => ids.forEach((id, i) => B().addAsset(id, x + (i % 5) * 200, y + Math.floor(i / 5) * 150))));
   });
+  /** No LoRAs is a choice of its own: an empty list is sent, so the saved default does not come back. */
+  const isLoras = (profileId: string, slot: string) => !!profiles.find((x) => x.manifest.id === profileId)?.manifest.slots.some((x) => x.id === slot && x.type === 'lora_list');
   h('generate', async (profileId: string, values: Record<string, unknown>, origin?: string, shotId?: string, _opts?: { ignoreWarnings?: boolean }) => {
     if (!runner) return { ok: false, error: 'Open or create a project first.' };
     const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(values)) if (v !== '' && v !== undefined && !(Array.isArray(v) && !v.length)) clean[k] = v;
+    for (const [k, v] of Object.entries(values)) if (v !== '' && v !== undefined && !(Array.isArray(v) && !v.length && !isLoras(profileId, k))) clean[k] = v;
     // a typed-in value that ComfyUI's list does not have would only fail later with a cryptic node error: say it now
     const opts = await optionsOf(profileId);
     for (const [slot, list] of Object.entries(opts)) { const v = clean[slot]; if (typeof v === 'string' && !list.includes(v)) return { ok: false, error: `${slot}: "${v}" is not one of: ${list.join(', ')}` }; }
@@ -751,7 +755,7 @@ function register() {
   const enqueueAssigned = async (profileId: string, values: Record<string, unknown>, a: Assign): Promise<string | null> => {
     if (!runner) return 'Open or create a project first.';
     const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(values)) if (v !== '' && v !== undefined && !(Array.isArray(v) && !v.length)) clean[k] = v;
+    for (const [k, v] of Object.entries(values)) if (v !== '' && v !== undefined && !(Array.isArray(v) && !v.length && !isLoras(profileId, k))) clean[k] = v;
     try { const j = await runner.enqueue({ profileId, values: clean }); const all = loadJson<Record<string, Assign>>('assign', {}); all[j.id] = a; saveJson('assign', all); return null; }
     catch (e) { return (e as Error).message; }
   };
@@ -829,7 +833,7 @@ function register() {
   h('generateAfter', async (prevShotId: string, profileId: string, values: Record<string, unknown>, shotId: string, count = 1, useExisting = false) => {
     if (!runner || !project) return { ok: false, error: 'Open or create a project first.' };
     const clean: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(values)) if (v !== '' && v !== undefined && !(Array.isArray(v) && !v.length)) clean[k] = v;
+    for (const [k, v] of Object.entries(values)) if (v !== '' && v !== undefined && !(Array.isArray(v) && !v.length && !isLoras(profileId, k))) clean[k] = v;
     const c: Chain = { profileId, values: clean, shotId, count };
     const prev = project.story.shot(prevShotId);
     const have = useExisting ? prev?.pick ?? prev?.takes.find((t) => t.status !== 'rejected' && project!.assets.get(t.assetId)?.kind === 'video')?.assetId : undefined;

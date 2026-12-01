@@ -1,5 +1,5 @@
 /* Sketch tab: tool settings (remembered between sessions). */
-export type Tool = 'select' | 'lasso' | 'move' | 'brush' | 'eraser' | 'fill' | 'text' | 'picker' | 'crop' | 'line' | 'rect' | 'ellipse' | 'triangle';
+export type Tool = 'select' | 'lasso' | 'move' | 'transform' | 'brush' | 'eraser' | 'fill' | 'text' | 'picker' | 'crop' | 'line' | 'rect' | 'ellipse' | 'triangle';
 export interface Opts {
   tool: Tool; color: string; recent: string[];
   size: number; hardness: number; opacity: number;      // brush
@@ -15,6 +15,7 @@ export const TOOL_INFO: Record<Tool, { label: string; key: string; hint: string 
   select: { label: 'Select', key: 'M', hint: 'Drag a box to select. Drag inside the selection to move those pixels.' },
   lasso: { label: 'Freehand select', key: 'L', hint: 'Draw around what you want. Right-click the selection: Cut to a new layer, Save as cutout…' },
   move: { label: 'Move layer', key: 'V', hint: 'Drag to move the active layer. Shift keeps one direction. Arrow keys nudge.' },
+  transform: { label: 'Resize and rotate', key: 'S', hint: 'Drag the handles of the layer (or of the selection): corners keep the proportions, Shift stretches freely, Alt works from the centre. The round handle turns (Shift: 15° steps). Click another layer to take that one.' },
   brush: { label: 'Brush', key: 'B', hint: 'Hold Shift and drag sideways to change the size. Alt+click picks a colour.' },
   eraser: { label: 'Eraser', key: 'E', hint: 'Hold Shift and drag sideways to change the size.' },
   fill: { label: 'Fill bucket', key: 'G', hint: 'Click an area to fill it with the colour. Tolerance decides how alike the colours must be. Works from what you see, fills the active layer.' },

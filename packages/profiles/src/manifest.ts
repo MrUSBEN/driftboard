@@ -61,7 +61,11 @@ export const Slot = z.discriminatedUnion('type', [
       audioPrefix: z.string().optional(), audioOutput: z.number().int().optional() }) }),
   z.object({ ...Base, type: z.literal('audio_list'), min: z.number().int().default(0), max: z.number().int(),
     autogrow: z.object({ node: z.string(), inputPrefix: z.string(), loaderTemplate: Loader }) }),
+  /** LoRAs: each one that is on becomes a loader node after a model output; everything that read that output then reads the last LoRA. */
+  z.object({ ...Base, type: z.literal('lora_list'), max: z.number().int().default(8), after: z.object({ node: z.string(), output: z.number().int().default(0) }), /** LoRAs that also change the text encoder: its output */ clip: z.object({ node: z.string(), output: z.number().int().default(0) }).optional() }),
 ]);
+/** One LoRA of a generation. */
+export interface LoraUse { name: string; strength: number; on?: boolean }
 export type Slot = z.infer<typeof Slot>;
 
 export const Output = z.object({

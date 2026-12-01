@@ -53,13 +53,16 @@ export function renderText(l: SLayer) {
   const td = l.text; if (!td) return; const lines = wrapLines(td.text, td, Math.max(8, td.w)); const lh = lineHeight(td.size);
   const c = mkCanvas(Math.max(8, Math.ceil(td.w)) + 2, lh * lines.length + 2); const x = g2(c);
   x.font = fontCss(td); x.fillStyle = td.color; x.textBaseline = 'top'; lines.forEach((ln, i) => x.fillText(ln, 0, i * lh + (lh - td.size) / 2));
-  l.canvas = c;
+  if (!td.rot) { l.canvas = c; return; }
+  const s = Math.abs(Math.sin(td.rot)), k = Math.abs(Math.cos(td.rot)); const r = mkCanvas(Math.ceil(c.width * k + c.height * s), Math.ceil(c.width * s + c.height * k)); const g = g2(r);
+  g.imageSmoothingQuality = 'high'; g.translate(r.width / 2, r.height / 2); g.rotate(td.rot); g.drawImage(c, -c.width / 2, -c.height / 2); l.canvas = r;
 }
 interface TxState { text: TextData; x: number; y: number; op: number }
 const txSnap = (l: SLayer): TxState => ({ text: { ...l.text! }, x: l.x, y: l.y, op: l.opacity });
 /** Change an existing text layer (words, style, opacity). Quick successive changes (a slider drag) become one undo step. */
 export function applyTextLayer(t: STab, l: SLayer, patch: Partial<TextData>, alpha?: number, label = 'Text') {
-  if (!l.text) return; const prev = txSnap(l); l.text = { ...l.text, ...patch }; if (alpha !== undefined) l.opacity = alpha; renderText(l); const next = txSnap(l);
+  if (!l.text) return; const prev = txSnap(l); const mid = { x: l.x + l.canvas.width / 2, y: l.y + l.canvas.height / 2 }; l.text = { ...l.text, ...patch }; if (alpha !== undefined) l.opacity = alpha; renderText(l);
+  if (l.text.rot) { l.x = Math.round(mid.x - l.canvas.width / 2); l.y = Math.round(mid.y - l.canvas.height / 2); }   /* turned text keeps its middle */ const next = txSnap(l);
   const set = (st: TxState) => { l.text = { ...st.text }; l.x = st.x; l.y = st.y; l.opacity = st.op; renderText(l); };
   const mk = (a: TxState, b: TxState): Act => ({ label, key: 'tx:' + l.id, at: Date.now(), data: a, undo: () => set(a), redo: () => set(b) });
   const last = t.undo[t.undo.length - 1];

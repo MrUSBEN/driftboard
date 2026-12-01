@@ -81,6 +81,20 @@ test('image edit: input detail can follow the output size', () => {
   assert.deepEqual([graph['32']!.inputs.width, graph['32']!.inputs.height], [1504, 2664], 'rounded to the chosen 8');
 });
 
+test('LoRAs: chained after the model in order, off and zero ones left out, every bundled profile takes them', () => {
+  for (const id of ['h3-image-edit', 'h3-video-i2v', 'h3-video-reference', 'h3-video-t2v', 'moss-image']) {
+    const p = P(id), s = p.manifest.slots.find((x) => x.type === 'lora_list'); assert.ok(s && s.type === 'lora_list', id); const need = id === 'h3-video-i2v' ? { first_frame: 'f.png' } : {};
+    const { graph, values } = applySlots(p, { prompt: 'x', ...need, loras: [{ name: 'a.safetensors', strength: 0.8, on: true }, { name: 'off.safetensors', strength: 1, on: false }, { name: 'b.safetensors', strength: -0.5 }] });
+    const lo = Object.entries(graph).filter(([, n]) => n.class_type === 'LoraLoaderModelOnly');
+    assert.deepEqual(lo.map(([, n]) => [n.inputs.lora_name, n.inputs.strength_model]), [['a.safetensors', 0.8], ['b.safetensors', -0.5]]);
+    assert.deepEqual(lo[0]![1].inputs.model, [s.after.node, 0]); assert.deepEqual(lo[1]![1].inputs.model, [lo[0]![0], 0]);
+    const readers = Object.values(graph).filter((n) => Object.values(n.inputs).some((v) => Array.isArray(v) && v[0] === s.after.node && v[1] === 0));
+    assert.equal(readers.length, 1, 'only the first LoRA reads the model itself'); assert.equal((values.loras as unknown[]).length, 3);
+    assert.ok(!Object.values(applySlots(p, { prompt: 'x', ...need }).graph).some((n) => /Lora/.test(n.class_type)));
+  }
+  assert.throws(() => applySlots(P('moss-image'), { prompt: 'x', loras: [{ name: 'a' }] }), /LoRAs/);
+});
+
 test('input workflow is not mutated', () => {
   const p = P('h3-video-reference');
   const before = JSON.stringify(p.workflow);

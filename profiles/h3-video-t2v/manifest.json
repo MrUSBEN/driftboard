@@ -145,6 +145,17 @@
       "advanced": true
     },
     {
+      "id": "loras",
+      "type": "lora_list",
+      "label": "LoRAs",
+      "max": 8,
+      "after": {
+        "node": "105:6",
+        "output": 0
+      },
+      "note": "Each LoRA that is on is loaded right after the model, in this order."
+    },
+    {
       "id": "model",
       "type": "enum",
       "model": "unet",
