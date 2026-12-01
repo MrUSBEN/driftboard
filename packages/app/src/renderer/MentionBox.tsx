@@ -38,8 +38,8 @@ function paint(el: HTMLElement, value: string, known: Record<string, { asset: st
 }
 
 /** `live`: every keystroke is saved (Create); otherwise on leaving the box. `place`: what the list calls the things already there. */
-export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known, live, place = 'shot', disabled }: {
-  value: string; onSave: (v: string) => void; placeholder: string; rows?: number; cands: Cand[]; known: Record<string, { asset: string; label: string }>; live?: boolean; place?: 'shot' | 'form' | 'message'; disabled?: boolean;
+export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known, live, place = 'shot', disabled, onCtrlEnter }: {
+  value: string; onSave: (v: string) => void; placeholder: string; rows?: number; cands: Cand[]; known: Record<string, { asset: string; label: string }>; live?: boolean; place?: 'shot' | 'form' | 'message'; disabled?: boolean; onCtrlEnter?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const last = useRef(value);
@@ -87,6 +87,7 @@ export function MentionBox({ value, onSave, placeholder, rows = 3, cands, known,
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); void insert(items[hi]!); return; }
     }
     if (pick && e.key === 'Escape') { e.preventDefault(); setPick(null); return; }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && onCtrlEnter) { e.preventDefault(); commit(); onCtrlEnter(); return; }
     if (e.key === 'Enter') { e.preventDefault(); document.execCommand('insertText', false, '\n'); }
   };
   /** The list floats by the line being typed, above it when there is more room, so nothing around the box cuts it off. */

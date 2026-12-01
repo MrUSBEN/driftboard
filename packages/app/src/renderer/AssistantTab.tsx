@@ -1,5 +1,7 @@
 import { AddSource } from './AddSource.tsx';
 import { PrepInput } from './PrepInput.tsx';
+import { MentionBox, resolveMentions } from './MentionBox.tsx';
+import { assetName } from './Canvas.tsx';
 import { confirmUser } from './Ask.tsx';
 import { Button, Chip, Empty, Notice, Progress, Seg, Spinner, Tile } from './ui/ui.tsx';
 import { PromptText } from './Inspector.tsx';
@@ -36,7 +38,7 @@ export function promptOf(m: ChatMsg): string {
 }
 
 export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m: string) => void; openDraft: (d: Draft) => void; selectedAssets: string[] }) {
-  const { profiles, assets, film } = useContext(C);
+  const { profiles, assets, film, story } = useContext(C);
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [text, setText] = useState('');
   const [action, setAction] = useState('');
@@ -51,10 +53,11 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
   useEffect(() => { void load(); }, [load]);
   useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [msgs, busy]);
 
+  const nameOfPic = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta) : 'picture'; };
   const send = async () => {
     if (!text.trim() || busy) return;
     setErr(''); setBusy(true);
-    const t = text, att = attach; setMsgs((m) => [...m, { role: 'user', content: t, ts: Date.now(), action: action || undefined, images: att.length ? att : undefined }]); setText(''); setAttach([]);
+    const t = resolveMentions(text, (id) => (attach.includes(id) ? `<Picture ${attach.indexOf(id) + 1}>` : undefined), () => undefined), att = attach; setMsgs((m) => [...m, { role: 'user', content: t, ts: Date.now(), action: action || undefined, images: att.length ? att : undefined }]); setText(''); setAttach([]);
     const r = await api.chatSend(t, action || undefined, att);
     setBusy(false);
     if (r.ok) setMsgs(r.messages); else { setErr(r.error); setText(t); setAttach(att); void load(); }
@@ -136,7 +139,9 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
         {err && <Notice tone="bad"><span>{err}</span><span>Check that the LLM server is running (top bar), then send again.</span></Notice>}
         <Seg label="Mode" value={action} onChange={setAction} options={ACTIONS.map((x) => ({ value: x.id, label: x.label, title: x.hint }))} />
         {attach.length > 0 && <div className="row wrap">{attach.map((id) => <Tile key={id} src={thumbUrl(id)} onRemove={() => setAttach(attach.filter((x) => x !== id))} removeLabel="Remove this attachment"><PrepInput id={id} selected={selectedAssets} onReplace={(n) => setAttach(attach.map((x) => (x === id ? n : x)))} /></Tile>)}</div>}
-        <textarea className="ta" aria-label="Message" value={text} placeholder="Message… (Ctrl+Enter sends)" style={{ minHeight: 70 }} onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void send(); } }} />
+        <MentionBox live place="message" rows={3} value={text} onSave={setText} onCtrlEnter={() => void send()} placeholder="Message… (Ctrl+Enter sends). Type @ to point at an attached picture."
+          known={Object.fromEntries(attach.map((id) => [id, { asset: id, label: nameOfPic(id) }]))}
+          cands={[...attach.map((id, k) => ({ id, asset: id, label: nameOfPic(id), n: k + 1, sub: 'Attached' })), ...selectedAssets.filter((id) => !attach.includes(id) && assets.get(id)?.kind === 'image').slice(0, 6).map((id) => ({ id: 'add-' + id, asset: id, label: nameOfPic(id), sub: 'Selected on the canvas', add: async () => { setAttach((x) => [...x, id].slice(0, 6)); return id; } }))]} />
         <div className="row">
           <AddSource kinds={['image']} max={6} selected={selectedAssets} exclude={attach} className="btn sm" label="Attach pictures" what="Attach pictures to your next message." title="Attach pictures to your next message: from the canvas, the Library or your computer" onPick={(p) => setAttach([...new Set([...attach, ...p])].slice(0, 6))} />
           <span className="sp" />

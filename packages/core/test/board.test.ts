@@ -48,9 +48,9 @@ test('placeResults stacks new assets right of the origin item and reuses existin
   const p = await mk(); const b = p.board;
   const o = b.addItem({ kind: 'asset', ref: 'src', x: 100, y: 50 });
   const items = b.placeResults(o.id, ['a1', 'a2']);
-  assert.deepEqual(items.map((i) => [i.x, i.y]), [[340, 50], [340, 200]]);
+  assert.deepEqual(items.map((i) => [i.x, i.y]), [[344, 50], [344, 204]]);
   const dup = b.addAsset('far', 340, 60);   // a new node never lands on an existing one
-  assert.ok(dup.y >= 200 + 130 - 1 || dup.y !== 60);
+  assert.ok(dup.y >= 204 + 130 - 1 || dup.y !== 60);
   assert.equal(b.placeResults(o.id, ['a1']).length, 1); assert.equal(b.items().filter((i) => i.ref === 'a1').length, 1);
   p.close();
 });

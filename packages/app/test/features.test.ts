@@ -60,17 +60,6 @@ test('prompt kinds are read from the wording and checked against the inputs', ()
   assert.equal(checkPrompt('<Picture 1> first frame, ends on <Picture 2> last frame', one, slots).length > 0, true);
 });
 
-test('lineage: each source keeps its own derivatives together', async () => {
-  const { arrangeLineage } = await import('../src/renderer/CanvasMenu.tsx');
-  const b = (id: string, y: number) => ({ id, x: 0, y, w: 180, h: 130 });
-  // two sources (man above, girl below), each with two derivatives, one clip made from one of each
-  const boxes = [b('man', 0), b('girl', 400), b('m1', 10), b('m2', 20), b('g1', 410), b('g2', 420), b('both', 430)];
-  const edges = [{ from: 'man', to: 'm1' }, { from: 'man', to: 'm2' }, { from: 'girl', to: 'g1' }, { from: 'girl', to: 'g2' }, { from: 'm2', to: 'both' }, { from: 'g1', to: 'both' }];
-  const m = new Map(arrangeLineage(boxes, edges).map((x) => [x.id, x]));
-  assert.ok(m.get('m1')!.y < m.get('g1')!.y && m.get('m2')!.y < m.get('g1')!.y, 'the man\'s derivatives stay above the girl\'s');
-  assert.ok(m.get('man')!.y < m.get('girl')!.y);
-});
-
 test('resolveSize: an explicit aspect and a resolution (short side) decide the size, in either orientation', () => {
   const film = { ...DEFAULT_FILM };
   const a = resolveSize({ purpose: 'aspect', aspect: '16:9', res: 720 }, film, null, 8); assert.deepEqual([a.w, a.h], [1280, 720]);

@@ -12,6 +12,7 @@ import { checkPrompt, providedOf, detectPromptKind, KIND_LABEL } from './promptK
 import { SizeChooser, resolveSize, useSizeChoice, sizeInfo, withSize } from './size.tsx';
 import { useStore, joinForTimeline } from './editorBridge.tsx';
 import { PrepInput } from './PrepInput.tsx';
+import { MentionBox, chipify, resolveMentions } from './MentionBox.tsx';
 import { DirectorStage, type PlanStage } from './DirectorTab.tsx';
 import { useDirector, loadDirector, resetDirectorHistory, setSyncTarget, syncNow, runStep, workingNow, directorNow, setDirectorQuiet, updDirector, undoDirector, redoDirector } from './directorStore.ts';
 import { registerUndo, undoChanged } from './undoRouter.ts';
@@ -630,7 +631,8 @@ function ShotCard({ s, exp, setExp, sel, toggleSel, editing, setEditing, selecte
         <div className="ilabel">Prompt<span className="sp" />
           <Button size="sm" kind="quiet" icon="regen" disabled={llmBusy || !s.brief} title={s.brief ? 'Write this prompt (again) with the LLM; replaces it' : 'This shot has no plan to write from: write the prompt yourself'} onClick={writeOne}>{s.prompt?.trim() ? 'Rewrite' : 'Write'}</Button>
           {s.prompt?.trim() && <Button size="sm" kind="quiet" icon="x" onClick={() => void op('updateShot', s.id, { prompt: '', generatedPrompt: undefined, promptWarnings: [] })}>Clear</Button>}</div>
-        <textarea className="ta" style={{ minHeight: 80 }} key={s.prompt} aria-label="Prompt" placeholder="No prompt yet: write one, or let the LLM write it (Write)." defaultValue={s.prompt ?? ''} onBlur={(e) => e.target.value !== (s.prompt ?? '') && void op('updateShot', s.id, { prompt: e.target.value })} />
+        {(() => { const tag = new Map(refs.map((a, n) => [a, `<Picture ${n + 1}>`] as [string, string])); const nm = (a: string) => bibleNames.find((x) => x.refAsset === a)?.name ?? 'reference';
+          return <MentionBox rows={4} value={chipify(s.prompt ?? '', tag)} placeholder="No prompt yet: write one, or let the LLM write it (Write). Type @ to point at a picture." known={Object.fromEntries(refs.map((a) => [a, { asset: a, label: nm(a) }]))} cands={refs.map((a, n) => ({ id: a, asset: a, label: nm(a), n: n + 1, sub: 'Reference' }))} onSave={(v) => { const t = resolveMentions(v, (id) => tag.get(id), () => undefined); if (t !== (s.prompt ?? '')) void op('updateShot', s.id, { prompt: t }); }} />; })()}
         {(s.promptWarnings?.length ?? 0) > 0 && <Notice tone="warn">{s.promptWarnings!.map((w, k) => <span key={k}>{w}</span>)}</Notice>}
         <div className="ilabel">Takes</div>
         <div className="takes">

@@ -61,7 +61,7 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
     if (!(await confirmUser(`Clear ${ids.length} ${which === 'failed' ? 'failed or cancelled ' : 'finished '}job${ids.length === 1 ? '' : 's'} from the list?`, 'They are only hidden from this list. Their results stay on the canvas and in the Library, and “Show cleared” brings them back.', 'Clear'))) return;
     saveHidden(new Set([...hidden, ...ids]));
   };
-  const shown = useMemo(() => jobs.filter((j) => (showHidden || !hidden.has(j.id)) && inFilter(j.status, filter)), [jobs, hidden, showHidden, filter]);
+  const shown = useMemo(() => jobs.filter((j) => j.kind !== 'sketch' && (showHidden || !hidden.has(j.id)) && inFilter(j.status, filter)), [jobs, hidden, showHidden, filter]);
   const llmShown = llmTasks.filter((t) => (showHidden || !hidden.has(t.id)) && inFilter(t.status === 'running' ? 'running' : t.status, filter));
   const exShown = exports.filter((x) => (showHidden || !hidden.has(x.id)) && inFilter(x.status, filter));
   const count = (f: Filter) => exports.filter((x) => !hidden.has(x.id) && inFilter(x.status, f)).length + jobs.filter((j) => !hidden.has(j.id) && inFilter(j.status, f)).length + llmTasks.filter((t) => !hidden.has(t.id) && inFilter(t.status, f)).length;

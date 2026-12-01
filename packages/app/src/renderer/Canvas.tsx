@@ -19,7 +19,9 @@ import { RegenerateDialog } from './Regenerate.tsx';
 import { C, api, requestPlay, type JobView, thumbUrl, type Asset, type Draft, assignAssets, draftFromJob, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, videoModelFor } from './shared.tsx';
 import { hit, combo } from './keys.ts';
 import { CropDialog, TrimDialog } from './MediaDialogs.tsx';
-import { ContextMenu, ParamDialog, arrangeLinear, arrangeLineage, type Field, type MenuItem } from './CanvasMenu.tsx';
+import { addLatest, latestOf, seenLatest, useLatest } from './latest.ts';
+import { arrangeFamilies, layoutInfo, spotsBeside, type LNode, type SpotItem } from '@driftboard/core/src/layout.ts';
+import { ContextMenu, ParamDialog, arrangeLinear, type Field, type MenuItem } from './CanvasMenu.tsx';
 import type { MediaOp } from '@driftboard/media';
 
 export interface CanvasActions {
@@ -88,20 +90,31 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     const f = (e: Event) => setDismissed((s) => { const n = new Set(s).add((e as CustomEvent<string>).detail); try { localStorage.setItem('driftboard.dismissedJobs', JSON.stringify([...n])); } catch { /* ignore */ } return n; });
     window.addEventListener('driftboard-dismiss-job', f); return () => window.removeEventListener('driftboard-dismiss-job', f);
   }, []);
+  const family = useMemo(() => layoutInfo(jobs.filter((j) => j.status === 'done'), (id) => { const i = board.items.find((x) => x.id === id); return i?.kind === 'asset' ? i.ref : undefined; }), [jobs, board.items]);
+  const sketchIds = useSketches();
+  // the newest results glow until they are clicked
+  const doneSeen = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    const prev = doneSeen.current; doneSeen.current = new Map(jobs.map((j) => [j.id, j.status]));
+    if (prev) for (const j of jobs) if (j.profile_id && j.status === 'done' && prev.has(j.id) && prev.get(j.id) !== 'done') addLatest(j);
+  }, [jobs]);
   const placeholders = useMemo<Node[]>(() => {
     const byId = new Map(board.items.map((i) => [i.id, i]));
-    const slots = new Map<string, number>();
     const out: Node[] = [];
+    const extra: SpotItem[] = [];
+    const taken = board.items.filter((i) => i.kind !== 'group').map((i): SpotItem => ({ id: i.id, x: i.x, y: i.y, w: i.w ?? (i.kind === 'asset' ? 180 : 220), h: i.h ?? (i.kind === 'asset' ? 130 : 120), asset: i.kind === 'asset' ? i.ref : undefined }));
     for (const j of jobs) {
       if (!j.origin || dismissed.has(j.id) || !(j.status === 'queued' || j.status === 'running')) continue;   // failures are announced in a toast and live in the Queue tab, not on the canvas
       const o = byId.get(j.origin); if (!o) continue;
-      const k = slots.get(o.id) ?? 0; slots.set(o.id, k + 1);
-      const ow = o.w ?? (o.kind === 'asset' ? 180 : 320);
-      const used = board.items.filter((i) => i.kind === 'asset' && Math.abs(i.x - (o.x + ow + 60)) < 5 && i.y >= o.y - 5).length;
-      out.push({ id: `job-${j.id}`, type: 'job', position: { x: o.x + ow + 60, y: o.y + (used + k) * 140 }, draggable: false, selectable: false, deletable: false, data: { jobId: j.id } });
+      // where its result will land (beside what it comes from)
+      const par = layoutInfo([{ ...j, outputs: [{ assetId: 'job-' + j.id }] }, ...jobs.filter((x) => x.kind === 'guide')], (id) => byId.get(id)?.ref).parent.get('job-' + j.id);
+      const p = (par ? taken.find((t) => t.asset === par) : undefined) ?? taken.find((t) => t.id === o.id); if (!p) continue;
+      const spot = spotsBeside(p, 1, [...taken, ...extra], family).spots[0]!;
+      extra.push({ id: 'job-' + j.id, asset: 'job-' + j.id, x: spot.x, y: spot.y, w: 180, h: 130 });
+      out.push({ id: `job-${j.id}`, type: 'job', position: { x: spot.x, y: spot.y }, draggable: false, selectable: false, deletable: false, data: { jobId: j.id } });
     }
     return out;
-  }, [board.items, jobs, dismissed]);
+  }, [board.items, jobs, dismissed, family]);
 
   useEffect(() => {
     setNodes((cur) => {
@@ -132,6 +145,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     const kept = order.current.filter((i) => ids.includes(i));
     for (const i of ids) if (!kept.includes(i)) kept.push(i);
     if (kept.join() !== order.current.join()) { order.current = kept; act.onSelect(kept); }
+    seenLatest(ns.map((n) => (n.data as unknown as BoardItem).ref).filter((x): x is string => !!x));
   }, [act]);
 
   /** + Group: wrap the selected nodes in a new group, or drop an empty one in the middle of the view */
@@ -303,8 +317,24 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     const mine = rf.getNodes().filter((g) => g.type === 'group' && !(g.data as unknown as BoardItem).ref);
     const inGroup = (n: { position: { x: number; y: number }; measured?: { width?: number; height?: number } }) => mine.some((g) => { const cx = n.position.x + (n.measured?.width ?? 180) / 2, cy = n.position.y + (n.measured?.height ?? 130) / 2; const w = Number(g.style?.width ?? g.measured?.width ?? 520), h = Number(g.style?.height ?? g.measured?.height ?? 360); return cx >= g.position.x && cx <= g.position.x + w && cy >= g.position.y && cy <= g.position.y + h; });
     const pool = (sel2.length >= 2 ? sel2 : rf.getNodes().filter((n) => n.type === 'asset' && !n.hidden && !inGroup(n)));
-    const moves = arrangeLineage(pool.map((n) => ({ id: n.id, x: n.position.x, y: n.position.y, w: n.measured?.width ?? 180, h: n.measured?.height ?? 130 })), board.lineage);
-    if (moves.length) { await api.boardPlace(moves); act.notify('Arranged by where each one came from'); setTimeout(() => void rf.fitView({ duration: 400, padding: fitPad(0.15) }), 200); }
+    const boxes = pool.map((n): LNode => { const it = n.data as unknown as BoardItem; return { id: n.id, asset: it.ref ?? n.id, x: n.position.x, y: n.position.y, w: n.measured?.width ?? 180, h: n.measured?.height ?? 130, kind: sketchIds.has(it.ref ?? '') ? 'sketch' : assets.get(it.ref ?? '')?.kind }; });
+    const moves = arrangeFamilies(boxes, family);
+    // never over something that stays where it is (your groups, notes, what was not chosen): the whole arrangement goes below what is in its way
+    const moved = new Set(moves.map((m) => m.id));
+    const still = rf.getNodes().filter((n) => !moved.has(n.id) && n.type !== 'job' && !n.hidden).filter((n) => !(n.type === 'asset' && inGroup(n))).map((n) => ({ x: n.position.x, y: n.position.y, w: Number(n.style?.width ?? n.measured?.width ?? 180), h: Number(n.style?.height ?? n.measured?.height ?? 130) }));
+    if (moves.length && still.length) {
+      const size = new Map(boxes.map((b) => [b.id, b]));
+      const hit = (dy: number) => still.filter((s) => moves.some((m) => { const b = size.get(m.id)!; return m.x < s.x + s.w + 30 && m.x + b.w + 30 > s.x && m.y + dy < s.y + s.h + 30 && m.y + dy + b.h + 30 > s.y; }));
+      let dy = 0; for (let i = 0; i < 60; i++) { const h = hit(dy); if (!h.length) break; dy += Math.max(40, Math.min(...h.map((s) => s.y + s.h)) + 40 - Math.min(...moves.map((m) => m.y + dy)) > 0 ? Math.min(...h.map((s) => s.y + s.h)) + 40 - Math.min(...moves.map((m) => m.y + dy)) : 160); }
+      for (const m of moves) m.y += Math.round(dy);
+    }
+    if (moves.length) {
+      await api.boardPlace(moves);
+      // frames Arrange by scene had made and that are empty now go away (yours stay)
+      const at = new Map(moves.map((m) => [m.id, m]));
+      const empty = board.items.filter((g) => g.kind === 'group' && g.ref && !g.collapsed && !board.items.some((i) => { if (i.kind === 'group') return false; const q = at.get(i.id) ?? i; const cx = q.x + 90, cy = q.y + 65; return cx > g.x && cx < g.x + (g.w ?? 520) && cy > g.y && cy < g.y + (g.h ?? 360); }));
+      if (empty.length) await api.boardRemove(empty.map((g) => g.id));
+      act.notify('Arranged by where each one came from'); setTimeout(() => void rf.fitView({ duration: 400, padding: fitPad(0.15) }), 200); }
   };
   /** video/image clips selected on the timeline (one per linked group) */
   const tlSel = () => { if (!act.editor) return []; const s = editorState(act.editor), ids = selectSelectedClipIds(s); return selectClips(s).filter((c) => ids.has(c.id) && c.type !== 'audio' && c.assetId && c.assetId !== one?.asset.id); };
@@ -370,6 +400,12 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
   const importHere = async () => { const a = await api.importAssets(); const c = center(); if (a.length) await api.boardAddAssets(a.map((x) => x.id), c.x, c.y); };
   const one = selAssets.length === 1 ? selAssets[0]! : null;
   const fitAll = () => void rf.fitView({ duration: 300, padding: fitPad(0.1) });
+  /** Go to the results of the newest generation (put on the canvas when they are not there). */
+  const goLatest = async () => {
+    const want = latestOf(jobs).filter((id) => assets.get(id) && !story.meta[id]?.trashed); if (!want.length) return act.notify('Nothing generated yet.');
+    const missing = want.filter((id) => !board.items.some((i) => i.kind === 'asset' && i.ref === id)); if (missing.length) await api.boardAddAssets(missing, 0, 0);
+    setTimeout(() => { const ns = rf.getNodes().filter((n) => n.type === 'asset' && want.includes((n.data as unknown as BoardItem).ref ?? '') && !n.hidden); if (ns.length) void rf.fitView({ nodes: ns.map((n) => ({ id: n.id })), duration: 400, maxZoom: 1, padding: fitPad(0.5) }); else act.notify('The latest results are inside a folded group.'); }, missing.length ? 300 : 0);
+  };
   const arrangeByScene = async () => { const r = await api.boardArrange(); act.notify(`Arranged ${r.scenes} scene${r.scenes === 1 ? '' : 's'}, moved ${r.moved} item${r.moved === 1 ? '' : 's'}`); if (r.moved) setTimeout(fitAll, 200); };
   const arrangeItems: MenuItem[] = [
     { label: 'Arrange as grid', icon: 'arrange', onClick: () => void arrangeSel('grid'), disabled: sel.length < 2, title: sel.length < 2 ? 'Select two or more items first' : undefined },
@@ -445,12 +481,12 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1.6} color="var(--dot)" />
         {<ViewportPortal><LineageLayer nodes={nodes} lineage={board.lineage} sel={selIds} all={lineageOn} /></ViewportPortal>}
-        {mapOpen && <MiniMap pannable zoomable position="bottom-right" className="dbMap" maskColor="color-mix(in srgb, var(--text) 10%, transparent)" nodeColor="var(--s4)" />}
+        {mapOpen && <MiniMap pannable zoomable position="bottom-right" className="dbMap" maskColor="color-mix(in srgb, var(--text) 10%, transparent)" nodeColor={(n) => { const ref = (n.data as unknown as BoardItem).ref ?? ''; return `var(--n-${n.type === 'note' ? 'note' : sketchIds.has(ref) ? 'sketch' : n.type === 'asset' ? assets.get(ref)?.kind ?? 'other' : 'other'})`; }} />}
         {sel.length > 0 && !menu && <SelectionBar nodes={nodes} selected={selected} count={sel.length} actions={barActions} onMore={(x, y) => setMenu({ x, y, where: 'node' })} onDelete={removeSel} />}
       </ReactFlow>
       {!board.items.length && <div className="cvEmpty"><div className="box"><Icon name="import" size="l" /><b>Your board is empty</b>Drop pictures, clips or sound here, start a generation in Create, or plan a film in Story. Everything you make lands here.
         <div className="row" style={{ justifyContent: 'center', marginTop: 14, flexWrap: 'wrap' }}><Button kind="primary" icon="import" onClick={() => void importHere()}>Import files</Button></div></div></div>}
-      <Dock busy={busy} lineageOn={lineageOn} setLineageOn={setLineageOn} mapOpen={mapOpen} toggleMap={toggleMap} addNote={() => void api.boardAddNote(center().x, center().y)} addGroup={() => void addGroup()} importHere={() => void importHere()} arrangeItems={arrangeItems} fitAll={fitAll} />
+      <Dock goLatest={() => void goLatest()} busy={busy} lineageOn={lineageOn} setLineageOn={setLineageOn} mapOpen={mapOpen} toggleMap={toggleMap} addNote={() => void api.boardAddNote(center().x, center().y)} addGroup={() => void addGroup()} importHere={() => void importHere()} arrangeItems={arrangeItems} fitAll={fitAll} />
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.where === 'node' && sel.length ? nodeItems : paneItems} onClose={() => setMenu(null)} />}
       {media?.kind === 'crop' && <CropDialog asset={media.asset} onCancel={() => setMedia(null)} onOk={(b) => { const m = media; setMedia(null); void doEdit(m.asset.id, { op: 'crop', ...b }, m.item.id, 'Crop'); }} />}
       {media?.kind === 'trim' && <TrimDialog asset={media.asset} onCancel={() => setMedia(null)} onOk={(st, en) => { const m = media; setMedia(null); void doEdit(m.asset.id, { op: 'trim', start: st, end: en }, m.item.id, 'Trim'); }} />}
@@ -461,7 +497,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
 }
 
 /** The floating dock at the bottom of the canvas: add, arrange, lineage, saved views, zoom, fit, map. */
-function Dock({ busy, lineageOn, setLineageOn, mapOpen, toggleMap, addNote, addGroup, importHere, arrangeItems, fitAll }: { busy: string; lineageOn: boolean; setLineageOn: (v: boolean) => void; mapOpen: boolean; toggleMap: () => void; addNote: () => void; addGroup: () => void; importHere: () => void; arrangeItems: MenuItem[]; fitAll: () => void }) {
+function Dock({ goLatest, busy, lineageOn, setLineageOn, mapOpen, toggleMap, addNote, addGroup, importHere, arrangeItems, fitAll }: { goLatest: () => void; busy: string; lineageOn: boolean; setLineageOn: (v: boolean) => void; mapOpen: boolean; toggleMap: () => void; addNote: () => void; addGroup: () => void; importHere: () => void; arrangeItems: MenuItem[]; fitAll: () => void }) {
   const rf = useReactFlow();
   const { zoom } = useViewport();
   const { board } = useContext(C);
@@ -486,6 +522,7 @@ function Dock({ busy, lineageOn, setLineageOn, mapOpen, toggleMap, addNote, addG
       <span className="vsep" />
       {B({ icon: 'arrange', label: 'Arrange', menu: true, onClick: open('arrange') })}
       {B({ icon: 'lineage', label: 'Lineage', title: 'Show every wire of what was made from what (off: only the wires of the selection)', on: lineageOn, onClick: () => setLineageOn(!lineageOn) })}
+      {B({ icon: 'star', label: 'Latest', title: 'Go to the newest results (they glow until you click them)', onClick: goLatest })}
       {B({ icon: 'bookmark', label: 'Bookmarks', title: 'Bookmarks: save where you are on the canvas and jump back to it', menu: true, onClick: open('views') })}
       <span className="vsep" />
       <IconButton size="sm" icon="minus" label="Zoom out (Ctrl+wheel)" onClick={() => void rf.zoomOut({ duration: 150 })} />
@@ -564,20 +601,27 @@ const KIND_IC: Record<string, IconName> = { video: 'video', audio: 'sound', imag
 /** The display name of an asset: the name given to it, else its file name, else its kind. */
 export const assetName = (a: Asset, meta?: Record<string, { name?: string }>, shot?: string) => meta?.[a.id]?.name ?? a.original_name?.replace(/\.[^.]+$/, '') ?? (shot ? `${shot} (take)` : a.kind === 'video' ? 'Clip' : a.kind === 'audio' ? 'Sound' : 'Picture');
 
+/** Pictures sent from the Sketch tab. */
+function useSketches(): Set<string> {
+  const { jobs } = useContext(C);
+  return useMemo(() => new Set(jobs.filter((j) => j.kind === 'sketch').flatMap((j) => j.outputs.map((o) => o.assetId))), [jobs]);
+}
+
 function AssetNode({ data, selected }: NodeProps) {
   const it = data as unknown as BoardItem;
   const { assets, usage, takeOf, story } = useContext(C);
   const a = assets.get(it.ref!);
   const used = a ? usage.get(a.id) ?? 0 : 0;
   const tk = a ? takeOf.get(a.id) : undefined;
+  const glow = useLatest().has(a?.id ?? ''), sketches = useSketches();
   if (!a) return <div className="dnode"><div className="cap"><b>Missing file</b></div><Handle type="source" position={Position.Right} id="out" /></div>;
   const status = tk ? (tk.picked ? 'pick' : tk.status) : null;
   return (
-    <div className={'dnode' + (a.kind === 'audio' ? ' audio' : '') + (selected ? ' sel' : '')}>
+    <div className={`dnode k-${sketches.has(a.id) ? 'sketch' : a.kind}` + (a.kind === 'audio' ? ' audio' : '') + (selected ? ' sel' : '') + (glow ? ' latest' : '')}>
       <Handle type="target" position={Position.Left} id="in" className="lin" isConnectable={false} />
       <div className="th">
         <img src={thumbUrl(a.id)} loading="lazy" draggable={false} alt="" />
-        <span className="kind"><Icon name={KIND_IC[a.kind] ?? 'image'} size={12} />{a.kind === 'image' ? 'Picture' : secs(a.duration_ms)}</span>
+        <span className="kind"><Icon name={sketches.has(a.id) ? 'sketch' : KIND_IC[a.kind] ?? 'image'} size={12} />{sketches.has(a.id) ? 'Sketch' : a.kind === 'image' ? 'Picture' : secs(a.duration_ms)}</span>
         <button type="button" className="more nodrag" title="Options (or right-click)" aria-label="Options" onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('driftboard-node-menu', { detail: { id: it.id, x: e.clientX, y: e.clientY } })); }}><Icon name="more" size={14} /></button>
         {(a.kind === 'video' || a.kind === 'audio') && <button type="button" className="playb nodrag" title="Play in the viewer" aria-label="Play in the viewer" onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('driftboard-node-select', { detail: it.id })); requestPlay(a.id); }}><Icon name="play" /></button>}
         {tk && <span className={'take ' + (status === 'pick' ? '' : status === 'approved' ? 'ok' : status === 'rejected' ? 'no' : 'dr')} title={`Take of shot “${tk.shot.name}”: ${status === 'pick' ? 'Pick' : status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : 'Draft'}`}>

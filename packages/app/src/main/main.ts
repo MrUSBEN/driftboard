@@ -130,7 +130,7 @@ async function onJobDone(jobId: string) {
     // no origin (Run again, Generate, Story runs): put results next to their first input on the board, else on a free spot
     const parent = p.jobs.inputs(jobId).map((i) => p.board.items().find((b) => b.kind === 'asset' && b.ref === i.assetId)).find(Boolean);
     if (parent) p.board.placeResults(parent.id, outs.map((o) => o.assetId));
-    else p.docs.batch('Add results', () => outs.forEach((o) => p.board.addAsset(o.assetId, 0, 0)));
+    else p.board.placeNew(outs.map((o) => o.assetId));
   }
   if (job?.shot_id && p.story.shot(job.shot_id)) for (const o of outs) p.story.addTake(job.shot_id, o.assetId);
   send('board');
@@ -558,7 +558,7 @@ function register() {
   h('boardPlace', (c: any[]) => changed(() => B().place(c)));
   h('boardAddNote', (x: number, y: number) => changed(() => B().addItem({ kind: 'note', x, y, w: 220, h: 120, text: '' }, 'Add note')));
   h('boardAddGroup', (x: number, y: number, w = 520, h = 360) => changed(() => B().addItem({ kind: 'group', x, y, w, h, text: 'Group' }, 'Add group')));
-  h('boardAddAssets', (ids: string[], x: number, y: number) => changed(() => project!.docs.batch('Add assets', () => ids.forEach((id, i) => B().addAsset(id, x + (i % 5) * 200, y + Math.floor(i / 5) * 150)))));
+  h('boardAddAssets', (ids: string[], x: number, y: number) => changed(() => x === 0 && y === 0 ? void B().placeNew(ids) : project!.docs.batch('Add assets', () => ids.forEach((id, i) => B().addAsset(id, x + (i % 5) * 200, y + Math.floor(i / 5) * 150)))));
   h('boardRemove', (ids: string[]) => changed(() => B().remove(ids)));
   /** Library delete: hide the assets (trash) and take them off the canvas, one undo step. Files and everything that uses them keep working. */
   h('libraryTrash', (ids: string[], on: boolean) => changed(() => project!.docs.batch(on ? 'Delete from library' : 'Restore from library', () => {
@@ -1022,6 +1022,7 @@ function register() {
     try {
       const a = await project.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {});
       await probeAsset(project, a.id);
+      if (!project.jobs.list().some((j) => j.kind === 'sketch' && project!.jobs.outputs(j.id).some((o) => o.assetId === a.id))) project.jobs.recordDone('sketch', [], [{ assetId: a.id, role: 'result' }], {});   // so the canvas knows it as a sketch
       const item = project.board.addAsset(a.id, 0, 0);
       if (name) project.story.setMeta(a.id, { name });
       send('board');
