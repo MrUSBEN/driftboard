@@ -15,6 +15,7 @@
 .skX:hover { background:var(--s4); color:var(--text); }
 
 /* body */
+.skArea { flex:1; min-height:0; display:flex; } .eaMount { flex:1; min-width:0; display:flex; }
 .skMain { flex:1; min-height:0; display:flex; position:relative; }
 .skTools { width:56px; flex:none; display:flex; flex-direction:column; align-items:center; gap:3px; padding:8px 0; border-right:1px solid var(--line); background:var(--s1); overflow-y:auto; scrollbar-width:none; }
 .skGroup { display:flex; flex-direction:column; align-items:center; gap:3px; width:100%; }

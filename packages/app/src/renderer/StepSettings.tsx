@@ -20,7 +20,7 @@ export function settingsOf(p: Manifest, has: Record<string, boolean>): Slot[] {
     && !(/_frames?$/.test(s.id) && inputIds.has(s.id.replace(/_frames?$/, ''))));   // frame counts of held frames and storyboard anchors are set by the seam, not here
 }
 
-export function StepSettings({ profile, values, onChange, onReset, size, onSize, foldKey }: {
+export function StepSettings({ profile, values, onChange, onReset, size, onSize, foldKey, note }: { /** "a change here is …" */ note?: string;
   profile: Manifest; values: Record<string, unknown>; onChange: (id: string, v: unknown) => void; onReset: () => void;
   /** the size this step uses, and a way to change it for this step only */ size?: SizeChoice; onSize?: (c: SizeChoice) => void; foldKey: string;
 }) {
@@ -51,7 +51,7 @@ export function StepSettings({ profile, values, onChange, onReset, size, onSize,
         <span className="xs faint">Advanced</span>
         {adv.map(field)}
       </>}
-      <span className="xs faint">{profile.title}. Your defaults live in Settings › ComfyUI; a change here is for this shot only.</span>
+      <span className="xs faint">{profile.title}. Your defaults live in Settings › ComfyUI; a change here is {note ?? 'for this shot only'}.</span>
     </Section>
   );
 }

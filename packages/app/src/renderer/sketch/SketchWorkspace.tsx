@@ -1,4 +1,4 @@
-import { openEditArea } from '../editArea/open.ts';
+import { areaNow, closeArea, openEditArea, setActiveArea, useAreas } from '../editArea/open.ts';
 import { setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
 /* Sketch tab: the workspace. Header with sketch tabs (New, Add), tools and library button on the left, canvas in the middle,
@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { api, assetUrl, C } from '../shared.tsx';
 import { useContext } from 'react';
 import { Icon, type IconName } from '../ui/Icon.tsx';
-import { Button, IconButton, Toggle } from '../ui/ui.tsx';
+import { Button, IconButton, Spinner, Toggle } from '../ui/ui.tsx';
 import { AddSource, usePick } from '../AddSource.tsx';
 import { ContextMenu, type MenuItem } from '../CanvasMenu.tsx';
 import { askText, askUser } from '../Ask.tsx';
@@ -19,7 +19,7 @@ import { CanvasSizeDialog, ColorPopover, NewSketchDialog, pickScreenColor } from
 import { DEFAULT_OPTS, PALETTE, TOOL_INFO, isShape, loadOpts, saveOpts, type Opts, type Tool } from './opts.ts';
 import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, deleteSelectionPixels, duplicateLayer, flatten, g2, layerToCutout, loadImage, mergeDown, mkCanvas, moveLayer, moveLayerBy, canvasB64, newTab, polyBounds, rectPoly, redoTab, removeLayer, renameTab, requestDraw, resetAll, selectTab, selectionToCutout, selectionToLayer, setLayerProp, setSelection, undoTab, uniqueName, useSketches, fitToDoc, type SLayer, type STab, type TextData } from './model.ts';
 import { FONTS, applyTextLayer } from './fill.ts';
-import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, saveTab, sketchFlat, uniqueEntryName, type LibEntry } from './library.ts';
+import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, patchEntries, saveTab, sketchFlat, lib, uniqueEntryName, type LibEntry } from './library.ts';
 
 /* pictures asked for from elsewhere (canvas / Library menus): "Sketch on this" */
 let pendingAssets: string[] = [];
@@ -36,7 +36,9 @@ const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', lasso: 'lasso', m
 
 export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void; onLeave: () => void }) {
   const S = useSketches(); const { assets, story } = useContext(C);
-  const tab = activeTab();
+  const A = useAreas(), area = A.list.find((s) => s.key === A.active) ?? null;   // an Edit area tab is shown instead of a sketch
+  const tab = area ? null : activeTab();
+  const lastSk = useRef(S.active); useEffect(() => { if (lastSk.current !== S.active) { lastSk.current = S.active; setActiveArea(null); } }, [S.active]);   // a sketch was opened or chosen
   const [opts, setOptsS] = useState<Opts>(loadOpts);
   const toolRef = useRef<Tool>(opts.tool); toolRef.current = opts.tool;
   /* with the Text tool, changing font / size / colour / opacity restyles the selected text layer (it stays editable) */
@@ -62,8 +64,8 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
 
   /* undo / redo for this area (Ctrl+Z under the pointer, and the top-bar button) */
   useEffect(() => registerUndo('sketch', {
-    undo: () => { const t = activeTab(); if (t) { undoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); }, redo: () => { const t = activeTab(); if (t) { redoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); },
-    info: () => { const t = activeTab(); return { canUndo: !!t?.undo.length, canRedo: !!t?.redo.length, undo: t?.undo[t.undo.length - 1]?.label, redo: t?.redo[t.redo.length - 1]?.label }; },
+    undo: () => { const ar = areaNow(); if (ar) { ar.ctl?.step(-1); return; } const t = activeTab(); if (t) { undoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); }, redo: () => { const ar = areaNow(); if (ar) { ar.ctl?.step(1); return; } const t = activeTab(); if (t) { redoTab(t); if (t.view.fitted) fitView(t); } requestDraw(); },
+    info: () => { const ar = areaNow(); if (ar) return { canUndo: !!ar.ctl?.canUndo(), canRedo: !!ar.ctl?.canRedo(), undo: 'Selection', redo: 'Selection' }; const t = activeTab(); return { canUndo: !!t?.undo.length, canRedo: !!t?.redo.length, undo: t?.undo[t.undo.length - 1]?.label, redo: t?.redo[t.redo.length - 1]?.label }; },
   }), []);
   useEffect(() => { undoChanged(); }, [S.rev]);
 
@@ -83,7 +85,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
       requestDraw();
     } catch (e) { notify((e as Error).message); }
   }, [assets, story.meta]);   // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { const f = () => { const ids = pendingAssets; pendingAssets = []; if (ids.length) void addPictures(ids); }; f(); window.addEventListener('driftboard-sketch-pending', f); return () => window.removeEventListener('driftboard-sketch-pending', f); }, [addPictures]);
+  useEffect(() => { const f = () => { const ids = pendingAssets; pendingAssets = []; if (!ids.length) return; setActiveArea(null); void (async () => { if (!lib().ready) await loadLib(); const e = ids.length === 1 ? lib().items.find((x) => x.kind === 'sketch' && x.sent === ids[0] && !x.trashed) : undefined; if (e) await openFromLib(e); else await addPictures(ids); })(); }; f(); window.addEventListener('driftboard-sketch-pending', f); return () => window.removeEventListener('driftboard-sketch-pending', f); }, [addPictures]);
 
   /* ---------- tabs ---------- */
   const save = async (t: STab) => { try { const e = await saveTab(t); notify(`Saved “${e.name}” to the sketch library`); } catch (err) { notify(`Could not save: ${(err as Error).message}`); } };
@@ -97,7 +99,17 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   const rename = async (t: STab) => { const n = await askText('Rename sketch', 'Name', { value: t.name, ok: 'Rename' }); if (n?.trim()) { renameTab(t, n); if (t.savedId) void renameEntry(t.savedId, n); } };
   const duplicate = (t: STab) => { const c = flatten(t, false); newTab({ name: uniqueName(`${t.name} copy`), w: t.w, h: t.h, paper: t.paper, canvas: undefined }); const n = activeTab()!; n.layers[0]!.canvas = c; n.layers[0]!.name = 'Copy'; requestDraw(); };
   const sendToCanvas = async (t: STab) => {
-    try { const r = await api.sketchToCanvas(await canvasB64(flatten(t)), t.name); if (r.ok) notify(`“${t.name}” is on the canvas and in the Library`); else notify(r.error); } catch (e) { notify((e as Error).message); }
+    try {
+      const e = await saveTab(t);   // kept in the sketch library too, so it can be changed later
+      let replace: string | undefined;
+      if (e.sent && assets.get(e.sent) && !story.meta[e.sent]?.trashed) {
+        const r = await askUser({ title: 'Send again?', message: `“${t.name}” was sent to the canvas before. Replace that picture, or send a new one beside it? A replaced picture goes to the Trash.`, buttons: [{ id: 'cancel', label: 'Cancel' }, { id: 'new', label: 'Send a new copy' }, { id: 'replace', label: 'Replace it', kind: 'primary' }] });
+        if (r !== 'new' && r !== 'replace') return; if (r === 'replace') replace = e.sent;
+      }
+      const r = await api.sketchToCanvas(await canvasB64(flatten(t)), t.name, replace); if (!r.ok) return notify(r.error);
+      await patchEntries([e.id], { sent: r.assetId });
+      notify(replace ? `“${t.name}” was replaced on the canvas` : `“${t.name}” is on the canvas and in the Library`);
+    } catch (e) { notify((e as Error).message); }
   };
   const tabMenu = (t: STab, x: number, y: number) => setMenu({ x, y, items: [
     { label: 'Save to the sketch library', icon: 'export', hint: 'Ctrl+S', onClick: () => void save(t) },
@@ -126,7 +138,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   /** The visible sketch goes to the edit model; what it changes inside the selection comes back as a new layer. */
   const editArea = async (t: STab) => {
     const flat = flatten(t); const r = await api.areaCrop(await canvasB64(flat)); if (!r.ok) return notify(r.error);
-    openEditArea({ assetId: r.assetId, poly: t.sel ?? undefined, onPatch: (c, x, y) => { addLayer(t, { name: 'Edit', canvas: c, x, y, label: 'Edit area' }); requestDraw(); notify('The edit is on a new layer'); } });
+    void openEditArea({ assetId: r.assetId, poly: t.sel ?? undefined, onPatch: (c, x, y) => { if (!S.tabs.includes(t)) return false; selectTab(t.key); setActiveArea(null); addLayer(t, { name: 'Edit', canvas: c, x, y, label: 'Edit area' }); requestDraw(); notify('The edit is on a new layer'); return true; } });
   };
   const canvasMenu = (x: number, y: number) => { if (activeTab()) { setMenu(null); setPop({ x, y }); } };
   const layerMenu = (l: SLayer, x: number, y: number) => { const t = activeTab(); if (!t) return; const i = t.layers.indexOf(l); setMenu({ x, y, items: [
@@ -157,7 +169,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null; if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
-      if (document.querySelector('.dscrim, .dmenu, .dpop')) return;
+      if (areaNow() || document.querySelector('.dscrim, .dmenu, .dpop')) return;
       const { opts: o, tab: t, crop: cr } = keyRef.current; const ctrl = e.ctrlKey || e.metaKey; const k = e.key.toLowerCase();
       if (ctrl) {
         if (k === 's' && t) { e.preventDefault(); void save(t); }
@@ -192,11 +204,17 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
       <header className="skHead">
         <div className="skTabs" role="tablist" aria-label="Open sketches">
           {S.tabs.map((t) => (
-            <div key={t.key} role="tab" aria-selected={t.key === S.active} tabIndex={0} className={'skTab' + (t.key === S.active ? ' on' : '')} title={`${t.name} · ${t.w}×${t.h}. Double-click or right-click to rename and save.`}
-              onClick={() => selectTab(t.key)} onDoubleClick={() => void rename(t)} onContextMenu={(e) => { e.preventDefault(); selectTab(t.key); tabMenu(t, e.clientX, e.clientY); }} onAuxClick={(e) => { if (e.button === 1) void close(t); }}
+            <div key={t.key} role="tab" aria-selected={!area && t.key === S.active} tabIndex={0} className={'skTab' + (!area && t.key === S.active ? ' on' : '')} title={`${t.name} · ${t.w}×${t.h}. Double-click or right-click to rename and save.`}
+              onClick={() => { selectTab(t.key); setActiveArea(null); }} onDoubleClick={() => void rename(t)} onContextMenu={(e) => { e.preventDefault(); selectTab(t.key); setActiveArea(null); tabMenu(t, e.clientX, e.clientY); }} onAuxClick={(e) => { if (e.button === 1) void close(t); }}
               onKeyDown={(e) => { if (e.key === 'F2') void rename(t); }}>
               <span className="skTn">{t.name}</span>{t.dirty && <i className="skDirty" title="Not saved to the sketch library" />}
               <button type="button" className="skX" aria-label={`Close ${t.name}`} title="Close" onClick={(e) => { e.stopPropagation(); void close(t); }}><Icon name="x" size={11} /></button>
+            </div>
+          ))}
+          {A.list.map((s) => (
+            <div key={s.key} role="tab" aria-selected={s === area} tabIndex={0} className={'skTab' + (s === area ? ' on' : '')} title={`${s.title}. It goes on while you work elsewhere; closing it keeps it as a draft (Edit area… on the picture brings it back).`} onClick={() => setActiveArea(s.key)} onAuxClick={(e) => { if (e.button === 1) closeArea(s.key); }}>
+              {s.running ? <Spinner /> : <Icon name="wand" size={13} />}<span className="skTn">{s.title}</span>
+              <button type="button" className="skX" aria-label={`Close ${s.title}`} title="Close (kept as a draft)" onClick={(e) => { e.stopPropagation(); closeArea(s.key); }}><Icon name="x" size={11} /></button>
             </div>
           ))}
           <Button size="sm" kind="quiet" icon="plus" title="A new empty sketch" onClick={() => setNewDlg(true)}>New</Button>
@@ -212,7 +230,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
         </>}
         <IconButton size="sm" icon="x" label="Leave the sketch tab (your sketches stay open)" onClick={onLeave} />
       </header>
-      <div className="skMain">
+      {area ? <AreaMount key={area.key} el={area.el} /> : <div className="skMain">
         <nav className="skTools" aria-label="Sketch tools">
           {TOOLS.map((g, gi) => <div key={g.group} className="skGroup">{gi > 0 && <span className="skSep" />}{g.items.map((t) => <button key={t} type="button" className={opts.tool === t ? 'on' : ''} aria-pressed={opts.tool === t} aria-label={TOOL_INFO[t].label} title={`${TOOL_INFO[t].label} (${TOOL_INFO[t].key})`} onClick={() => setOpts({ tool: t })} onContextMenu={(e) => { e.preventDefault(); setOpts({ tool: t }); const r = e.currentTarget.getBoundingClientRect(); setMenu(null); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={TOOL_ICON[t]} size={19} /></button>)}</div>)}
           <span className="sp" />
@@ -229,14 +247,21 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
                 <Button icon="library" onClick={() => setLibOpen(true)}>Sketch library</Button></div></div>}
         </div>
         {tab && <SketchLayers tab={tab} onMenu={layerMenu} />}
-      </div>
-      <ContextBar onEditArea={() => tab && void editArea(tab)} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} />
-      {pop && <OptionsPopup x={pop.x} y={pop.y} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} onSize={() => setSizeDlg(true)} onClose={() => setPop(null)} />}
+      </div>}
+      {!area && <ContextBar onEditArea={() => tab && void editArea(tab)} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} />}
+      {pop && !area && <OptionsPopup x={pop.x} y={pop.y} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} onSize={() => setSizeDlg(true)} onClose={() => setPop(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {newDlg && <NewSketchDialog name={uniqueName('Sketch')} onClose={() => setNewDlg(false)} onCreate={(o) => { setNewDlg(false); newTab(o); }} />}
       {sizeDlg && tab && <CanvasSizeDialog tab={tab} onClose={() => { setSizeDlg(false); requestDraw(); }} />}
     </section>
   );
+}
+
+/** The place an Edit area's own element is shown in (moved, not made again, so it keeps everything). */
+function AreaMount({ el }: { el: HTMLElement }) {
+  const host = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { host.current!.append(el); return () => { el.remove(); }; }, [el]);
+  return <div ref={host} className="skArea" />;
 }
 
 /* ---------- right-click: the options of the current tool, where the pointer is ---------- */

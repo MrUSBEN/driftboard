@@ -254,7 +254,7 @@ export function App() {
       {settings && <SettingsSheet pane={settings} setPane={setSettings} onClose={() => setSettings(null)} notify={notify} />}
       <WorkflowImportHost notify={notify} />
       <AskHost />
-      {project && <EditAreaHost notify={notify} />}
+      {project && <EditAreaHost projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} />}
       <ContinuityHost />
       {project && <MediaPeek showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} />}
       {project && <CommandPaletteHost {...paletteHost} />}

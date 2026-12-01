@@ -171,7 +171,7 @@ export interface AppApi {
   sketchRemove(ids: string[]): Promise<void>;
   /** A flattened sketch (PNG) becomes a project asset and lands on the canvas. */
   assetData(id: string): Promise<{ mime: string; b64: string } | null>;
-  sketchToCanvas(pngBase64: string, name: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  sketchToCanvas(pngBase64: string, name: string, replace?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** Your own ComfyUI workflows (see main/workflows.ts). */
   workflowPick(): Promise<import('./workflows.ts').WorkflowRead | { ok: false; error: string; cancelled: true }>;
   workflowFile(file: string): Promise<import('./workflows.ts').WorkflowRead>;

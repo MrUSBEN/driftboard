@@ -1052,14 +1052,20 @@ function register() {
     const fsp = await import('node:fs/promises'); const ext = a.ext.toLowerCase();
     return { mime: ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg' : ext === 'webp' ? 'image/webp' : 'image/png', b64: (await fsp.readFile(project.assets.pathFor(a))).toString('base64') };
   });
-  h('sketchToCanvas', async (b64: string, name: string) => {
+  /** `replace`: the picture this sketch became before; its places on the canvas get the new one and it goes to the Trash. */
+  h('sketchToCanvas', async (b64: string, name: string, replace?: string) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     try {
       const a = await project.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {});
       await probeAsset(project, a.id);
       if (!project.jobs.list().some((j) => j.kind === 'sketch' && project!.jobs.outputs(j.id).some((o) => o.assetId === a.id))) send('job', jobView(project.jobs.recordDone('sketch', [], [{ assetId: a.id, role: 'result' }], {})));   // so the canvas knows it as a sketch
-      const item = project.board.addAsset(a.id, 0, 0);
-      if (name) project.story.setMeta(a.id, { name });
+      const p = project, olds = replace && replace !== a.id ? p.board.items().filter((i) => i.kind === 'asset' && i.ref === replace) : [];
+      const item = p.docs.batch('Send the sketch', () => {
+        if (replace && replace !== a.id) { const m = p.story.meta(replace); p.story.setMeta(a.id, { tags: m.tags, folder: m.folder, note: m.note } as never); p.story.trashAssets([a.id], false); for (const o of olds) p.board.update(o.id, { ref: a.id }, 'Replace the sketch'); p.story.trashAssets([replace], true); }
+        else if (p.story.meta(a.id).trashed) p.story.trashAssets([a.id], false);
+        if (name) p.story.setMeta(a.id, { name });
+        return olds[0] ?? p.board.placeNew([a.id])[0]!;
+      });
       send('board');
       return { ok: true, assetId: a.id, itemId: item.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }

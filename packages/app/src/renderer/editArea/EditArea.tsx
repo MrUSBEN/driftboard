@@ -1,21 +1,22 @@
 /* Edit area: select a part of a picture, say what should change, and only that part changes. The model edits the whole picture (or a zoomed
    part of it); blend.ts lines its result up, fits the colours and blends it in with a soft edge. Everything stays adjustable, also later. */
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { C, api, imageSlots, thumbUrl } from '../shared.tsx';
+import { createPortal } from 'react-dom';
+import { C, api, imageSlots, thumbUrl, valuesOfDraft } from '../shared.tsx';
 import { sizeInfo, resolveSize, withSize } from '../size.tsx';
-import { SizeRow } from '../PrepInput.tsx';
+import { PrepInput, SizeRow } from '../PrepInput.tsx';
+import { StepSettings } from '../StepSettings.tsx';
 import { AddSource } from '../AddSource.tsx';
 import { MentionBox, resolveMentions } from '../MentionBox.tsx';
 import { assetName } from '../Canvas.tsx';
 import { Icon, type IconName } from '../ui/Icon.tsx';
 import { Button, IconButton, Notice, Seg, Spinner, Stepper, Tile, Toggle } from '../ui/ui.tsx';
 import { align, blend, colourField, lumaAt, placeOf, rgbAt, signedDistance, spill } from './blend.ts';
-import { openEditArea, type AreaRecord, type EditAreaReq, type OutSize, type Rect, type Settings } from './open.ts';
+import { areaChanged, closeArea, freshResults, loadAreas, openEditArea, putDraft, useAreas, type AreaRecord, type AreaResult as Result, type AreaSession, type OutSize, type Rect, type Settings } from './open.ts';
 import './editArea.css';
 
 export { openEditArea };
-interface Result { job: string; asset?: string; state: 'queued' | 'running' | 'done' | 'failed'; error?: string; rect: Rect | null; pct?: number }
-type Tool = 'brush' | 'lasso' | 'box' | 'ellipse';
+type Tool = 'box' | 'lasso' | 'ellipse' | 'brush' | 'eraser';
 type P = { x: number; y: number };
 
 const mk = (w: number, h: number) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
@@ -27,16 +28,25 @@ async function pictureOf(id: string): Promise<HTMLCanvasElement> {
 }
 const b64Of = (c: HTMLCanvasElement) => new Promise<string>((res, rej) => c.toBlob((b) => { if (!b) return rej(new Error('Could not write the picture.')); const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = () => rej(new Error('Could not write the picture.')); r.readAsDataURL(b); }, 'image/png'));
 const defFeather = (side: number) => Math.round(Math.max(8, side * 0.018));
+const TOOLS: { id: Tool; key: string; icon: IconName; label: string; hint: string }[] = [
+  { id: 'box', key: 'M', icon: 'marquee', label: 'Box', hint: 'Drag a box. Shift = square, Alt = from the centre.' },
+  { id: 'lasso', key: 'L', icon: 'lasso', label: 'Freehand select', hint: 'Draw around what should change.' },
+  { id: 'ellipse', key: 'O', icon: 'ellipse', label: 'Ellipse', hint: 'Drag an ellipse. Shift = circle, Alt = from the centre.' },
+  { id: 'brush', key: 'B', icon: 'brush', label: 'Brush', hint: 'Paint what should change. Hold Shift and drag sideways to change the size.' },
+  { id: 'eraser', key: 'E', icon: 'eraser', label: 'Eraser', hint: 'Paint parts off the selection. Hold Shift and drag sideways to change the size.' },
+];
 const KEEP = 'Change only what is asked. Keep everything else in <Picture 1> exactly the same: composition, framing, people, clothes, colours and light.';
 
-export function EditAreaHost({ notify }: { notify: (m: string) => void }) {
-  const [req, setReq] = useState<(EditAreaReq & { n: number }) | null>(null);
-  useEffect(() => { let n = 0; const f = (e: Event) => setReq({ ...(e as CustomEvent<EditAreaReq>).detail, n: ++n }); window.addEventListener('driftboard-edit-area', f); return () => window.removeEventListener('driftboard-edit-area', f); }, []);
-  return req ? <EditArea key={req.n} req={req} notify={notify} onClose={() => setReq(null)} /> : null;
+/** Keeps every open edit alive. Each one is drawn into its own element; the Sketch workspace shows the one whose tab is chosen. */
+export function EditAreaHost({ projectDir, selectedAssets, notify }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void }) {
+  const A = useAreas();
+  useEffect(() => { void loadAreas(); }, [projectDir]);
+  return <>{A.list.map((s) => createPortal(<EditArea key={s.key} sess={s} active={A.active === s.key} selected={selectedAssets} notify={notify} onClose={(done) => closeArea(s.key, done)} />, s.el, s.key))}</>;
 }
 
-function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: string) => void; onClose: () => void }) {
+function EditArea({ sess, active, selected, notify, onClose }: { sess: AreaSession; active: boolean; selected: string[]; notify: (m: string) => void; onClose: (done: boolean) => void }) {
   const { assets, profiles, story } = useContext(C);
+  const req = sess.req;
   const models = profiles.filter((p) => p.kind === 'image' && imageSlots(p).length > 0 && p.slots.some((s) => s.role === 'prompt'));
   const [err, setErr] = useState('');
   const [source, setSource] = useState('');            // the picture being edited (for a reopened result: the one it was made from)
@@ -47,12 +57,16 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
   const [size, setSize] = useState<{ W: number; H: number } | null>(null);
   const [rev, setRev] = useState(0);                    // the mask changed
   const [tool, setTool] = useState<Tool>('brush');
-  const [erase, setErase] = useState(false);
+  const [minus, setMinus] = useState(false);           // what is drawn is taken off the selection
+  const erase = minus || tool === 'eraser';
+  const [pop, setPop] = useState<P | null>(null);
   const [brush, setBrush] = useState(60);
   const [profileId, setProfileId] = useState(models[0]?.id ?? '');
   const [prompt, setPrompt] = useState('');
   const [keep, setKeep] = useState(true);
   const [refs, setRefs] = useState<string[]>([]);
+  const [vals, setVals] = useState<Record<string, Record<string, unknown>>>({});   // the model's own settings, by model
+  const [writing, setWriting] = useState(false); const [before, setBefore] = useState<string | null>(null);   // the prompt before Enhance
   const [zoom, setZoom] = useState(false);
   const [outSize, setOutSize] = useState<OutSize>({});
   const [count, setCount] = useState(1);
@@ -78,20 +92,26 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
     let live = true;
     void (async () => {
       try {
-        const rec = req.onPatch ? null : await api.areaRecord(req.assetId);
-        const base = rec && assets.get(rec.source) ? rec.source : req.assetId;
+        const dr = sess.draft; const rec = req.onPatch || dr ? null : await api.areaRecord(req.assetId);
+        const base = dr ? dr.source : rec && assets.get(rec.source) ? rec.source : req.assetId;
         const c = await pictureOf(base); if (!live) return;
         src.current = c; srcData.current = g2(c).getImageData(0, 0, c.width, c.height);
         const k = Math.min(1, 1280 / Math.max(c.width, c.height)); const m = mk(c.width * k, c.height * k); mask.current = m;
-        if (rec && base === rec.source) {
+        if (dr) {
+          const i = new Image(); await new Promise<void>((res) => { i.onload = () => res(); i.onerror = () => res(); i.src = 'data:image/png;base64,' + dr.mask; }); g2(m).drawImage(i, 0, 0, m.width, m.height);
+          setPrompt(dr.prompt); setKeep(dr.keep); setRefs(dr.refs.filter((x) => assets.get(x))); setSt(dr.settings); setZoom(dr.zoom); setOutSize(dr.out ?? {}); setVals(dr.values ?? {}); if (models.some((x) => x.id === dr.profileId)) setProfileId(dr.profileId);
+          const rs = await freshResults(dr.results); if (!live) return; setResults(rs); setCur(dr.cur && rs.some((r) => r.asset === dr.cur) ? dr.cur : null);
+          if (sess.note) { notify(sess.note); sess.note = undefined; }
+        } else if (rec && base === rec.source) {
           const i = new Image(); await new Promise<void>((res) => { i.onload = () => res(); i.onerror = () => res(); i.src = 'data:image/png;base64,' + rec.mask; }); g2(m).drawImage(i, 0, 0, m.width, m.height);
-          setPrompt(rec.prompt); setKeep(rec.keep); setRefs(rec.refs.filter((x) => assets.get(x))); setSt(rec.settings); setZoom(rec.zoom); setOutSize(rec.out ?? {}); if (models.some((x) => x.id === rec.profileId)) setProfileId(rec.profileId);
+          setPrompt(rec.prompt); setKeep(rec.keep); setRefs(rec.refs.filter((x) => assets.get(x))); setSt(rec.settings); setZoom(rec.zoom); setOutSize(rec.out ?? {}); if (rec.values) setVals({ [rec.profileId]: rec.values }); if (models.some((x) => x.id === rec.profileId)) setProfileId(rec.profileId);
           if (assets.get(rec.edit)) { setResults([{ job: 'kept', asset: rec.edit, state: 'done', rect: rec.rect }]); setCur(rec.edit); }
         } else {
           if (req.poly && req.poly.length > 2) { const g = g2(m); g.fillStyle = '#fff'; g.beginPath(); req.poly.forEach((p, i) => (i ? g.lineTo(p.x * k, p.y * k) : g.moveTo(p.x * k, p.y * k))); g.closePath(); g.fill(); }
           setSt((s) => ({ ...s, feather: defFeather(Math.min(c.width, c.height)) }));
         }
         setBrush(Math.round(Math.max(16, Math.min(c.width, c.height) * 0.08)));
+        sess.title = req.onPatch ? 'Edit: sketch' : `Edit: ${nameOf(base)}`; sess.ready = true; areaChanged();
         remember(); setSource(base); setSize({ W: c.width, H: c.height }); setRev((r) => r + 1);
       } catch (e) { if (live) setErr((e as Error).message); }
     })();
@@ -133,21 +153,42 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
       try { const c = mk(r.w, r.h); g2(c).drawImage(src.current, -r.x, -r.y); const made = await api.areaCrop(await b64Of(c), source); if (!made.ok) throw new Error(made.error); picture = made.assetId; } catch (e) { setBusy(''); return setErr((e as Error).message); }
       setBusy('');
     }
-    const slot = imageSlots(model)[0]!; const tag = (id: string) => (id === 'this' ? '<Picture 1>' : refs.includes(id) ? `<Picture ${refs.indexOf(id) + 2}>` : undefined);
+    const tag = (id: string) => (id === 'this' ? '<Picture 1>' : refs.includes(id) ? `<Picture ${refs.indexOf(id) + 2}>` : undefined);
     const text = resolveMentions(prompt, tag, () => undefined) + (keep ? String.fromCharCode(10, 10) + KEEP : '');
     const ps = model.slots.find((s) => s.type === 'text' && s.role === 'prompt')!;
-    let values: Record<string, unknown> = { [ps.id]: text, [slot.id]: slot.type === 'image_list' ? [picture, ...refs].slice(0, slot.max) : picture };
+    const mine = vals[model.id] ?? {}, pics = [picture, ...refs];
+    let values: Record<string, unknown> = { ...valuesOfDraft(model, { profileId: model.id, values: { ...mine }, inputs: {}, title: '' }), [ps.id]: text };
+    for (const s of imageSlots(model)) { const take = pics.splice(0, s.type === 'image_list' ? s.max : 1); if (take.length) values[s.id] = s.type === 'image_list' ? take : take[0]; }
     const det = model.slots.find((s) => s.type === 'enum' && s.numbers && Object.values(s.numbers).includes('long_side'));
-    if (det && det.type === 'enum') values[det.id] = Object.keys(det.numbers!).find((k) => det.numbers![k] === 'long_side');
+    if (det && det.type === 'enum' && mine[det.id] === undefined) values[det.id] = Object.keys(det.numbers!).find((k) => det.numbers![k] === 'long_side');
     if (sizeInfo(model).ok && planned) values = withSize(values, planned);
     const add: Result[] = [];
     for (let i = 0; i < count; i++) {
-      const q = await api.generate(model.id, { ...values, seed: Math.floor(Math.random() * 2 ** 31) }, undefined, undefined, { ignoreWarnings: true });
+      const q = await api.generate(model.id, { ...values, ...(model.slots.some((s) => s.role === 'seed') ? { seed: typeof mine.seed === 'number' ? mine.seed + i : Math.floor(Math.random() * 2 ** 31) } : {}) }, undefined, undefined, { ignoreWarnings: true });
       if (!q.ok) { setErr(q.error); break; }
       add.push({ job: q.job.id, state: 'queued', rect: r });
     }
     if (add.length) setResults((l) => [...l, ...add]);
   };
+  /** The LLM writes the prompt for this model from what is asked; the old text can be brought back. */
+  const enhance = async () => {
+    if (!model || !prompt.trim()) return; setWriting(true); setErr('');
+    try {
+      const idea = resolveMentions(prompt, (id) => (id === 'this' ? '<Picture 1>' : refs.includes(id) ? `<Picture ${refs.indexOf(id) + 2}>` : undefined), () => undefined);
+      const r = await api.llmEnhance({ profileId: model.id, idea, inputs: [{ n: 1, role: 'the picture to edit', name: nameOf(source) }, ...refs.map((x, i) => ({ n: i + 2, role: 'reference picture', name: nameOf(x) }))] });
+      if (!r.ok) { if (r.error !== 'Cancelled') setErr(r.error); } else { setBefore(prompt); setPrompt(r.prompt); }
+    } catch (e) { setErr((e as Error).message); }
+    setWriting(false);
+  };
+  const running = results.filter((r) => r.state === 'queued' || r.state === 'running').length;
+  useEffect(() => { if (sess.running !== running) { sess.running = running; areaChanged(); } }, [running]);   // eslint-disable-line react-hooks/exhaustive-deps
+  // remembered as a draft, so a closed tab or the next start of the app brings it back
+  useEffect(() => {
+    if (!size || !mask.current) return;
+    const t = setTimeout(() => { void b64Of(mask.current!).then((m) => { const d = { key: sess.key, assetId: req.assetId, open: true, updated: Date.now(), source, mask: m, settings: st, prompt, keep, refs, profileId, zoom, out: outSize, values: vals, results: results.map(({ pct: _p, ...r }) => r), cur }; sess.draft = d; if (alive.current && (prompt.trim() || results.length || sel)) putDraft(d); }).catch(() => {}); }, 500);
+    return () => clearTimeout(t);
+  }, [size, rev, st, prompt, keep, refs, profileId, zoom, outSize, vals, results.map((r) => r.job + r.state + (r.asset ?? '')).join(), cur]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
     const a = api.onJob((j) => setResults((l) => l.map((x) => (x.job !== j.id ? x : j.status === 'done' && j.outputs[0] ? { ...x, state: 'done', asset: j.outputs[0].assetId } : j.status === 'failed' || j.status === 'cancelled' ? { ...x, state: 'failed', error: j.error ?? 'Cancelled' } : { ...x, state: j.status === 'running' ? 'running' : 'queued' }))));
     const b = api.onProgress((id, f) => setResults((l) => l.map((x) => (x.job === id ? { ...x, pct: f } : x))));
@@ -217,12 +258,12 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
         const b = full.box, w = b.x1 - b.x0, h = b.y1 - b.y0, c = mk(w, h), g = g2(c);
         const im = g2(full.c).getImageData(b.x0, b.y0, w, h), o = g2(src.current!).getImageData(b.x0, b.y0, w, h).data;
         for (let i = 0; i < w * h; i++) if (im.data[i * 4] === o[i * 4] && im.data[i * 4 + 1] === o[i * 4 + 1] && im.data[i * 4 + 2] === o[i * 4 + 2]) im.data[i * 4 + 3] = 0;   // only what changed
-        g.putImageData(im, 0, 0); req.onPatch(c, b.x0, b.y0); setBusy(''); onClose(); return;
+        g.putImageData(im, 0, 0); if (req.onPatch(c, b.x0, b.y0)) { setBusy(''); onClose(true); return; }
       }
-      const m = mask.current!; const rec: AreaRecord = { source, edit: cur, mask: await b64Of(m), settings: st, prompt, keep, rect: curRes?.rect ?? null, refs, profileId, zoom, out: outSize };
+      const m = mask.current!; const rec: AreaRecord = { source, edit: cur, mask: await b64Of(m), settings: st, prompt, keep, rect: curRes?.rect ?? null, refs, profileId, zoom, out: outSize, values: vals[profileId] };
       const r = await api.areaSave(await b64Of(full.c), rec); setBusy('');
       if (!r.ok) return setErr(r.error);
-      notify('The picture with the changed part is on the canvas, next to the original.'); req.onDone?.(r.assetId); onClose();
+      notify('The picture with the changed part is on the canvas, next to the original.'); sess.req.onDone?.(r.assetId); onClose(true);
     } catch (e) { setBusy(''); setErr((e as Error).message); }
   };
 
@@ -233,8 +274,9 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
   const hover = useRef<P | null>(null), space = useRef(false);
   const [, redraw] = useState(0);
   const toPic = (e: { clientX: number; clientY: number }): P => { const r = cv.current!.getBoundingClientRect(); return { x: (e.clientX - r.left - vp.current.x) / vp.current.z, y: (e.clientY - r.top - vp.current.y) / vp.current.z }; };
+  const painting = tool === 'brush' || tool === 'eraser', maxBrush = size ? Math.round(Math.min(size.W, size.H) * 0.5) : 500;
   const draw = () => {
-    const c = cv.current, w = wrap.current, s = size; if (!c || !w || !s || !src.current) return;
+    const c = cv.current, w = wrap.current, s = size; if (!c || !w || !s || !src.current || w.clientWidth < 40 || w.clientHeight < 40) return;   // not shown now
     const dpr = window.devicePixelRatio || 1, vw = w.clientWidth, vh = w.clientHeight; if (c.width !== Math.round(vw * dpr) || c.height !== Math.round(vh * dpr)) { c.width = Math.round(vw * dpr); c.height = Math.round(vh * dpr); }
     const v = vp.current; if (v.fit) { v.z = Math.min((vw - 32) / s.W, (vh - 32) / s.H); v.x = (vw - s.W * v.z) / 2; v.y = (vh - s.H * v.z) / 2; }
     const g = c.getContext('2d')!; g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, vw, vh); g.imageSmoothingQuality = 'high'; g.imageSmoothingEnabled = v.z < 2;
@@ -248,7 +290,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
     }
     if (!hold && rect) { g.setLineDash([7, 5]); g.lineWidth = 1.5; g.strokeStyle = '#FFD27A'; g.strokeRect(v.x + rect.x * v.z, v.y + rect.y * v.z, rect.w * v.z, rect.h * v.z); g.setLineDash([]); }
     const i = ix.current;
-    if (i && i.mode !== 'pan' && i.mode !== 'size' && i.mode !== 'brush' && i.pts.length) {
+    if (i && i.mode !== 'pan' && i.mode !== 'size' && i.mode !== 'brush' && i.mode !== 'eraser' && i.pts.length) {
       const X = (p: P) => v.x + p.x * v.z, Y = (p: P) => v.y + p.y * v.z; const a = i.pts[0]!, b = i.pts.at(-1)!;
       g.beginPath();
       if (i.mode === 'lasso') i.pts.forEach((p, k) => (k ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p))));
@@ -256,7 +298,12 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
       else g.ellipse((X(a) + X(b)) / 2, (Y(a) + Y(b)) / 2, Math.abs(X(b) - X(a)) / 2, Math.abs(Y(b) - Y(a)) / 2, 0, 0, Math.PI * 2);
       g.lineWidth = 1.5; g.strokeStyle = '#fff'; g.stroke(); g.setLineDash([5, 5]); g.strokeStyle = '#111'; g.stroke(); g.setLineDash([]);
     }
-    if (hover.current && tool === 'brush' && !space.current) { g.beginPath(); g.arc(v.x + hover.current.x * v.z, v.y + hover.current.y * v.z, Math.max(2, (brush / 2) * v.z), 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = '#fff'; g.stroke(); g.lineWidth = 0.75; g.strokeStyle = '#111'; g.stroke(); }
+    if (i?.mode === 'size') {   // the size, while it is being dragged
+      const q = { x: v.x + i.pts[0]!.x * v.z, y: v.y + i.pts[0]!.y * v.z }, bx = q.x - 95, by = q.y + Math.max(24, (brush / 2) * v.z + 16);
+      g.fillStyle = 'rgba(15,27,45,.88)'; g.beginPath(); g.roundRect(bx, by, 190, 30, 9); g.fill(); g.fillStyle = 'rgba(255,255,255,.22)'; g.beginPath(); g.roundRect(bx + 10, by + 12, 110, 6, 3); g.fill();
+      g.fillStyle = '#FF6B4A'; g.beginPath(); g.roundRect(bx + 10, by + 12, Math.max(6, 110 * Math.min(1, brush / maxBrush)), 6, 3); g.fill(); g.fillStyle = '#fff'; g.font = '600 12px "JetBrains Mono Variable", monospace'; g.textBaseline = 'middle'; g.fillText(`${brush} px`, bx + 130, by + 16);
+    }
+    if (hover.current && painting && !space.current) { g.beginPath(); g.arc(v.x + hover.current.x * v.z, v.y + hover.current.y * v.z, Math.max(2, (brush / 2) * v.z), 0, Math.PI * 2); g.lineWidth = 1.5; g.strokeStyle = '#fff'; g.stroke(); g.lineWidth = 0.75; g.strokeStyle = '#111'; g.stroke(); }
   };
   useEffect(() => { draw(); });
   useEffect(() => { const w = wrap.current; if (!w) return; const ro = new ResizeObserver(() => redraw((n) => n + 1)); ro.observe(w); return () => ro.disconnect(); }, []);
@@ -264,21 +311,23 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
   const down = (e: React.PointerEvent) => {
     if (!size) return; try { (e.target as HTMLElement).setPointerCapture(e.pointerId); } catch { /* no active pointer */ }
     const p = toPic(e);
-    if (e.button === 1 || e.button === 2 || space.current) { ix.current = { mode: 'pan', x: e.clientX, y: e.clientY, px: vp.current.x, py: vp.current.y, pts: [] }; return; }
+    if (e.button === 1 || space.current) { ix.current = { mode: 'pan', x: e.clientX, y: e.clientY, px: vp.current.x, py: vp.current.y, pts: [] }; return; }
     if (e.button !== 0) return;
-    if (tool === 'brush' && e.shiftKey) { ix.current = { mode: 'size', x: e.clientX, y: brush, px: 0, py: 0, pts: [p] }; return; }   // Shift and drag sideways: brush size, as in Sketch
+    if (painting && e.shiftKey) { ix.current = { mode: 'size', x: e.clientX, y: brush, px: 0, py: 0, pts: [p] }; return; }   // Shift and drag sideways: brush size, as in Sketch
     if (view !== 'orig' && shown.current) setView('orig');   // painting: show the selection on the picture
-    ix.current = { mode: tool, x: 0, y: 0, px: 0, py: 0, pts: [p] };
-    if (tool === 'brush') { dab(p, p); draw(); }
+    ix.current = { mode: tool, x: 0, y: 0, px: p.x, py: p.y, pts: [p] };
+    if (painting) { dab(p, p); draw(); }
   };
   const move = (e: React.PointerEvent) => {
     if (!size) return; const p = toPic(e); hover.current = p; const i = ix.current;
     if (!i) { draw(); return; }
     if (i.mode === 'pan') { vp.current = { ...vp.current, fit: false, x: i.px + e.clientX - i.x, y: i.py + e.clientY - i.y }; draw(); return; }
-    if (i.mode === 'size') { hover.current = i.pts[0]!; setBrush(Math.max(4, Math.min(Math.round(Math.min(size.W, size.H) * 0.5), Math.round(i.y + ((e.clientX - i.x) * 0.8) / vp.current.z)))); return; }
-    if (i.mode === 'brush') { dab(i.pts.at(-1)!, p); i.pts.push(p); draw(); return; }
-    if (i.mode === 'lasso') i.pts.push(p); else i.pts = [i.pts[0]!, p];
-    draw();
+    if (i.mode === 'size') { hover.current = i.pts[0]!; setBrush(Math.max(4, Math.min(maxBrush, Math.round(i.y + ((e.clientX - i.x) * 0.8) / vp.current.z)))); return; }
+    if (i.mode === 'brush' || i.mode === 'eraser') { dab(i.pts.at(-1)!, p); i.pts.push(p); draw(); return; }
+    if (i.mode === 'lasso') { i.pts.push(p); draw(); return; }
+    // Shift: square or circle, Alt: from the centre (as in Sketch)
+    const o = { x: i.px, y: i.py }; let dx = p.x - o.x, dy = p.y - o.y; if (e.shiftKey) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = Math.sign(dx || 1) * m; dy = Math.sign(dy || 1) * m; }
+    i.pts = [e.altKey ? { x: o.x - dx, y: o.y - dy } : o, { x: o.x + dx, y: o.y + dy }]; draw();
   };
   const up = () => {
     const i = ix.current; ix.current = null; if (!i || i.mode === 'pan' || i.mode === 'size' || !size) return;
@@ -299,45 +348,46 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
     };
     el.addEventListener('wheel', wheel, { passive: false }); return () => el.removeEventListener('wheel', wheel);
   });
-  const close = () => { if (!busy.startsWith('Making')) onClose(); };
+  const zoomTo = (z: number) => { const w = wrap.current; if (!w) return; const v = vp.current, cx = w.clientWidth / 2, cy = w.clientHeight / 2; vp.current = { fit: false, z, x: cx - ((cx - v.x) / v.z) * z, y: cy - ((cy - v.y) / v.z) * z }; redraw((n) => n + 1); };
+  const fit = () => { vp.current.fit = true; redraw((n) => n + 1); };
+  const clear = () => setAll((a) => new Uint8Array(a.length)), all = () => setAll((a) => new Uint8Array(a.length).fill(1)), invert = () => setAll((a) => a.map((x) => (x ? 0 : 1)));
+  sess.ctl = { step, canUndo: () => history.current.at > 0, canRedo: () => history.current.at < history.current.list.length - 1 };
   useEffect(() => {
+    if (!active) return;
     const dn = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement; if (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable) return;
-      const k = e.key.toLowerCase();
-      if (e.code === 'Space') { space.current = true; e.preventDefault(); e.stopPropagation(); }
-      else if ((e.ctrlKey || e.metaKey) && (k === 'z' || k === 'y')) { e.preventDefault(); e.stopPropagation(); step(k === 'y' || e.shiftKey ? 1 : -1); }
-      else if (k === '[' || k === ']') setBrush((b) => Math.max(4, Math.round(b * (k === ']' ? 1.2 : 1 / 1.2))));
-      else if (k === 'escape' && !document.querySelector('.dmenu, .dpop, .mPicker')) { e.stopPropagation(); close(); }
-      else if (!e.ctrlKey && !e.altKey && !e.metaKey) { const tl = ({ b: 'brush', l: 'lasso', r: 'box', o: 'ellipse' } as Record<string, Tool>)[k]; if (tl) setTool(tl); else if (k === 'x') setErase((v) => !v); e.stopPropagation(); }
+      const t = e.target as HTMLElement; if (!sess.el.isConnected || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable || document.querySelector('.dscrim, .dmenu, .dpop, .mPicker')) return;
+      const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey;
+      if (e.code === 'Space') { space.current = true; e.preventDefault(); return; }
+      if (ctrl) { const f = ({ a: all, d: clear, '0': fit, '1': () => zoomTo(1), i: invert } as Record<string, () => void>)[k]; if (f) { e.preventDefault(); e.stopPropagation(); f(); } return; }
+      if (e.altKey) return;
+      if (k === '[' || k === ']') { e.preventDefault(); setBrush((b) => Math.max(4, Math.min(maxBrush, Math.round(b * (k === ']' ? 1.2 : 1 / 1.2))))); return; }
+      const tl = TOOLS.find((x) => x.key.toLowerCase() === k)?.id; if (tl) { e.preventDefault(); e.stopPropagation(); setTool(tl); } else if (k === 'x') { e.stopPropagation(); setMinus((v) => !v); }
     };
     const upk = (e: KeyboardEvent) => { if (e.code === 'Space') space.current = false; };
     window.addEventListener('keydown', dn, true); window.addEventListener('keyup', upk, true); return () => { window.removeEventListener('keydown', dn, true); window.removeEventListener('keyup', upk, true); };
   });
+  useEffect(() => { if (!pop) return; const f = (e: PointerEvent) => { if (!(e.target as HTMLElement).closest('.skPop')) setPop(null); }; const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setPop(null); }; window.addEventListener('pointerdown', f, true); window.addEventListener('keydown', k); return () => { window.removeEventListener('pointerdown', f, true); window.removeEventListener('keydown', k); }; }, [pop]);
   void tick;
 
   const num = (label: string, key: keyof Settings, min: number, max: number, unit: string, k = 1, title?: string) => (
     <label className="eaNum" title={title}><span>{label}</span><input type="range" min={min} max={max} step={1} value={st[key] * k} onChange={(e) => { const v = Number(e.target.value) / k; setSt((s) => ({ ...s, [key]: v })); if (view !== 'result' && cur) setView('result'); }} /><input className="inp mono" type="number" min={min} max={max} step={1} aria-label={label} value={Math.round(st[key] * k * 100) / 100} onChange={(e) => setSt((s) => ({ ...s, [key]: (Number(e.target.value) || 0) / k }))} /><i>{unit}</i></label>
   );
-  const tools: [Tool, IconName, string][] = [['brush', 'brush', 'Brush (B). Hold Shift and drag sideways to change the size; Shift+wheel or [ ] too'], ['lasso', 'lasso', 'Draw around it (L)'], ['box', 'marquee', 'Box (R)'], ['ellipse', 'ellipse', 'Ellipse (O)']];
   const side = size ? Math.min(size.W, size.H) : 1000;
-  const running = results.filter((r) => r.state === 'queued' || r.state === 'running').length;
-  const slot = model ? imageSlots(model)[0] : undefined; const maxRefs = slot?.type === 'image_list' ? slot.max - 1 : 0;
+  const maxRefs = model ? imageSlots(model).reduce((n, s) => n + (s.type === 'image_list' ? s.max : 1), 0) - 1 : 0;
+  const info = TOOLS.find((t) => t.id === tool)!;
+  const sizeRow = <label className="skOpt"><span>Size</span><input type="range" min={4} max={maxBrush} value={brush} aria-label="Brush size" onChange={(e) => setBrush(Number(e.target.value))} /><input className="inp mono" type="number" min={4} max={maxBrush} value={brush} aria-label="Brush size value" onChange={(e) => setBrush(Math.max(4, Math.min(maxBrush, Number(e.target.value) || 4)))} /><em>px</em></label>;
+  const addSeg = <Seg size="sm" label="Selecting" value={minus ? 'minus' : 'plus'} onChange={(v) => setMinus(v === 'minus')} options={[{ value: 'plus', label: 'Add', icon: 'plus' }, { value: 'minus', label: 'Remove', icon: 'minus', title: 'X switches' }]} />;
   return (
-    <div className="eaScreen noPeek" role="dialog" aria-label="Edit area" data-undo-ignore="">
-      <header className="eaHead"><Icon name="wand" /><h2>Edit area</h2><span className="dim small">{source ? nameOf(source) : ''}{size ? ` · ${size.W}×${size.H}` : ''}</span><span className="sp" />
-        <div className="eaTools" role="toolbar" aria-label="Selection">
-          {tools.map(([t, ic, l]) => <IconButton key={t} icon={ic} label={l} on={tool === t} onClick={() => setTool(t)} />)}
-          <span className="vsep" /><Seg size="sm" label="Selecting" value={erase ? 'minus' : 'plus'} onChange={(v) => setErase(v === 'minus')} options={[{ value: 'plus', label: 'Add', icon: 'plus' }, { value: 'minus', label: 'Remove', icon: 'minus', title: 'X switches' }]} />
-          {tool === 'brush' && <label className="eaNum small"><span>Size</span><input type="range" min={4} max={Math.round(side * 0.5)} value={brush} onChange={(e) => setBrush(Number(e.target.value))} /></label>}
-          <span className="vsep" /><IconButton icon="undo" label="Undo the selection step (Ctrl+Z)" disabled={history.current.at <= 0} onClick={() => step(-1)} /><IconButton icon="redo" label="Redo (Ctrl+Y)" disabled={history.current.at >= history.current.list.length - 1} onClick={() => step(1)} />
-          <Button size="sm" kind="quiet" onClick={() => setAll((a) => a.map((x) => (x ? 0 : 1)))}>Invert</Button><Button size="sm" kind="quiet" onClick={() => setAll((a) => new Uint8Array(a.length))}>Clear</Button>
-          <span className="vsep" /><IconButton icon="fit" label="Fit in view (wheel zooms, right or middle drag moves)" onClick={() => { vp.current.fit = true; redraw((n) => n + 1); }} />
-        </div>
-        <span className="sp" /><Button kind="quiet" onClick={close}>Close</Button>
-      </header>
+    <div className="eaRoot noPeek" aria-label="Edit area">
       <div className="eaMain">
+        <nav className="skTools" aria-label="Selection tools">
+          {TOOLS.map((t) => <button key={t.id} type="button" className={tool === t.id ? 'on' : ''} aria-pressed={tool === t.id} aria-label={t.label} title={`${t.label} (${t.key})`} onClick={() => setTool(t.id)} onContextMenu={(e) => { e.preventDefault(); setTool(t.id); const r = e.currentTarget.getBoundingClientRect(); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={t.icon} size={19} /></button>)}
+          <span className="sp" />
+          <button type="button" aria-label="Undo the selection step" title="Undo the selection step (Ctrl+Z)" disabled={history.current.at <= 0} onClick={() => step(-1)}><Icon name="undo" size={18} /></button>
+          <button type="button" aria-label="Redo" title="Redo (Ctrl+Y)" disabled={history.current.at >= history.current.list.length - 1} onClick={() => step(1)}><Icon name="redo" size={18} /></button>
+        </nav>
         <div className="eaView" ref={wrap}>
-          <canvas ref={cv} style={{ cursor: tool === 'brush' ? 'none' : 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { hover.current = null; draw(); }} onContextMenu={(e) => e.preventDefault()} />
+          <canvas ref={cv} style={{ cursor: painting ? 'none' : 'crosshair' }} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onPointerLeave={() => { hover.current = null; draw(); }} onContextMenu={(e) => { e.preventDefault(); setPop({ x: e.clientX, y: e.clientY }); }} />
           {!size && !err && <div className="eaWait"><Spinner /> Opening the picture…</div>}
           {busy && <div className="eaWait"><Spinner /> {busy}</div>}
           {cur && <div className="eaCompare"><Seg size="sm" label="Show" value={view} onChange={setView} options={[{ value: 'result', label: 'Result' }, { value: 'orig', label: 'Original + selection' }, { value: 'edit', label: "Model's whole edit" }]} /><Button size="sm" title="Hold to see the original" onPointerDown={() => setHold(true)} onPointerUp={() => setHold(false)} onPointerLeave={() => setHold(false)}>Hold: original</Button></div>}
@@ -348,12 +398,14 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
           <MentionBox live rows={4} place="form" value={prompt} onSave={setPrompt} onCtrlEnter={() => void generate()} placeholder="e.g. Make the jacket red. Type @ to point at this picture or a reference."
             known={{ this: { asset: source, label: 'This picture' }, ...Object.fromEntries(refs.map((r) => [r, { asset: r, label: nameOf(r) }])) }} cands={[{ id: 'this', asset: source, label: 'This picture', n: 1 }, ...refs.map((r, i) => ({ id: r, asset: r, label: nameOf(r), n: i + 2, sub: 'Reference' }))]} />
           <div className="row" title={KEEP}><Toggle on={keep} label="Ask to keep everything else the same" onChange={setKeep} /><span className="small">Ask to keep everything else the same</span></div>
-          {maxRefs > 0 && <div className="row wrap" style={{ alignItems: 'flex-end' }}>{refs.map((r, i) => <div key={r} data-peek={r}><Tile src={thumbUrl(r)} badge={String(i + 2)} onRemove={() => setRefs(refs.filter((x) => x !== r))} /></div>)}
-            {refs.length < maxRefs && <AddSource kinds={['image']} max={maxRefs - refs.length} selected={[]} exclude={[source, ...refs]} noCanvas className="tile add" what="Add reference pictures for the edit." onPick={(p) => setRefs([...new Set([...refs, ...p])].slice(0, maxRefs))}><Icon name="plus" size="s" /><span>Reference</span></AddSource>}</div>}
+          <div className="row"><Button size="sm" icon="wand" disabled={writing || !prompt.trim() || !model} title="The LLM writes the prompt for this model, following its guide" onClick={() => void enhance()}>{writing ? 'Writing…' : 'Enhance'}</Button>{before !== null && <Button size="sm" kind="quiet" icon="undo" onClick={() => { setPrompt(before); setBefore(null); }}>My text</Button>}</div>
+          {maxRefs > 0 && <><span className="lbl">References <span className="faint">up to {maxRefs}; @ in the prompt points at one</span></span><div className="row wrap" style={{ alignItems: 'flex-end' }}>{refs.map((r, i) => <div key={r} data-peek={r}><Tile src={thumbUrl(r)} badge={String(i + 2)} onRemove={() => setRefs(refs.filter((x) => x !== r))}><PrepInput id={r} selected={selected} onReplace={(n) => { setRefs((l) => l.map((x) => (x === r ? n : x))); setPrompt((t) => t.split(`@[${r}]`).join(`@[${n}]`)); }} /></Tile></div>)}
+            {refs.length < maxRefs && <AddSource kinds={['image']} max={maxRefs - refs.length} selected={selected} exclude={[source, ...refs]} className="tile add" what="Add reference pictures for the edit." onPick={(p) => setRefs((l) => [...new Set([...l, ...p])].slice(0, maxRefs))}><Icon name="plus" size="s" /><span>Reference</span></AddSource>}</div></>}
           {models.length > 1 && <label className="field"><span className="lbl">Model</span><select className="selc" value={model?.id} onChange={(e) => setProfileId(e.target.value)}>{models.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label>}
           <div className="row" title="The model sees only the selection with some room around it, at full detail. Good for faces and small things."><Toggle on={zoom} label="Zoom in" onChange={setZoom} /><span className="small">Zoom in on the selection</span>{zoom && sel && !rect && <span className="xs faint">(the selection is already most of the picture)</span>}</div>
           {model && sizeInfo(model).ok && <SizeRow label="Model works at" ratio={inW / inH} step={sizeInfo(model).step} value={outSize} onChange={setOutSize} />}
           {planned && <span className="xs faint mono">{'→'} {planned.w}×{planned.h} · {planned.mp.toFixed(2)} MP, fitted back to {inW}×{inH}</span>}
+          {model && <StepSettings key={model.id} profile={model} foldKey="areaSettings" note="for this edit only" values={vals[model.id] ?? {}} onChange={(k, v) => setVals((x) => ({ ...x, [model.id]: { ...(x[model.id] ?? {}), [k]: v } }))} onReset={() => setVals((x) => ({ ...x, [model.id]: {} }))} />}
           {!model && <Notice tone="warn">No image-edit model is turned on (Settings › ComfyUI).</Notice>}
           <div className="row"><Stepper value={count} onChange={setCount} label="Results" max={8} /><Button kind="primary" icon="create" style={{ flex: 1 }} disabled={!model || !size} onClick={() => void generate()}>{running ? `Generate more (${running} running)` : 'Generate'}</Button></div>
           {results.length > 0 && <><span className="lbl">Results</span><div className="eaResults">
@@ -372,6 +424,17 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
           </div>}
         </aside>
       </div>
+      <footer className="skBar" aria-label="Tool options">
+        <span className="skHint" title={info.hint}><b>{info.label}</b><span className="faint"> · {info.hint}</span></span><span className="sp" />
+        {painting && sizeRow}{tool !== 'eraser' && addSeg}
+        <span className="skSep v" /><Button size="sm" kind="quiet" title="Ctrl+A" onClick={all}>Select all</Button><Button size="sm" kind="quiet" title="Ctrl+I" onClick={invert}>Invert</Button><Button size="sm" kind="quiet" title="Ctrl+D" onClick={clear}>Clear</Button>
+        <span className="skSep v" /><IconButton size="sm" icon="minus" label="Zoom out" onClick={() => zoomTo(vp.current.z / 1.25)} /><button type="button" className="skZoom mono" title="Zoom to 100% (Ctrl+1)" onClick={() => zoomTo(1)}>{Math.round(vp.current.z * 100)}%</button><IconButton size="sm" icon="plus" label="Zoom in" onClick={() => zoomTo(vp.current.z * 1.25)} /><IconButton size="sm" icon="fit" label="Fit in the window (Ctrl+0)" onClick={fit} />
+      </footer>
+      {pop && active && createPortal(<div className="skPop" style={{ left: Math.min(pop.x, window.innerWidth - 300), top: Math.min(pop.y, window.innerHeight - 240) }} role="dialog" aria-label={`${info.label} options`} onContextMenu={(e) => e.preventDefault()}>
+        <div className="skPopH"><Icon name={info.icon} size={15} /><b>{info.label}</b><span className="sp" /><span className="mono xs faint">{info.key}</span></div>
+        <div className="skPopS">{painting && sizeRow}{tool !== 'eraser' && <div className="skPopRow">{addSeg}</div>}{!painting && <span className="xs faint">{info.hint}</span>}</div>
+        <div className="skPopF"><Button size="sm" kind="quiet" icon="marquee" onClick={() => { all(); setPop(null); }}>Select all</Button><Button size="sm" kind="quiet" onClick={() => { invert(); setPop(null); }}>Invert</Button><Button size="sm" kind="quiet" onClick={() => { clear(); setPop(null); }}>Clear</Button><Button size="sm" kind="quiet" icon="fit" onClick={() => { fit(); setPop(null); }}>Fit</Button></div>
+      </div>, document.body)}
     </div>
   );
 }

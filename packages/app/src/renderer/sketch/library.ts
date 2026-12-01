@@ -5,7 +5,7 @@ import { api } from '../shared.tsx';
 import { canvasB64, canvasFromB64, closeTab, emit as emitDocs, filesToTab, flatten, tabToFiles, thumbOf, uid, type STab } from './model.ts';
 
 export type LibKind = 'sketch' | 'cutout';
-export interface LibEntry { id: string; kind: LibKind; name: string; folder?: string; tags?: string[]; note?: string; trashed?: boolean; created: number; updated: number; w: number; h: number; layers?: number }
+export interface LibEntry { id: string; kind: LibKind; name: string; folder?: string; tags?: string[]; note?: string; trashed?: boolean; created: number; updated: number; w: number; h: number; layers?: number; /** the picture it became on the canvas (the last time it was sent) */ sent?: string }
 interface Lib { items: LibEntry[]; folders: string[]; thumbs: Record<string, string>; ready: boolean; rev: number }
 const L: Lib = { items: [], folders: [], thumbs: {}, ready: false, rev: 0 };
 const subs = new Set<() => void>();
