@@ -5,9 +5,10 @@ export interface Opts {
   size: number; hardness: number; opacity: number;      // brush
   eSize: number; eHardness: number; eOpacity: number;   // eraser
   shapeW: number; fill: boolean; stroke: boolean; step: number;
+  /** Resize keeps the proportions, on every handle */ ratio: boolean;
   tol: number; fontSize: number; font: string; bold: boolean; italic: boolean;
 }
-export const DEFAULT_OPTS: Opts = { tool: 'brush', color: '#1f2933', recent: [], size: 8, hardness: 90, opacity: 100, eSize: 24, eHardness: 90, eOpacity: 100, shapeW: 4, fill: false, stroke: true, step: 10, tol: 32, fontSize: 48, font: 'Inter', bold: false, italic: false };
+export const DEFAULT_OPTS: Opts = { tool: 'brush', color: '#1f2933', recent: [], size: 8, hardness: 90, opacity: 100, eSize: 24, eHardness: 90, eOpacity: 100, shapeW: 4, fill: false, stroke: true, step: 10, ratio: true, tol: 32, fontSize: 48, font: 'Inter', bold: false, italic: false };
 const KEY = 'driftboard.sketch.opts';
 export function loadOpts(): Opts { try { return { ...DEFAULT_OPTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULT_OPTS; } }
 export function saveOpts(o: Opts) { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch { /* ignore */ } }
@@ -15,7 +16,7 @@ export const TOOL_INFO: Record<Tool, { label: string; key: string; hint: string 
   select: { label: 'Select', key: 'M', hint: 'Drag a box to select. Drag inside the selection to move those pixels.' },
   lasso: { label: 'Freehand select', key: 'L', hint: 'Draw around what you want. Right-click the selection: Cut to a new layer, Save as cutout…' },
   move: { label: 'Move layer', key: 'V', hint: 'Drag to move the active layer. Shift keeps one direction. Arrow keys nudge.' },
-  transform: { label: 'Resize and rotate', key: 'S', hint: 'Drag the handles of the layer (or of the selection): corners keep the proportions, Shift stretches freely, Alt works from the centre. The round handle turns (Shift: 15° steps). Click another layer to take that one.' },
+  transform: { label: 'Resize and rotate', key: 'S', hint: 'Drag the handles of the layer (or of the selection): with Keep ratio on every handle keeps the proportions, off they stretch freely (Shift does the opposite), Alt works from the centre. The round handle turns (Shift: 15° steps). Click another layer to take that one.' },
   brush: { label: 'Brush', key: 'B', hint: 'Hold Shift and drag sideways to change the size. Alt+click picks a colour.' },
   eraser: { label: 'Eraser', key: 'E', hint: 'Hold Shift and drag sideways to change the size.' },
   fill: { label: 'Fill bucket', key: 'G', hint: 'Click an area to fill it with the colour. Tolerance decides how alike the colours must be. Works from what you see, fills the active layer.' },

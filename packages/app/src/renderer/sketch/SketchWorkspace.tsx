@@ -286,7 +286,7 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
           <div className="skPopRow"><Num label="W" slider={false} value={Math.round(crop.x1 - crop.x0)} min={1} max={tab.w} onChange={(v) => setCrop({ ...crop, x1: Math.min(tab.w, crop.x0 + v) })} /><Num label="H" slider={false} value={Math.round(crop.y1 - crop.y0)} min={1} max={tab.h} onChange={(v) => setCrop({ ...crop, y1: Math.min(tab.h, crop.y0 + v) })} /></div>
           <div className="skPopRow"><Button size="sm" kind="primary" icon="check" onClick={done(() => { if (applyCrop(tab, crop)) requestDraw(); })}>Apply crop</Button><Button size="sm" kind="quiet" onClick={() => setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h })}>Reset</Button></div>
         </>}
-        {t === 'transform' && <XfBar tab={tab} />}
+        {t === 'transform' && <XfBar tab={tab} lock={opts.ratio} setLock={(v) => setOpts({ ratio: v })} />}
         {(t === 'select' || t === 'lasso' || t === 'move' || t === 'picker') && !tab.sel && <span className="xs faint">{info.hint}</span>}
       </div>
       {tab.sel && <div className="skPopS"><span className="xs faint">Selection</span><div className="skPopRow"><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={done(() => cutToLayer(true))}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={done(() => cutToLayer(false))}>Copy</Button></div><div className="skPopRow"><Button size="sm" icon="export" onClick={done(saveSelCutout)}>Save as cutout</Button><Button size="sm" kind="quiet" title="Ctrl+D" onClick={done(() => setSelection(tab, null))}>Deselect</Button></div></div>}
@@ -305,8 +305,7 @@ function Num({ label, value, min = 1, max = 500, unit, onChange, slider = true }
   return <label className="skOpt"><span>{label}</span>{slider && <input type="range" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} aria-label={label} />}<input className="inp mono" type="number" min={min} max={max} value={value} aria-label={`${label} value`} onChange={(e) => onChange(Math.max(min, Math.min(max, Number(e.target.value) || min)))} />{unit && <em>{unit}</em>}</label>;
 }
 /** Numbers for Resize and rotate: exact size, turn, mirror, back to the original. */
-function XfBar({ tab }: { tab: STab }) {
-  const [lock, setLock] = useState(true);
+function XfBar({ tab, lock, setLock }: { tab: STab; lock: boolean; setLock: (v: boolean) => void }) {
   const tg = targetOf(tab); if (!tg) return <span className="xs faint">Nothing to resize on this layer</span>;
   const z = sizeOf(tg.xf), deg = Math.round((tg.xf.rot * 180) / Math.PI), text = tg.kind === 'text';
   const setW = (w: number) => { setXf(tab, text || lock ? { w, h: (z.h * w) / z.w } : { w }); }, setH = (h: number) => { setXf(tab, text || lock ? { h, w: (z.w * h) / z.h } : { h }); };
@@ -344,7 +343,7 @@ function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, c
           <Num label="W" slider={false} value={Math.round(crop.x1 - crop.x0)} min={1} max={tab.w} onChange={(v) => setCrop({ ...crop, x1: Math.min(tab.w, crop.x0 + v) })} /><Num label="H" slider={false} value={Math.round(crop.y1 - crop.y0)} min={1} max={tab.h} onChange={(v) => setCrop({ ...crop, y1: Math.min(tab.h, crop.y0 + v) })} />
           <Button size="sm" kind="primary" icon="check" onClick={() => { if (applyCrop(tab, crop)) requestDraw(); }}>Apply</Button><Button size="sm" kind="quiet" onClick={() => setCrop({ x0: 0, y0: 0, x1: tab.w, y1: tab.h })}>Reset</Button>
         </>}
-        {t === 'transform' && <XfBar tab={tab} />}
+        {t === 'transform' && <XfBar tab={tab} lock={opts.ratio} setLock={(v) => setOpts({ ratio: v })} />}
         {(t === 'select' || t === 'lasso') && (tab.sel && selB
           ? <><Button size="sm" icon="wand" title="Describe a change; only the selected part is redrawn, on a new layer" onClick={onEditArea}>Edit area…</Button><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
           : <span className="xs faint">Nothing selected</span>)}

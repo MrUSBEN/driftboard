@@ -26,6 +26,7 @@ async function pictureOf(id: string): Promise<HTMLCanvasElement> {
   const c = mk(i.naturalWidth, i.naturalHeight); g2(c).drawImage(i, 0, 0); return c;
 }
 const b64Of = (c: HTMLCanvasElement) => new Promise<string>((res, rej) => c.toBlob((b) => { if (!b) return rej(new Error('Could not write the picture.')); const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1] ?? ''); r.onerror = () => rej(new Error('Could not write the picture.')); r.readAsDataURL(b); }, 'image/png'));
+const defFeather = (side: number) => Math.round(Math.max(8, side * 0.018));
 const KEEP = 'Change only what is asked. Keep everything else in <Picture 1> exactly the same: composition, framing, people, clothes, colours and light.';
 
 export function EditAreaHost({ notify }: { notify: (m: string) => void }) {
@@ -88,7 +89,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
           if (assets.get(rec.edit)) { setResults([{ job: 'kept', asset: rec.edit, state: 'done', rect: rec.rect }]); setCur(rec.edit); }
         } else {
           if (req.poly && req.poly.length > 2) { const g = g2(m); g.fillStyle = '#fff'; g.beginPath(); req.poly.forEach((p, i) => (i ? g.lineTo(p.x * k, p.y * k) : g.moveTo(p.x * k, p.y * k))); g.closePath(); g.fill(); }
-          setSt((s) => ({ ...s, feather: Math.round(Math.max(8, Math.min(c.width, c.height) * 0.018)) }));
+          setSt((s) => ({ ...s, feather: defFeather(Math.min(c.width, c.height)) }));
         }
         setBrush(Math.round(Math.max(16, Math.min(c.width, c.height) * 0.08)));
         remember(); setSource(base); setSize({ W: c.width, H: c.height }); setRev((r) => r + 1);
@@ -228,7 +229,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
   /* ---------- viewport ---------- */
   const wrap = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null);
   const vp = useRef({ z: 1, x: 0, y: 0, fit: true });
-  const ix = useRef<{ mode: 'pan' | Tool; x: number; y: number; px: number; py: number; pts: P[] } | null>(null);
+  const ix = useRef<{ mode: 'pan' | 'size' | Tool; x: number; y: number; px: number; py: number; pts: P[] } | null>(null);
   const hover = useRef<P | null>(null), space = useRef(false);
   const [, redraw] = useState(0);
   const toPic = (e: { clientX: number; clientY: number }): P => { const r = cv.current!.getBoundingClientRect(); return { x: (e.clientX - r.left - vp.current.x) / vp.current.z, y: (e.clientY - r.top - vp.current.y) / vp.current.z }; };
@@ -247,7 +248,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
     }
     if (!hold && rect) { g.setLineDash([7, 5]); g.lineWidth = 1.5; g.strokeStyle = '#FFD27A'; g.strokeRect(v.x + rect.x * v.z, v.y + rect.y * v.z, rect.w * v.z, rect.h * v.z); g.setLineDash([]); }
     const i = ix.current;
-    if (i && i.mode !== 'pan' && i.mode !== 'brush' && i.pts.length) {
+    if (i && i.mode !== 'pan' && i.mode !== 'size' && i.mode !== 'brush' && i.pts.length) {
       const X = (p: P) => v.x + p.x * v.z, Y = (p: P) => v.y + p.y * v.z; const a = i.pts[0]!, b = i.pts.at(-1)!;
       g.beginPath();
       if (i.mode === 'lasso') i.pts.forEach((p, k) => (k ? g.lineTo(X(p), Y(p)) : g.moveTo(X(p), Y(p))));
@@ -265,6 +266,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
     const p = toPic(e);
     if (e.button === 1 || e.button === 2 || space.current) { ix.current = { mode: 'pan', x: e.clientX, y: e.clientY, px: vp.current.x, py: vp.current.y, pts: [] }; return; }
     if (e.button !== 0) return;
+    if (tool === 'brush' && e.shiftKey) { ix.current = { mode: 'size', x: e.clientX, y: brush, px: 0, py: 0, pts: [p] }; return; }   // Shift and drag sideways: brush size, as in Sketch
     if (view !== 'orig' && shown.current) setView('orig');   // painting: show the selection on the picture
     ix.current = { mode: tool, x: 0, y: 0, px: 0, py: 0, pts: [p] };
     if (tool === 'brush') { dab(p, p); draw(); }
@@ -273,12 +275,13 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
     if (!size) return; const p = toPic(e); hover.current = p; const i = ix.current;
     if (!i) { draw(); return; }
     if (i.mode === 'pan') { vp.current = { ...vp.current, fit: false, x: i.px + e.clientX - i.x, y: i.py + e.clientY - i.y }; draw(); return; }
+    if (i.mode === 'size') { hover.current = i.pts[0]!; setBrush(Math.max(4, Math.min(Math.round(Math.min(size.W, size.H) * 0.5), Math.round(i.y + ((e.clientX - i.x) * 0.8) / vp.current.z)))); return; }
     if (i.mode === 'brush') { dab(i.pts.at(-1)!, p); i.pts.push(p); draw(); return; }
     if (i.mode === 'lasso') i.pts.push(p); else i.pts = [i.pts[0]!, p];
     draw();
   };
   const up = () => {
-    const i = ix.current; ix.current = null; if (!i || i.mode === 'pan' || !size) return;
+    const i = ix.current; ix.current = null; if (!i || i.mode === 'pan' || i.mode === 'size' || !size) return;
     const m = mask.current!, k = m.width / size.W, g = g2(m); g.globalCompositeOperation = erase ? 'destination-out' : 'source-over'; g.fillStyle = '#fff';
     const a = i.pts[0]!, b = i.pts.at(-1)!;
     if (i.mode === 'lasso' && i.pts.length > 2) { g.beginPath(); i.pts.forEach((p, n) => (n ? g.lineTo(p.x * k, p.y * k) : g.moveTo(p.x * k, p.y * k))); g.closePath(); g.fill(); }
@@ -315,7 +318,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
   const num = (label: string, key: keyof Settings, min: number, max: number, unit: string, k = 1, title?: string) => (
     <label className="eaNum" title={title}><span>{label}</span><input type="range" min={min} max={max} step={1} value={st[key] * k} onChange={(e) => { const v = Number(e.target.value) / k; setSt((s) => ({ ...s, [key]: v })); if (view !== 'result' && cur) setView('result'); }} /><input className="inp mono" type="number" min={min} max={max} step={1} aria-label={label} value={Math.round(st[key] * k * 100) / 100} onChange={(e) => setSt((s) => ({ ...s, [key]: (Number(e.target.value) || 0) / k }))} /><i>{unit}</i></label>
   );
-  const tools: [Tool, IconName, string][] = [['brush', 'brush', 'Brush (B). Shift+wheel or [ ] changes the size'], ['lasso', 'lasso', 'Draw around it (L)'], ['box', 'marquee', 'Box (R)'], ['ellipse', 'ellipse', 'Ellipse (O)']];
+  const tools: [Tool, IconName, string][] = [['brush', 'brush', 'Brush (B). Hold Shift and drag sideways to change the size; Shift+wheel or [ ] too'], ['lasso', 'lasso', 'Draw around it (L)'], ['box', 'marquee', 'Box (R)'], ['ellipse', 'ellipse', 'Ellipse (O)']];
   const side = size ? Math.min(size.W, size.H) : 1000;
   const running = results.filter((r) => r.state === 'queued' || r.state === 'running').length;
   const slot = model ? imageSlots(model)[0] : undefined; const maxRefs = slot?.type === 'image_list' ? slot.max - 1 : 0;
@@ -357,7 +360,7 @@ function EditArea({ req, notify, onClose }: { req: EditAreaReq; notify: (m: stri
             {results.map((r) => <button key={r.job} type="button" className={'eaRes' + (r.asset && r.asset === cur ? ' on' : '')} disabled={!r.asset} title={r.error ?? (r.asset ? 'Use this result' : '')} onClick={() => { setCur(r.asset!); setView('result'); }}>{r.asset ? <img src={thumbUrl(r.asset)} alt="" /> : r.state === 'failed' ? <Icon name="warn" /> : <span className="small">{r.state === 'running' ? `${Math.round((r.pct ?? 0) * 100)}%` : 'Queued'}</span>}</button>)}
           </div></>}
           {cur && <div className="eaAdjust">
-            <span className="lbl">How it blends in</span>
+            <div className="row"><span className="lbl">How it blends in</span><span className="sp" style={{ flex: 1 }} /><Button size="sm" kind="quiet" icon="undo" title="Soft edge, grow, strength, colour and nudge back to what this picture started with" onClick={() => setSt({ grow: 0, feather: defFeather(side), opacity: 1, match: 1, dx: 0, dy: 0 })}>Defaults</Button></div>
             {num('Soft edge', 'feather', 1, Math.round(side * 0.15), 'px')}
             {num('Grow', 'grow', -Math.round(side * 0.08), Math.round(side * 0.15), 'px', 1, 'Makes the selection larger or smaller')}
             {num('Strength', 'opacity', 0, 100, '%', 100)}

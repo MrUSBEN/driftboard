@@ -120,8 +120,8 @@ export function finishXf(t: STab, s: Session, label: string) {
   cache.set(l, { canvas: l.canvas, x: l.x, y: l.y, sel: t.sel, top: topOf(t), target: { ...target, xf: { ...b } } });
 }
 
-/** The transform after dragging a handle from `from` to `to`. Corners keep the proportions (Shift: free), sides stretch, Alt: from the centre; turning with Shift steps 15 degrees. */
-export function dragXf(start: Xf, h: HandleId, from: Pt, to: Pt, o: { shift: boolean; alt: boolean; text?: boolean }): Xf {
+/** The transform after dragging a handle from `from` to `to`. Every handle keeps the proportions when `keep` is on and stretches freely when it is off (Shift: the other way), Alt: from the centre; turning with Shift steps 15 degrees. */
+export function dragXf(start: Xf, h: HandleId, from: Pt, to: Pt, o: { shift: boolean; alt: boolean; text?: boolean; keep?: boolean }): Xf {
   if (h === 'move') { let dx = to.x - from.x, dy = to.y - from.y; if (o.shift) { if (Math.abs(dx) >= Math.abs(dy)) dy = 0; else dx = 0; } return { ...start, cx: start.cx + dx, cy: start.cy + dy }; }
   if (h === 'rot') {
     const a0 = Math.atan2(from.y - start.cy, from.x - start.cx), a1 = Math.atan2(to.y - start.cy, to.x - start.cx);
@@ -131,8 +131,9 @@ export function dragXf(start: Xf, h: HandleId, from: Pt, to: Pt, o: { shift: boo
   const [u, v] = UV[h]; const d = R(to.x - from.x, to.y - from.y, -start.rot); const k = o.alt ? 2 : 1;
   const W = start.w0 * start.sx, H = start.h0 * start.sy;
   let nw = u ? W + d.x * Math.sign(u) * k : W, nh = v ? H + d.y * Math.sign(v) * k : H;
-  const free = o.shift && !o.text;
-  if (u && v && !free) { const f = Math.abs(nw / W - 1) > Math.abs(nh / H - 1) ? nw / W : nh / H; nw = W * f; nh = H * f; }
+  const keep = o.text ? !!(u && v) : (o.keep ?? true) !== o.shift;
+  if (keep && !(u && v)) { const f = u ? nw / W : nh / H; nw = W * f; nh = H * f; }
+  else if (u && v && keep) { const f = Math.abs(nw / W - 1) > Math.abs(nh / H - 1) ? nw / W : nh / H; nw = W * f; nh = H * f; }
   else if (o.text && v && !u) { const f = nh / H; nw = W * f; }
   const min = 2; if (Math.abs(nw) < min) nw = min * Math.sign(nw || 1); if (Math.abs(nh) < min) nh = min * Math.sign(nh || 1);
   if (o.text) { nw = Math.max(8, nw); nh = Math.max(8, nh); }

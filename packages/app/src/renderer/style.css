@@ -16,6 +16,7 @@ input, select, textarea, button { font:inherit; color:var(--text); background:va
 input[type=text], input[type=number], select, textarea { width:100%; }
 input:focus, select:focus, textarea:focus { outline:none; border-color:var(--select); box-shadow:0 0 0 3px var(--select-soft); }
 input[type=checkbox], input[type=radio], input[type=range] { accent-color:var(--select); }
+input[type=range] { padding:0; border:0; background:none; box-shadow:none; }  /* no box around it, so the dot reaches both ends */
 textarea { min-height:110px; resize:vertical; line-height:1.5; }
 button { cursor:pointer; background:var(--s2); font-weight:500; transition:background .12s, border-color .12s; }
 button:hover { background:var(--s3); }

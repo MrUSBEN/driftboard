@@ -221,7 +221,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     if (s?.mode !== 'resize') hover.current = p; const inside = p.x >= 0 && p.y >= 0 && p.x < t.w && p.y < t.h;
     setPos(p.x, p.y, inside, s?.mode === 'shape' ? '' : '');
     if (!s) { const cr = R.current.crop; if (o.tool === 'crop' && cr && ov.current) ov.current.style.cursor = cursorFor(hitCrop(p, cr)); if (o.tool === 'transform' && ov.current) { const tg = targetOf(t); const h = tg ? hitXf(p, tg.xf, t.view.zoom) : null; ov.current.style.cursor = h === 'rot' ? 'grab' : h === 'move' ? 'move' : h ? cursorFor(turned(h, tg!.xf)) : 'default'; } drawOverlay(); return; }
-    if (s.mode === 'xf') { s.s.now = dragXf(s.s.start, s.h, s.from, p, { shift: e.shiftKey, alt: e.altKey, text: s.s.target.kind === 'text' }); const z = sizeOf(s.s.now); setPos(p.x, p.y, inside, `${Math.round(z.w)} × ${Math.round(z.h)}`); schedule(); return; }
+    if (s.mode === 'xf') { s.s.now = dragXf(s.s.start, s.h, s.from, p, { shift: e.shiftKey, alt: e.altKey, text: s.s.target.kind === 'text', keep: o.ratio }); const z = sizeOf(s.s.now); setPos(p.x, p.y, inside, `${Math.round(z.w)} × ${Math.round(z.h)}`); schedule(); return; }
     if (s.mode === 'pan') { t.view = { ...t.view, px: s.px + e.clientX - s.sx, py: s.py + e.clientY - s.sy, fitted: false }; schedule(); viewChanged(); return; }
     if (s.mode === 'resize') { R.current.setSize(s.erase, Math.max(1, Math.min(300, Math.round(s.start + (e.clientX - s.sx) * 0.4)))); drawOverlay(); return; }
     if (s.mode === 'pick') { const c = sample(p); if (c) R.current.setColor(c); return; }

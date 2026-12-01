@@ -1057,7 +1057,7 @@ function register() {
     try {
       const a = await project.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {});
       await probeAsset(project, a.id);
-      if (!project.jobs.list().some((j) => j.kind === 'sketch' && project!.jobs.outputs(j.id).some((o) => o.assetId === a.id))) project.jobs.recordDone('sketch', [], [{ assetId: a.id, role: 'result' }], {});   // so the canvas knows it as a sketch
+      if (!project.jobs.list().some((j) => j.kind === 'sketch' && project!.jobs.outputs(j.id).some((o) => o.assetId === a.id))) send('job', jobView(project.jobs.recordDone('sketch', [], [{ assetId: a.id, role: 'result' }], {})));   // so the canvas knows it as a sketch
       const item = project.board.addAsset(a.id, 0, 0);
       if (name) project.story.setMeta(a.id, { name });
       send('board');
