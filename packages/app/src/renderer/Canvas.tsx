@@ -19,6 +19,7 @@ import { RegenerateDialog } from './Regenerate.tsx';
 import { C, api, requestPlay, type JobView, thumbUrl, type Asset, type Draft, assignAssets, draftFromJob, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, videoModelFor } from './shared.tsx';
 import { hit, combo } from './keys.ts';
 import { CropDialog, TrimDialog } from './MediaDialogs.tsx';
+import { openEditArea } from './editArea/open.ts';
 import { addLatest, latestOf, seenLatest, useLatest } from './latest.ts';
 import { arrangeFamilies, layoutInfo, spotsBeside, type LNode, type SpotItem } from '@driftboard/core/src/layout.ts';
 import { ContextMenu, ParamDialog, arrangeLinear, type Field, type MenuItem } from './CanvasMenu.tsx';
@@ -427,6 +428,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     ...(videos.length === 2 && selAssets.length === 2 ? [{ header: 'Chain' },
       ...(heldProfile ? [{ label: 'Bridge with held frames', icon: 'bridge' as IconName, recommended: true, sub: 'The end of the first and the start of the second anchor the new clip', onClick: () => void heldDraft(true) }] : []),
       { label: 'Bridge with first/last frame only', icon: 'bridge' as IconName, onClick: doBridge }] : []),
+    ...(selAssets.length === 1 && selAssets[0]!.asset.kind === 'image' ? [{ label: 'Edit area…', icon: 'brush' as IconName, sub: 'Change only a selected part of the picture', onClick: () => openEditArea({ assetId: selAssets[0]!.asset.id }) }] : []),
     ...(selAssets.some((x) => x.asset.kind === 'image') ? [{ header: 'Sketch' }, { label: 'Sketch on this…', icon: 'sketch' as IconName, sub: 'Opens it as a layer in the Sketch tab to draw over', onClick: () => sketchOnAssets(selAssets.filter((x) => x.asset.kind === 'image').map((x) => x.asset.id)) }] : []),
     ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Story' }, { label: `Send ${selAssets.filter((x) => x.asset.kind !== 'audio').length > 1 ? selAssets.filter((x) => x.asset.kind !== 'audio').length + ' ' : ''}to the Story`, icon: 'story' as IconName, sub: 'Each becomes a shot with it picked; add a prompt or references later if you want', onClick: () => void sendToStory(selAssets.filter((x) => x.asset.kind !== 'audio').map((x) => x.asset.id), new Map(selAssets.map((x) => [x.asset.id, x.asset])), (x) => assetName(x, story.meta)).then((r) => act.notify(r.error ?? `Sent ${r.shots} shot${r.shots === 1 ? '' : 's'} to the Story`)) }] : []),
     ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Timeline' }, { label: 'Add to timeline', icon: 'film' as IconName, onClick: addToTimeline },

@@ -161,6 +161,10 @@ export interface AppApi {
   /** A flattened sketch (PNG) becomes a project asset and lands on the canvas. */
   assetData(id: string): Promise<{ mime: string; b64: string } | null>;
   sketchToCanvas(pngBase64: string, name: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  /** Edit area (see renderer/editArea). */
+  areaCrop(pngBase64: string, sourceId?: string): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
+  areaSave(pngBase64: string, rec: import('../renderer/editArea/open.ts').AreaRecord): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  areaRecord(assetId: string): Promise<import('../renderer/editArea/open.ts').AreaRecord | null>;
   onBoard(cb: () => void): () => void;
   /** Film blocks of a story (or the project default / starter set when it has none of its own). */
   storyBlocks(storyId?: string): Promise<{ blocks: PromptBlock[]; source: 'story' | 'project' | 'starter' }>;

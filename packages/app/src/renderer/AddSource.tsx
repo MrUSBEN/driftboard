@@ -80,8 +80,8 @@ function LibraryPicker({ anchor, kinds, max, exclude, onPick, onClose }: { ancho
  * The add button. `selected` is what is selected on the canvas (any kind: it is filtered here). `onPick` gets the asset ids.
  * `exclude` hides what is already in the field. Pass `children` to use your own look for the button.
  */
-export function AddSource({ kinds, max = 99, selected, onPick, exclude, label, what, className, title, disabled, children }: {
-  kinds: Kind[]; max?: number; selected: string[]; onPick: (ids: string[]) => void; exclude?: string[]; label?: string; what?: string; className?: string; title?: string; disabled?: boolean; children?: ReactNode;
+export function AddSource({ kinds, max = 99, selected, onPick, exclude, label, what, className, title, disabled, noCanvas, children }: {
+  kinds: Kind[]; max?: number; selected: string[]; onPick: (ids: string[]) => void; exclude?: string[]; label?: string; what?: string; className?: string; title?: string; disabled?: boolean; /** the canvas cannot be reached from here */ noCanvas?: boolean; children?: ReactNode;
 }) {
   const { assets } = useContext(C);
   const btn = useRef<HTMLButtonElement>(null);
@@ -93,7 +93,7 @@ export function AddSource({ kinds, max = 99, selected, onPick, exclude, label, w
   const items: MenuItem[] = [
     { header: 'Add from' },
     ...(usable.length ? [{ label: `Use ${usable.length} selected on the canvas`, icon: 'check' as const, recommended: true, onClick: () => give(usable) }] : []),
-    { label: 'Select on the canvas…', icon: 'pin', sub: `The app waits while you click ${word(kinds)}s there`, onClick: () => void startCanvasPick(kinds, max, what ?? label ?? `Add ${word(kinds)}${max > 1 ? 's' : ''}.`).then((ids) => { if (ids?.length) give(ids); }) },
+    ...(noCanvas ? [] : [{ label: 'Select on the canvas…', icon: 'pin', sub: `The app waits while you click ${word(kinds)}s there`, onClick: () => void startCanvasPick(kinds, max, what ?? label ?? `Add ${word(kinds)}${max > 1 ? 's' : ''}.`).then((ids) => { if (ids?.length) give(ids); }) } as MenuItem]),
     { label: 'From the Library…', icon: 'image', sub: 'A small picker with search', onClick: () => setLib(true) },
     { label: 'Upload from your computer…', icon: 'import', sub: 'Imported into the Library, then added', onClick: () => void api.importAssets().then((list) => give(list.filter((a) => kinds.includes(a.kind as Kind)).map((a) => a.id))) },
   ];

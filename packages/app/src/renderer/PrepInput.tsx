@@ -2,6 +2,7 @@ import { useContext, useEffect, useRef, useState } from 'react';
 import { C, api, autoAssign, imageSlots, thumbUrl, valuesOfDraft, type Draft } from './shared.tsx';
 import { MPS, resolveSize, sizeInfo, withSize } from './size.tsx';
 import { PREP_MPS } from './sizeCalc.ts';
+import { openEditArea } from './editArea/open.ts';
 import { MentionBox, resolveMentions } from './MentionBox.tsx';
 import { AddSource } from './AddSource.tsx';
 import { Icon } from './ui/Icon.tsx';
@@ -93,6 +94,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
           </div>
           <span className="xs faint">The original stays. The new picture is saved in the Library and takes its place here.</span>
         </div>}
+        <Button size="sm" icon="brush" style={{ justifyContent: 'flex-start' }} disabled={!editor} title="Select a part of the picture and change only that. The result takes its place here" onClick={() => { setAnchor(null); openEditArea({ assetId: id, onDone: onReplace }); }}>Edit an area…</Button>
         <span className="lbl">Resize only (a new picture; the original stays)</span>
         <div className="row wrap">{sizes.map((x) => <Button key={x} size="sm" disabled={!!busy || !(mp > 0) || Math.abs(x - mp) / mp < 0.03} title={mp > 0 && x < mp ? `Scale down to about ${x} MP` : `Upscale to about ${x} MP`} onClick={() => void resize({ mp: x })}>{x} MP{x === targetMp ? ' (target)' : ''}</Button>)}</div>
         <CustomSize ratio={ratio} step={2} disabled={!!busy} go={(w, h) => void resize({ w, h })} />

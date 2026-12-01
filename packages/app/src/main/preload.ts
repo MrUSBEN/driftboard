@@ -26,6 +26,7 @@ const api: AppApi = {
   directorSetTarget: call('directorSetTarget'), directorUpdate: call('directorUpdate'), directorRun: call('directorRun'), directorCancel: call('directorCancel'),
   directorAccept: call('directorAccept'), directorImportFile: call('directorImportFile'), onDirectorProgress: sub('directorProgress'),
   sketchSave: call('sketchSave'), sketchLoad: call('sketchLoad'), sketchRemove: call('sketchRemove'), sketchToCanvas: call('sketchToCanvas'), assetData: call('assetData'),
+  areaCrop: call('areaCrop'), areaSave: call('areaSave'), areaRecord: call('areaRecord'),
   onJob: sub('job'), onProgress: sub('progress'), onBoard: sub('board'),
 } as AppApi;
 contextBridge.exposeInMainWorld('driftboard', api);

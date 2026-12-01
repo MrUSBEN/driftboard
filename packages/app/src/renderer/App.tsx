@@ -22,6 +22,7 @@ import { installUndoRouter, registerUndo, undoChanged } from './undoRouter.ts';
 import { hit } from './keys.ts';
 import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
+import { EditAreaHost } from './editArea/EditArea.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
 import { PickBanner } from './AddSource.tsx';
@@ -247,6 +248,7 @@ export function App() {
       {showProjects && project && <ProjectsScreen hasProject comfy={comfy} notify={notify} onClose={() => setShowProjects(false)} onNew={() => void choose(api.projectNew).then(() => setShowProjects(false))} onOpenFolder={() => void choose(api.projectOpen).then(() => setShowProjects(false))} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } notify(`Switched to ${r.project.name} (the previous project was saved)`); return r.project; }); }} />}
       {settings && <SettingsSheet pane={settings} setPane={setSettings} onClose={() => setSettings(null)} notify={notify} />}
       <AskHost />
+      {project && <EditAreaHost notify={notify} />}
       <ContinuityHost />
       {project && <MediaPeek showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} />}
       {project && <CommandPaletteHost {...paletteHost} />}

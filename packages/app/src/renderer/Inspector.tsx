@@ -1,5 +1,6 @@
 /* The Inspector under the viewer: everything about the selected item (facts, prompt, lineage, take, actions),
    or a summary of the film when the viewer shows the timeline. Was a scrolling text block under the preview. */
+import { openEditArea } from './editArea/open.ts';
 import { useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { C, api, thumbUrl, type Asset } from './shared.tsx';
 import { EditorCtx, useEditorState } from './editorBridge.tsx';
@@ -83,7 +84,8 @@ export function Inspector({ item, asset, showInLibrary, notify }: { item: BoardI
           : asset.kind === 'image' ? [btn('create', 'Generate from this…', () => act('generate')), ...(made ? [btn('regen', 'Regenerate…', () => act('regenerate'))] : []), btn('crop', 'Crop…', () => act('crop')), btn('resize', 'Resize…', () => act('resize')), btn('upscale', 'Upscale ×2', () => act('upscale'), 'Lanczos resample, not AI')]
           : [btn('create', 'Generate from this…', () => act('generate'))]}
         {btn('library', 'Show in Library', () => showInLibrary(asset.id))}
-        {btn('ext', 'Open in Explorer', () => void api.assetReveal(asset.id))}
+        {asset.kind === 'image' && btn('brush', 'Edit area…', () => openEditArea({ assetId: asset.id }), 'Select a part of the picture and change only that')}
+        {btn('ext', 'Show in Explorer', () => void api.assetReveal(asset.id))}
       </div>
     </div>
   );

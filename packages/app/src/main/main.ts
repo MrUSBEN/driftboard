@@ -1033,6 +1033,27 @@ function register() {
       return { ok: true, assetId: a.id, itemId: item.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
+  /* Edit area: a cut-out for the model (not on the canvas), the finished picture next to its original, and how it was made (so it can be opened and changed again). */
+  const madeOnce = (p: Project, id: string) => p.jobs.list().some((j) => j.kind === 'edit' && p.jobs.outputs(j.id).some((o) => o.assetId === id));
+  h('areaCrop', async (b64: string, sourceId?: string) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try {
+      const p = project; const a = await p.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {}); await probeAsset(p, a.id);
+      if (sourceId && sourceId !== a.id && p.assets.get(sourceId) && !madeOnce(p, a.id)) p.jobs.recordDone('edit', [{ assetId: sourceId, role: 'source' }], [{ assetId: a.id, role: 'result' }], { op: 'areaCrop' });
+      return { ok: true, assetId: a.id };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  h('areaSave', async (b64: string, rec: { source: string; edit: string }) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    try {
+      const p = project; const a = await p.assets.importBuffer(Buffer.from(b64, 'base64'), 'png', {}); await probeAsset(p, a.id);
+      if (a.id !== rec.source && !madeOnce(p, a.id)) p.jobs.recordDone('edit', [{ assetId: rec.source, role: 'source' }, { assetId: rec.edit, role: 'full_edit' }], [{ assetId: a.id, role: 'result' }], { op: 'editArea' });
+      p.saveBlob('area:' + a.id, JSON.stringify(rec));
+      const item = p.board.placeNew([a.id])[0]!; send('board');
+      return { ok: true, assetId: a.id, itemId: item.id };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  h('areaRecord', (id: string) => { try { return JSON.parse(project?.loadBlob('area:' + id) ?? 'null'); } catch { return null; } });
   h('blobGet', (k: string) => project?.loadBlob(k) ?? null);
   h('blobSet', (k: string, v: string) => { project?.saveBlob(k, v); });
   h('jobs', () => (project ? project.jobs.list().map(jobView).reverse() : []));

@@ -1,3 +1,4 @@
+import { openEditArea } from '../editArea/open.ts';
 import { setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
 /* Sketch tab: the workspace. Header with sketch tabs (New, Add), tools and library button on the left, canvas in the middle,
@@ -118,9 +119,15 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
     { label: 'Cut to a new layer', icon: 'cutout', hint: 'Ctrl+X', recommended: true, onClick: () => cutToLayer(true) },
     { label: 'Copy to a new layer', icon: 'copy', hint: 'Ctrl+J', onClick: () => cutToLayer(false) },
     { label: 'Save as cutout…', icon: 'export', sub: 'Into the sketch library, reusable in any sketch', onClick: () => void saveCutoutOf(selectionToCutout(t), 'Cutout') },
+    { label: 'Edit this area with the model…', icon: 'wand', sub: 'Describe a change; only the selected part is redrawn, on a new layer', onClick: () => void editArea(t) },
     { label: 'Delete the pixels', icon: 'trash', hint: 'Del', onClick: () => { deleteSelectionPixels(t); requestDraw(); } },
     { sep: true }, { label: 'Deselect', icon: 'x', hint: 'Ctrl+D', onClick: () => setSelection(t, null) },
   ] }); };
+  /** The visible sketch goes to the edit model; what it changes inside the selection comes back as a new layer. */
+  const editArea = async (t: STab) => {
+    const flat = flatten(t); const r = await api.areaCrop(await canvasB64(flat)); if (!r.ok) return notify(r.error);
+    openEditArea({ assetId: r.assetId, poly: t.sel ?? undefined, onPatch: (c, x, y) => { addLayer(t, { name: 'Edit', canvas: c, x, y, label: 'Edit area' }); requestDraw(); notify('The edit is on a new layer'); } });
+  };
   const canvasMenu = (x: number, y: number) => { if (activeTab()) { setMenu(null); setPop({ x, y }); } };
   const layerMenu = (l: SLayer, x: number, y: number) => { const t = activeTab(); if (!t) return; const i = t.layers.indexOf(l); setMenu({ x, y, items: [
     { label: 'Rename', icon: 'pencil', hint: 'F2', onClick: () => void askText('Rename layer', 'Name', { value: l.name, ok: 'Rename' }).then((n) => { if (n?.trim()) setLayerProp(t, l.id, { name: n.trim() }, 'Rename layer'); }) },
@@ -223,7 +230,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
         </div>
         {tab && <SketchLayers tab={tab} onMenu={layerMenu} />}
       </div>
-      <ContextBar tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} />
+      <ContextBar onEditArea={() => tab && void editArea(tab)} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} />
       {pop && <OptionsPopup x={pop.x} y={pop.y} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} onSize={() => setSizeDlg(true)} onClose={() => setPop(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {newDlg && <NewSketchDialog name={uniqueName('Sketch')} onClose={() => setNewDlg(false)} onCreate={(o) => { setNewDlg(false); newTab(o); }} />}
@@ -312,7 +319,7 @@ function XfBar({ tab }: { tab: STab }) {
   </>;
 }
 
-function ContextBar({ tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, saveSelCutout }: { tab: STab | null; opts: Opts; setOpts: (p: Partial<Opts>) => void; setColor: (hex: string) => void; crop: Crop | null; setCrop: (c: Crop | null) => void; cutToLayer: (cut: boolean) => void; saveSelCutout: () => void }) {
+function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, saveSelCutout }: { onEditArea: () => void; tab: STab | null; opts: Opts; setOpts: (p: Partial<Opts>) => void; setColor: (hex: string) => void; crop: Crop | null; setCrop: (c: Crop | null) => void; cutToLayer: (cut: boolean) => void; saveSelCutout: () => void }) {
   const p = usePointer(); useViewRev(); useSketches();
   const t = opts.tool; const info = TOOL_INFO[t];
   const selB = tab?.sel ? polyBounds(tab.sel) : null;
@@ -339,7 +346,7 @@ function ContextBar({ tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, s
         </>}
         {t === 'transform' && <XfBar tab={tab} />}
         {(t === 'select' || t === 'lasso') && (tab.sel && selB
-          ? <><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
+          ? <><Button size="sm" icon="wand" title="Describe a change; only the selected part is redrawn, on a new layer" onClick={onEditArea}>Edit area…</Button><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
           : <span className="xs faint">Nothing selected</span>)}
         {t === 'fill' && <><Num label="Tolerance" value={opts.tol} min={0} max={128} onChange={(n) => setOpts({ tol: n })} /><Num label="Opacity" value={opts.opacity} min={1} max={100} unit="%" onChange={(n) => setOpts({ opacity: n })} /></>}
         {t === 'text' && <><label className="skOpt"><span>Font</span><select className="selc" style={{ width: 130, height: 26 }} value={opts.font} onChange={(e) => setOpts({ font: e.target.value })}>{FONTS.map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}</select></label>
