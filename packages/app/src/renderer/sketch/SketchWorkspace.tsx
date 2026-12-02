@@ -1,9 +1,9 @@
 import { docOf, docOfRecord, imageOf, openEdit, restoreOpen, saveAndClose, takePending, worthSaving, type EditReq } from './docs.ts';
 import { AiPanel } from './AiPanel.tsx';
 import { aiRunning, catchUp, layerOf, plainLayer } from './ai.ts';
-import { invertSel, selBounds } from './selection.ts';
+import { invertSel, maskOf, selBounds } from './selection.ts';
 import { aiObject, narrowToSubject, removeLayerBg, selectSubject, subjectToLayer } from './bg.ts';
-import { spread } from './smart.ts';
+import { SmartGrow, pictureAt, spread } from './smart.ts';
 import { barXf, scaleCommit, scaleLive, setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
 /* Sketch tab: the workspace. Header with sketch tabs (New, Add), tools and library button on the left, canvas in the middle,
@@ -26,7 +26,7 @@ import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, emit, stor
 import { FONTS, applyTextLayer } from './fill.ts';
 import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, patchEntries, saveTab, sketchFlat, lib, uniqueEntryName, type LibEntry } from './library.ts';
 
-(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, aiObject, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
+(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, aiObject, SmartGrow, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
 
 const TOOLS: { group: string; items: Tool[] }[] = [
   { group: 'Select', items: ['select', 'ellsel', 'lasso', 'selbrush', 'smart', 'move', 'transform'] },

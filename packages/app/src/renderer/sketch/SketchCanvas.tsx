@@ -276,7 +276,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     if (s.mode === 'resize') { drawOverlay(); return; }
     if (s.mode === 'mbrush') {
       if (s.ai) { window.dispatchEvent(new CustomEvent('driftboard-smart-ai', { detail: { pts: s.ai, off: s.off } })); schedule(); drawOverlay(); return; }
-      s.grow?.flush(); setSelection(t, selOfMask(s.m, t.w, t.h)); schedule(); drawOverlay(); return;
+      s.grow?.finish(); setSelection(t, selOfMask(s.m, t.w, t.h)); schedule(); drawOverlay(); return;
     }
     if (s.mode === 'xf') { if (e.type === 'pointercancel') cancelXf(t, s.s); else finishXf(t, s.s, s.h === 'rot' ? 'Rotate' : s.h === 'move' ? 'Move' : 'Resize'); schedule(); return; }
     try { (e.target as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already released */ }
@@ -343,8 +343,8 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
 function mdab(s: { m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; ai?: Pt[] }, p: Pt, size: number) {
   if (s.ai && Math.hypot(p.x - s.ai[s.ai.length - 1]!.x, p.y - s.ai[s.ai.length - 1]!.y) > 4) s.ai.push(p);
   if (s.grow) {   // smart brush: grow from the colours under the brush, a dab every third of a brush
-    const k = s.m.k; if (s.last && Math.hypot(p.x - s.last.x, p.y - s.last.y) < Math.max(2, size / 3)) return;
-    const from = s.last ?? p, n = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / Math.max(2, size / 3)));
+    const k = s.m.k; if (s.last && Math.hypot(p.x - s.last.x, p.y - s.last.y) < Math.max(2, size / 4)) return;
+    const from = s.last ?? p, n = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / Math.max(2, size / 4)));
     for (let i = 1; i <= n; i++) { const q = { x: from.x + ((p.x - from.x) * i) / n, y: from.y + ((p.y - from.y) * i) / n }; s.grow.dab(q.x * k, q.y * k, (size * k) / 2); }
     s.last = p; s.at = p; s.grow.flush();
     const v = g2(s.veil); v.globalCompositeOperation = 'copy'; v.drawImage(s.m.c, 0, 0); v.globalCompositeOperation = 'source-in'; v.fillStyle = '#FF6B4A'; v.fillRect(0, 0, s.veil.width, s.veil.height); return;
