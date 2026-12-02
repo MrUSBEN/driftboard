@@ -1,6 +1,6 @@
 /* Sketch tab: scale and rotate a layer, or the selected part of it. Every drag is one undo step. As long as the pixels are not painted on in between,
    the next drag starts from the original pixels again, so resizing down and up, or turning a few times, does not blur anything. Text stays text. */
-import { activeLayer, commitPixels, extractSelection, g2, layerById, mkCanvas, pixelAct, polyBounds, pushAct, requestDraw, snapOf, type Act, type Pt, type Snap, type SLayer, type STab, type TextData } from './model.ts';
+import { activeLayer, commitPixels, extractSelection, g2, maskSel, layerById, mkCanvas, pixelAct, polyBounds, pushAct, requestDraw, snapOf, type Act, type Pt, type Snap, type SLayer, type STab, type TextData } from './model.ts';
 import { renderText } from './fill.ts';
 import { clipSel, mapSel, selBounds, type Sel } from './selection.ts';
 
@@ -44,6 +44,7 @@ const cache = new WeakMap<SLayer, Cache>();
 
 /** What would be transformed now: the selected part of the active layer when there is one, else the layer's drawing (or its text). */
 export function targetOf(t: STab): Target | null {
+  if (barXf && barXf.t === t) return { ...barXf.s.target, xf: barXf.s.now };   // the Scale slider is being dragged
   const l = activeLayer(t); if (!l) return null;
   const c = cache.get(l);
   if (c && c.canvas === l.canvas && c.sel === t.sel && c.top === topOf(t)) { const dx = l.x - c.x, dy = l.y - c.y; return c.target.kind === 'selection' ? c.target : { ...c.target, xf: { ...c.target.xf, cx: c.target.xf.cx + dx, cy: c.target.xf.cy + dy } }; }
@@ -52,7 +53,7 @@ export function targetOf(t: STab): Target | null {
     if (!extractSelection(t, l)) return null;
     // the whole selected shape, its empty parts too, so the frame is what was selected
     const q = selBounds(t.sel), bx = Math.floor(q.x0), by = Math.floor(q.y0), pc = mkCanvas(Math.max(1, Math.ceil(q.x1) - bx), Math.max(1, Math.ceil(q.y1) - by)); const pg = g2(pc);
-    pg.translate(-bx, -by); clipSel(pg, t.sel); pg.drawImage(l.canvas, l.x, l.y);
+    pg.translate(-bx, -by); pg.drawImage(l.canvas, l.x, l.y); maskSel(pg, t.sel, { x0: bx, y0: by, x1: bx + pc.width, y1: by + pc.height }, 'destination-in');
     const part = { canvas: pc, x: bx, y: by };
     target = { kind: 'selection', layerId: l.id, src: part.canvas, poly: t.sel, o: { x: part.x + part.canvas.width / 2, y: part.y + part.canvas.height / 2 }, xf: { cx: part.x + part.canvas.width / 2, cy: part.y + part.canvas.height / 2, w0: part.canvas.width, h0: part.canvas.height, sx: 1, sy: 1, rot: 0 } };
   } else if (l.text) {
@@ -74,7 +75,7 @@ export function beginXf(t: STab): Session | null {
   const hidden = { canvas: l.canvas, x: l.x, y: l.y };
   if (target.kind === 'selection') {
     if (!target.base) {   // first time: the layer without the selected part
-      const b = snapOf(l); const g = g2(b.canvas); g.setTransform(1, 0, 0, 1, -b.x, -b.y); g.save(); clipSel(g, target.poly!); const q = selBounds(target.poly!); g.clearRect(q.x0 - 1, q.y0 - 1, q.x1 - q.x0 + 2, q.y1 - q.y0 + 2); g.restore(); g.setTransform(1, 0, 0, 1, 0, 0);
+      const b = snapOf(l); const g = g2(b.canvas); g.setTransform(1, 0, 0, 1, -b.x, -b.y); const q = selBounds(target.poly!); maskSel(g, target.poly!, { x0: q.x0 - 1, y0: q.y0 - 1, x1: q.x1 + 1, y1: q.y1 + 1 }, 'destination-out'); g.setTransform(1, 0, 0, 1, 0, 0);
       target.base = b;
     }
     l.canvas = target.base.canvas; l.x = target.base.x; l.y = target.base.y;
@@ -142,6 +143,17 @@ export function dragXf(start: Xf, h: HandleId, from: Pt, to: Pt, o: { shift: boo
   if (!o.alt) { const p = R((-u) * (nw - W), (-v) * (nh - H), start.rot); x.cx = start.cx - p.x; x.cy = start.cy - p.y; }
   return x;
 }
+
+/** The bottom bar's Scale slider: a live session while it is dragged, one undo step when let go. */
+export let barXf: { t: STab; s: Session } | null = null;
+export function scaleLive(t: STab, pct: number) {
+  if (barXf && barXf.t !== t) scaleCommit();
+  if (!barXf) { const s = beginXf(t); if (!s) return; barXf = { t, s }; }
+  const x = barXf.s.now, k = Math.max(0.01, pct / 100), ar = Math.abs(x.sy) / (Math.abs(x.sx) || 1);
+  x.sx = k * Math.sign(x.sx || 1); x.sy = k * ar * Math.sign(x.sy || 1);
+  requestDraw();
+}
+export function scaleCommit() { const b = barXf; barXf = null; if (b) { finishXf(b.t, b.s, 'Scale'); requestDraw(); } }
 
 /** Set exact numbers (the bottom bar): size in pixels, turn in degrees, or mirror. One undo step. */
 export function setXf(t: STab, patch: { w?: number; h?: number; deg?: number; flip?: 'h' | 'v'; reset?: boolean }) {

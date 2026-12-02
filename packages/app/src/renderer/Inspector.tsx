@@ -20,7 +20,7 @@ export function PromptText({ text }: { text: string }) {
   return <>{parts.map((p, i) => (/^<(Picture|Video|Audio) \d+>$/.test(p) ? <span key={i} className="tagk">{p}</span> : p))}</>;
 }
 /** Plain names for the media edits a job can record. */
-const OP_NAME: Record<string, string> = { upscale: 'upscale', crop: 'crop', trim: 'trim', resize: 'resize', seamMatch: 'start matched to the previous clip', seamMatchManual: 'start matched to the previous clip', joinSmooth: 'joins smoothed', smoothFlash: 'flash smoothed', joinTrim: 'held frames trimmed', joinTrim2: 'held frames trimmed', colorMatch: 'colour match', frame: 'frame grab' };
+const OP_NAME: Record<string, string> = { upscale: 'upscale', crop: 'crop', trim: 'trim', resize: 'resize', seamMatch: 'start matched to the previous clip', seamMatchManual: 'start matched to the previous clip', joinSmooth: 'joins smoothed', smoothFlash: 'flash smoothed', joinTrim: 'held frames trimmed', joinTrim2: 'held frames trimmed', colorMatch: 'colour match', frame: 'frame grab', removeBackground: 'background removed' };
 const act = (a: string) => window.dispatchEvent(new CustomEvent('driftboard-canvas-act', { detail: a }));
 const selectItem = (id: string) => window.dispatchEvent(new CustomEvent('driftboard-node-select', { detail: id }));
 
@@ -81,7 +81,7 @@ export function Inspector({ item, asset, showInLibrary, notify }: { item: BoardI
       <div className="ilabel">Actions</div>
       <div className="actGrid">
         {asset.kind === 'video' ? [btn('cont', 'Continue…', () => act('continueBest'), 'Continue with held frames when the model can, else from the last frame'), ...(made ? [btn('regen', 'Regenerate…', () => act('regenerate'))] : []), btn('film', 'Add to timeline', () => act('addToTimeline')), btn('trim', 'Trim…', () => act('trim')), btn('chart', 'Check continuity…', () => act('continuity'))]
-          : asset.kind === 'image' ? [btn('create', 'Generate from this…', () => act('generate')), ...(made ? [btn('regen', 'Regenerate…', () => act('regenerate'))] : []), btn('crop', 'Crop…', () => act('crop')), btn('resize', 'Resize…', () => act('resize')), btn('upscale', 'Upscale ×2', () => act('upscale'), 'Lanczos resample, not AI')]
+          : asset.kind === 'image' ? [btn('create', 'Generate from this…', () => act('generate')), ...(made ? [btn('regen', 'Regenerate…', () => act('regenerate'))] : []), btn('crop', 'Crop…', () => act('crop')), btn('resize', 'Resize…', () => act('resize')), btn('upscale', 'Upscale ×2', () => act('upscale'), 'Lanczos resample, not AI'), btn('cutout', 'Remove background', () => act('removeBg'), 'Transparent PNG copy, the original stays')]
           : [btn('create', 'Generate from this…', () => act('generate'))]}
         {btn('library', 'Show in Library', () => showInLibrary(asset.id))}
         {asset.kind === 'image' && btn('sketch', 'Edit…', () => openEdit([asset.id]), 'Draw, cut out, change a part with AI')}

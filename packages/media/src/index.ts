@@ -128,6 +128,12 @@ export function mediaOpArgs(o: MediaOp, kind: 'image' | 'video', src: { width?: 
 }
 
 /** Write an edited copy of an image or video. The original is never touched. Videos keep their audio. */
+/** A picture with a grey mask as its transparency (white = keep), saved as PNG. The mask is scaled to the picture. */
+export async function applyAlphaMask(src: string, mask: string, dest: string): Promise<void> {
+  const r = await run(['-hide_banner', '-y', '-i', src, '-i', mask, '-filter_complex', '[1:v][0:v]scale2ref=flags=bicubic[m][c];[m]format=gray[a];[c]format=rgba[c2];[c2][a]alphamerge,format=rgba', '-frames:v', '1', dest]);
+  if (r.code !== 0) throw new Error(`Could not apply the mask: ${r.stderr.split('\n').filter(Boolean).slice(-2).join(' ')}`);
+}
+
 export async function transformMedia(src: string, dest: string, o: MediaOp, kind: 'image' | 'video', info: { width?: number; height?: number } = {}): Promise<void> {
   const a = mediaOpArgs(o, kind, info);
   await fs.mkdir(path.dirname(dest), { recursive: true });

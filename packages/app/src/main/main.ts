@@ -4,13 +4,14 @@ import { pathToFileURL } from 'node:url';
 import { Project, projectFile } from '@driftboard/core';
 import { applySlots, loadProfileSet, type Profile } from '@driftboard/profiles';
 import { ComfyPrefs } from './comfyPrefs.ts';
-import { chainReport, joinOffsets, type FrameLevel, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, type MediaOp, type RenderPlan } from '@driftboard/media';
+import { chainReport, joinOffsets, type FrameLevel, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, applyAlphaMask, type MediaOp, type RenderPlan } from '@driftboard/media';
 import { existsSync, createReadStream, statSync, cpSync, renameSync, rmSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
 import { LlmHub } from './llmHub.ts';
 import { logger, log } from './logger.ts';
 import { zipStore } from './zip.ts';
+import { bgMask, samMask, samModels } from './bgRemove.ts';
 import { Workflows, type WorkflowDraft } from './workflows.ts';
 import { registerLlm } from './llmApi.ts';
 import { ScriptPlans, type ElCat, type ScriptPlanOpts } from './script.ts';
@@ -650,6 +651,34 @@ function register() {
       return { ok: true, assetId: out.id, itemId: item.id };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
+  /** Background removal (BiRefNet on the user's ComfyUI): a transparent PNG copy next to the original, the original stays. */
+  h('bgRemove', async (assetId: string, originItemId?: string) => {
+    if (!project) return { ok: false, error: 'Open or create a project first.' };
+    const p = project, a = p.assets.get(assetId); if (!a || a.kind !== 'image') return { ok: false, error: 'Only pictures can have their background removed.' };
+    const fsp = await import('node:fs/promises'); const thumbs = path.join(p.dir, 'thumbs'); await fsp.mkdir(thumbs, { recursive: true });
+    const maskF = path.join(thumbs, `bgmask-${Date.now()}.png`), tmp = path.join(thumbs, `nobg-${Date.now()}.png`);
+    try {
+      await fsp.writeFile(maskF, await bgMask(client, await fsp.readFile(p.assets.pathFor(a))));
+      await applyAlphaMask(p.assets.pathFor(a), maskF, tmp);
+      const out = await p.assets.importFile(tmp, {}); await probeAsset(p, out.id);
+      const name = p.story.meta(assetId).name ?? a.original_name?.replace(/[.][^.]+$/, '') ?? 'Picture';
+      if (!p.story.meta(out.id).name) { const m = p.story.meta(assetId); p.story.setMeta(out.id, { name: `${name} (no background)`, folder: m.folder, tags: m.tags } as never); }
+      send('job', jobView(p.jobs.recordDone('edit', [{ assetId, role: 'source' }], [{ assetId: out.id, role: 'result' }], { op: 'removeBackground' })));
+      const origin = (originItemId && p.board.item(originItemId)) || p.board.items().find((i) => i.kind === 'asset' && i.ref === assetId);
+      const item = origin ? p.board.placeResults(origin.id, [out.id])[0]! : p.board.placeNew([out.id])[0]!;
+      send('board'); return { ok: true, assetId: out.id, itemId: item.id };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+    finally { await fsp.rm(maskF, { force: true }); await fsp.rm(tmp, { force: true }); }
+  });
+  /** The subject mask of a picture given as PNG base64 (white = keep): the Edit workspace uses it for a layer or a selection. */
+  h('bgMask', async (b64: string) => {
+    try { return { ok: true, b64: Buffer.from(await bgMask(client, Buffer.from(b64, 'base64'))).toString('base64') }; } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  /** SAM3 on ComfyUI: the object under the points (pixel coordinates of the PNG); mask PNG base64, white = keep. */
+  h('samMask', async (b64: string, pos: { x: number; y: number }[], neg: { x: number; y: number }[]) => {
+    try { return { ok: true, b64: Buffer.from(await samMask(client, Buffer.from(b64, 'base64'), pos, neg)).toString('base64') }; } catch (e) { return { ok: false, error: (e as Error).message }; }
+  });
+  h('samReady', async () => { const r = await samModels(client); return r.error ? { ok: false, error: r.error } : { ok: true, model: r.models[0] }; });
   /** The picture or clip a chain started from (follow "made from" links back): its first frame is the look every later clip is held to. */
   const lineageRoot = (assetId: string): string => {
     const jobs = project!.jobs.list().map(jobView);

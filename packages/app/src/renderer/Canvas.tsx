@@ -282,6 +282,12 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     setBusy(label); const r = await api.mediaEdit(assetId, op, originItem); setBusy('');
     act.notify(r.ok ? `${label}: done, the result is on the canvas` : `${label} failed: ${r.error}`);
   };
+  /** Transparent copies of the selected pictures (BiRefNet on ComfyUI), each next to its original. */
+  const doBgRemove = async (list: { item: BoardItem; asset: Asset }[]) => {
+    let ok = 0; let err = '';
+    for (const [i, x] of list.entries()) { setBusy(`Removing background${list.length > 1 ? ` ${i + 1}/${list.length}` : ''}`); const r = await api.bgRemove(x.asset.id, x.item.id); if (r.ok) ok++; else err = r.error; }
+    setBusy(''); act.notify(err ? `Remove background${ok ? `: ${ok} done, the rest` : ''} failed: ${err}` : `Background removed${ok > 1 ? ` from ${ok} pictures` : ''}: the transparent copy is on the canvas`);
+  };
   const ratios = ['16:9', '9:16', '1:1', '4:3', '3:4', '21:9', '2.39:1'].map((r) => ({ value: r, label: r }));
   const askResize = (x: { item: BoardItem; asset: Asset }) => setDialog({
     title: `Resize ${x.asset.kind}`, ok: (v) => { setDialog(null); const scale = Number(v.scale), w = Number(v.width), h = Number(v.height); void doEdit(x.asset.id, scale > 0 ? { op: 'resize', scale: scale / 100 } : { op: 'resize', width: w > 0 ? w : undefined, height: h > 0 ? h : undefined }, x.item.id, 'Resize'); },
@@ -428,6 +434,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
       ...(heldProfile ? [{ label: 'Bridge with held frames', icon: 'bridge' as IconName, recommended: true, sub: 'The end of the first and the start of the second anchor the new clip', onClick: () => void heldDraft(true) }] : []),
       { label: 'Bridge with first/last frame only', icon: 'bridge' as IconName, onClick: doBridge }] : []),
     ...(selAssets.some((x) => x.asset.kind === 'image') ? [{ label: selAssets.filter((x) => x.asset.kind === 'image').length > 1 ? 'Edit together…' : 'Edit…', icon: 'sketch' as IconName, sub: 'Draw, cut out, change a part with AI', onClick: () => openEdit(selAssets.filter((x) => x.asset.kind === 'image').map((x) => x.asset.id)) }] : []),
+    ...(selAssets.some((x) => x.asset.kind === 'image') ? [{ label: 'Remove background', icon: 'cutout' as IconName, sub: 'Transparent PNG copy, the original stays', title: 'BiRefNet on your ComfyUI keeps the subject and makes the rest transparent. Fine edges can be touched up in Edit.', onClick: () => void doBgRemove(selAssets.filter((x) => x.asset.kind === 'image')) }] : []),
     ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Story' }, { label: `Send ${selAssets.filter((x) => x.asset.kind !== 'audio').length > 1 ? selAssets.filter((x) => x.asset.kind !== 'audio').length + ' ' : ''}to the Story`, icon: 'story' as IconName, sub: 'Each becomes a shot with it picked; add a prompt or references later if you want', onClick: () => void sendToStory(selAssets.filter((x) => x.asset.kind !== 'audio').map((x) => x.asset.id), new Map(selAssets.map((x) => [x.asset.id, x.asset])), (x) => assetName(x, story.meta)).then((r) => act.notify(r.error ?? `Sent ${r.shots} shot${r.shots === 1 ? '' : 's'} to the Story`)) }] : []),
     ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Timeline' }, { label: 'Add to timeline', icon: 'film' as IconName, onClick: addToTimeline },
       ...(one && one.asset.kind !== 'audio' && tlSel().length ? [{ label: 'Replace the selected timeline clip with this', icon: 'restore' as IconName, title: 'The clip selected on the timeline is swapped for this one (same spot, its audio too). The old one stays on the canvas and in the Library.', onClick: replaceTl }] : [])] : []),
@@ -457,6 +464,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     generate: generic, regenerate: () => { if (regenJob && one) setRegen({ job: regenJob, origin: one.item.id }); }, continueHeld: () => void heldDraft(false), continue: doContinue,
     branch: doBranch, bridgeHeld: () => void heldDraft(true), bridge: doBridge, addToTimeline, trim: () => one && askTrim(one), crop: () => one && askCrop(one), resize: () => one && askResize(one),
     upscale: () => one && void doEdit(one.asset.id, { op: 'upscale', factor: 2 }, one.item.id, 'Upscale'), continuity: doContinuity,
+    removeBg: () => void doBgRemove(selAssets.filter((x) => x.asset.kind === 'image')),
     fitAll, arrangeLineage: () => void arrangeByLineage(),
   };
   const actsRef = useRef(acts); actsRef.current = acts;

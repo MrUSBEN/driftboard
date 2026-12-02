@@ -210,15 +210,29 @@ const selBox = (t: STab, l: SLayer) => {
   const b = selBounds(t.sel!); const x0 = Math.max(Math.floor(b.x0), l.x, 0), y0 = Math.max(Math.floor(b.y0), l.y, 0), x1 = Math.min(Math.ceil(b.x1), l.x + l.canvas.width, t.w), y1 = Math.min(Math.ceil(b.y1), l.y + l.canvas.height, t.h);
   return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
 };
+/** The selection as a hard mask (every pixel fully in or fully out) over the box x0,y0 w×h. A soft (anti-aliased) edge
+ *  would leave half-transparent pixels on both the cut piece and the hole, and the paper would show through as a faint outline. */
+export function hardMask(s: Sel, x0: number, y0: number, w: number, h: number): HTMLCanvasElement {
+  const m = mkCanvas(Math.max(1, w), Math.max(1, h)); const g = g2(m);
+  g.translate(-x0, -y0); clipSel(g, s); g.fillStyle = '#fff'; g.fillRect(x0, y0, w, h); g.setTransform(1, 0, 0, 1, 0, 0);
+  const d = g.getImageData(0, 0, m.width, m.height); const a = d.data;
+  for (let i = 3; i < a.length; i += 4) a[i] = a[i]! >= 128 ? 255 : 0;
+  g.putImageData(d, 0, 0); return m;
+}
+/** Keep (destination-in) or remove (destination-out) the selected pixels of whatever `c` holds; `c` draws in document space. */
+export function maskSel(c: CanvasRenderingContext2D, s: Sel, b: { x0: number; y0: number; x1: number; y1: number }, mode: 'destination-in' | 'destination-out') {
+  const x0 = Math.floor(b.x0), y0 = Math.floor(b.y0), m = hardMask(s, x0, y0, Math.ceil(b.x1) - x0, Math.ceil(b.y1) - y0);
+  c.save(); c.globalCompositeOperation = mode; c.drawImage(m, x0, y0); c.restore();
+}
 /** The selected pixels of a layer as their own canvas (transparent outside the shape) and where it sits. */
 export function extractSelection(t: STab, l: SLayer): { canvas: HTMLCanvasElement; x: number; y: number } | null {
   if (!t.sel) return null; const b = selBox(t, l); if (!b) return null;
   const c = mkCanvas(b.x1 - b.x0, b.y1 - b.y0); const x = g2(c);
-  x.translate(-b.x0, -b.y0); clipSel(x, t.sel); x.drawImage(l.canvas, l.x, l.y);
+  x.translate(-b.x0, -b.y0); x.drawImage(l.canvas, l.x, l.y); maskSel(x, t.sel, b, 'destination-in');
   return { canvas: c, x: b.x0, y: b.y0 };
 }
 function clearSelectionPixels(t: STab, l: SLayer) {
-  const b = selBox(t, l); if (!b) return; const c = layerCtx(l); c.save(); clipSel(c, t.sel!); c.clearRect(b.x0, b.y0, b.x1 - b.x0, b.y1 - b.y0); c.restore();
+  const b = selBox(t, l); if (!b) return; maskSel(layerCtx(l), t.sel!, b, 'destination-out');
 }
 /** Selection to a new layer (cut: it leaves the old layer; copy: it stays). One history step. */
 export function selectionToLayer(t: STab, cut: boolean): SLayer | null {

@@ -149,6 +149,14 @@ export interface AppApi {
   onDirector(cb: (s: DirectorState) => void): () => void;
   generateAfter(prevShotId: string, profileId: string, values: Record<string, unknown>, shotId: string, count?: number, useExisting?: boolean): Promise<{ ok: true; waiting: boolean } | { ok: false; error: string }>;
   /** Cut a frame out of a clip, store it as an asset (lineage: clip -> frame) and put it beside the clip on the board. */
+  /** Background removal on ComfyUI (BiRefNet): a transparent PNG copy next to the original. */
+  bgRemove(assetId: string, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
+  /** Subject mask (white = keep) of a PNG given as base64. */
+  bgMask(b64: string): Promise<{ ok: true; b64: string } | { ok: false; error: string }>;
+  /** SAM3 object mask (white = keep) from points on a PNG given as base64. */
+  samMask(b64: string, pos: { x: number; y: number }[], neg: { x: number; y: number }[]): Promise<{ ok: true; b64: string } | { ok: false; error: string }>;
+  /** Whether SAM3 can run (model file and nodes), or why not. */
+  samReady(): Promise<{ ok: true; model: string } | { ok: false; error: string }>;
   mediaEdit(assetId: string, op: import('@driftboard/media').MediaOp, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** The continuity rows of clips in playing order. Only the clips in `measure` are measured (and kept); the others show what is known. */
   driftCheck(clips: ClipCut[], o?: { measure?: number[]; again?: boolean; ref?: import('@driftboard/media').DriftRef }): Promise<{ ok: true; rows: DriftRow[] } | { ok: false; error: string }>;

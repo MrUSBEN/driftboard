@@ -112,6 +112,11 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
     });
   };
   const leaf = (f: string) => f.split('/').pop() ?? f;
+  const removeBg = async (ids: string[]) => {
+    let ok = 0, err = '';
+    for (const [i, id] of ids.entries()) { notify(`Removing background${ids.length > 1 ? ` ${i + 1}/${ids.length}` : ''}…`); const r = await api.bgRemove(id); if (r.ok) ok++; else err = r.error; }
+    notify(err ? `Remove background${ok ? `: ${ok} done, the rest` : ''} failed: ${err}` : `Background removed${ok > 1 ? ` from ${ok} pictures` : ''}: the transparent copy is next to the original`);
+  };
   const askNewFolder = (parent = folder) => setDlg({ title: parent ? `New folder in ${parent}` : 'New folder', okLabel: 'Create', fields: [{ key: 'name', label: 'Name', type: 'text', value: '', placeholder: 'e.g. Opening scene' }],
     ok: (v) => { setDlg(null); const n = v.name.replace(/\//g, ' ').trim(); if (!n) return; const path = parent ? `${parent}/${n}` : n; void api.storyOp('addFolder', path); setFolder(path); } });
   const askRenameFolder = (f: string) => setDlg({ title: 'Rename folder', okLabel: 'Rename', fields: [{ key: 'name', label: 'Name', type: 'text', value: leaf(f) }],
@@ -147,6 +152,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
       { header: 'Canvas' },
       { label: sel.length === 1 ? (onCanvas.has(sel[0]!) ? 'Show on canvas' : 'Add to canvas') : 'Add to canvas', icon: 'views', onClick: () => void api.boardAddAssets([...sel], 0, 0).then(() => { if (sel.length === 1) focus(sel[0]!); }) },
       ...(sel.some((id) => assets.get(id)?.kind === 'image') ? [{ label: sel.filter((id) => assets.get(id)?.kind === 'image').length > 1 ? 'Edit together…' : 'Edit…', icon: 'sketch' as const, sub: 'Draw, cut out, change a part with AI', onClick: () => openEdit(sel.filter((id) => assets.get(id)?.kind === 'image')) }] : []),
+      ...(sel.some((id) => assets.get(id)?.kind === 'image') ? [{ label: 'Remove background', icon: 'cutout' as const, sub: 'Transparent PNG copy, the original stays', onClick: () => void removeBg(sel.filter((id) => assets.get(id)?.kind === 'image')) }] : []),
       ...(sel.some((id) => assets.get(id)?.kind !== 'audio') ? [{ header: 'Story' }, { label: `Send ${sel.length > 1 ? sel.length + ' ' : ''}to the Story`, icon: 'story' as const, sub: 'Each becomes a shot with it picked', onClick: () => void sendToStory([...sel], assets, (a) => assetName(a, story.meta)).then((r) => notify(r.error ?? `Sent ${r.shots} shot${r.shots === 1 ? '' : 's'} to the Story`)) }] : []),
       { header: 'File' },
       ...(sel.length === 1 ? [{ label: 'Show in Explorer', icon: 'ext' as const, onClick: () => void api.assetReveal(sel[0]!) }] : []),
@@ -196,7 +202,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
           </div>; })}
         {shown.map((a) => (
           <div key={a.id} className={'libItem' + (selSet.has(a.id) ? ' sel' : '')} role="button" tabIndex={0} aria-pressed={selSet.has(a.id)} aria-label={nameOf(a.id)} onClick={(e) => click(e, a.id)} onContextMenu={(e) => ctx(e, a.id)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); click(e as unknown as React.MouseEvent, a.id); } }}
-            draggable={!trashView} onDragStart={(e) => { e.dataTransfer.setData('application/x-driftboard-asset', a.id); e.dataTransfer.effectAllowed = 'copy'; }}>
+            draggable={!trashView} onDragStart={(e) => { e.dataTransfer.setData('application/x-driftboard-asset', a.id); e.dataTransfer.effectAllowed = 'copyMove'; }}>
             <div className={'th' + (a.kind === 'audio' ? ' audioTh' : '')}>
               <img src={thumbUrl(a.id)} loading="lazy" alt="" title={`${nameOf(a.id)}${story.meta[a.id]?.note ? '\n' + story.meta[a.id]!.note : ''}`} />
               <span className="flag">
