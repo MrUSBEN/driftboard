@@ -3,7 +3,7 @@
    - inside a selection: narrow it to the subject, or take the subject out to a new layer with its soft edge;
    - the smart brush's AI mode: the object under a stroke joins the selection (or leaves it). */
 import { api } from '../shared.tsx';
-import { activeLayer, addLayer, canvasB64, commitPixels, flatten, g2, hardMask, layerById, loadImage, mkCanvas, requestDraw, setSelection, snapOf, type Pt, type STab } from './model.ts';
+import { activeLayer, addLayer, canvasB64, commitPixels, flatten, g2, hardMask, mergedPicture, layerById, loadImage, mkCanvas, requestDraw, setSelection, snapOf, type Pt, type STab } from './model.ts';
 import { maskOf, selBounds, selOfMask } from './selection.ts';
 
 /** A mask PNG (white = keep) as a canvas whose alpha is the mask, at w×h. */
@@ -40,18 +40,16 @@ export async function selectSubject(t: STab) {
   if (!t.sel) throw new Error('No subject was found.');
 }
 
-/** The selected part of the active layer and the subject's mask inside it (soft edge), in document pixels. */
+/** The selected part of what you see (every visible layer up to the active one) and the subject's mask inside it (soft edge), in document pixels. */
 async function subjectInSelection(t: STab) {
   if (!t.sel) throw new Error('Select the area first.');
-  const l = activeLayer(t), b = selBounds(t.sel);
+  const b = selBounds(t.sel);
   const x0 = Math.max(0, Math.floor(b.x0)), y0 = Math.max(0, Math.floor(b.y0)), x1 = Math.min(t.w, Math.ceil(b.x1)), y1 = Math.min(t.h, Math.ceil(b.y1));
   if (x1 - x0 < 4 || y1 - y0 < 4) throw new Error('The selection is too small.');
-  let crop = mkCanvas(x1 - x0, y1 - y0); const cg = g2(crop); cg.drawImage(l.canvas, l.x - x0, l.y - y0);
-  const d = cg.getImageData(0, 0, crop.width, crop.height).data; let any = false; for (let i = 3; i < d.length; i += 4) if (d[i]! > 8) { any = true; break; }
-  if (!any) { crop = mkCanvas(x1 - x0, y1 - y0); g2(crop).drawImage(flatten(t, false), -x0, -y0); }   // nothing on the active layer there: take what is visible
+  const crop = mkCanvas(x1 - x0, y1 - y0); g2(crop).drawImage(mergedPicture(t), -x0, -y0);
   const m = await subjectOf(crop);
   const mg = g2(m); mg.globalCompositeOperation = 'destination-in'; mg.drawImage(hardMask(t.sel, x0, y0, x1 - x0, y1 - y0), 0, 0);   // never outside the selection
-  return { l, crop, m, x0, y0 };
+  return { l: activeLayer(t), crop, m, x0, y0 };
 }
 /** The selection shrinks to the subject inside it. */
 export async function narrowToSubject(t: STab) {

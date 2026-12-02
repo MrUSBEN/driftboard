@@ -26,7 +26,7 @@ import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, emit, stor
 import { FONTS, applyTextLayer } from './fill.ts';
 import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, patchEntries, saveTab, sketchFlat, lib, uniqueEntryName, type LibEntry } from './library.ts';
 
-(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, aiObject, SmartGrow, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
+(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { addLayer, undoTab, docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, aiObject, SmartGrow, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
 
 const TOOLS: { group: string; items: Tool[] }[] = [
   { group: 'Select', items: ['select', 'ellsel', 'lasso', 'selbrush', 'smart', 'move', 'transform'] },
@@ -147,10 +147,10 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
   };
   const selectionMenu = (x: number, y: number) => { const t = activeTab(); if (!t) return; setMenu({ x, y, items: [
     { header: 'Selection' },
-    { label: 'Cut to a new layer', icon: 'cutout', hint: 'Ctrl+X', recommended: true, onClick: () => cutToLayer(true) },
-    { label: 'Copy to a new layer', icon: 'copy', hint: 'Ctrl+J', onClick: () => cutToLayer(false) },
+    { label: 'Cut to a new layer', icon: 'cutout', hint: 'Ctrl+X', recommended: true, sub: 'What you see there, from every visible layer up to the active one', onClick: () => cutToLayer(true) },
+    { label: 'Copy to a new layer', icon: 'copy', hint: 'Ctrl+J', sub: 'The same, and the layers stay as they are', onClick: () => cutToLayer(false) },
     { label: 'Save as cutout…', icon: 'export', sub: 'Into the sketch library, reusable in any sketch', onClick: () => void saveCutoutOf(selectionToCutout(t), 'Cutout') },
-    { label: 'Remove background to a new layer', icon: 'cutout', sub: 'The subject inside the selection, soft edges kept; the layer below stays', onClick: () => void bgRun('Removing the background…', () => subjectToLayer(t), 'Background removed: the subject is on a new layer') },
+    { label: 'Remove background to a new layer', icon: 'cutout', sub: 'The subject inside the selection (from everything you see there), soft edges kept; the layers stay', onClick: () => void bgRun('Removing the background…', () => subjectToLayer(t), 'Background removed: the subject is on a new layer') },
     { label: 'Narrow to the subject', icon: 'smartsel', sub: 'The selection shrinks to the thing inside it', onClick: () => void bgRun('Finding the subject…', () => narrowToSubject(t), 'Selection narrowed to the subject') },
     { label: 'AI edit…', icon: 'wand', sub: 'Say what should change; only the selected part does, as its own layer', onClick: () => aiEdit() },
     { label: 'Delete the pixels', icon: 'trash', hint: 'Del', onClick: () => { deleteSelectionPixels(t); requestDraw(); } },

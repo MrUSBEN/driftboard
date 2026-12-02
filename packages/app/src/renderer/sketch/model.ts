@@ -234,15 +234,36 @@ export function extractSelection(t: STab, l: SLayer): { canvas: HTMLCanvasElemen
 function clearSelectionPixels(t: STab, l: SLayer) {
   const b = selBox(t, l); if (!b) return; maskSel(layerCtx(l), t.sel!, b, 'destination-out');
 }
-/** Selection to a new layer (cut: it leaves the old layer; copy: it stays). One history step. */
-export function selectionToLayer(t: STab, cut: boolean): SLayer | null {
-  const src = activeLayer(t); const part = extractSelection(t, src); if (!part) return null;
+/** The layers a cut takes from: the visible ones from the bottom up to the active one (what you see there, like "copy merged"). */
+export const mergedLayers = (t: STab): SLayer[] => { const i = t.layers.indexOf(activeLayer(t)); return t.layers.slice(0, i + 1).filter((l) => l.visible); };
+/** What those layers show together (their opacity applied, no paper), at the document's size. */
+export function mergedPicture(t: STab): HTMLCanvasElement { const c = mkCanvas(t.w, t.h); drawLayers(g2(c), { ...t, layers: mergedLayers(t) }); return c; }
+/** The selected part of the merged picture as its own canvas, and where it sits. */
+export function extractMerged(t: STab): { canvas: HTMLCanvasElement; x: number; y: number } | null {
+  if (!t.sel) return null; const q = selBounds(t.sel);
+  const x0 = Math.max(0, Math.floor(q.x0)), y0 = Math.max(0, Math.floor(q.y0)), x1 = Math.min(t.w, Math.ceil(q.x1)), y1 = Math.min(t.h, Math.ceil(q.y1)); if (x1 <= x0 || y1 <= y0) return null;
+  const c = mkCanvas(x1 - x0, y1 - y0), x = g2(c); x.translate(-x0, -y0); x.drawImage(mergedPicture(t), 0, 0); maskSel(x, t.sel, { x0, y0, x1, y1 }, 'destination-in');
+  const d = x.getImageData(0, 0, c.width, c.height).data; let any = false; for (let i = 3; i < d.length; i += 4) if (d[i]) { any = true; break; }
+  return any ? { canvas: c, x: x0, y: y0 } : null;
+}
+/** Clear the selected part from every layer a cut takes from; one history entry per layer that changed (a text layer becomes pixels). */
+function clearMerged(t: STab): Act[] {
   const acts: Act[] = [];
-  if (cut) { const before = snapOf(src); clearSelectionPixels(t, src); acts.push(pixelAct(t, src.id, 'Cut', before)); }
+  for (const l of mergedLayers(t)) {
+    if (!selBox(t, l)) continue; const before = snapOf(l), tx = l.text; clearSelectionPixels(t, l); const pa = pixelAct(t, l.id, 'Cut', before);
+    if (tx) { delete l.text; acts.push({ label: 'Cut', undo: () => { pa.undo(); l.text = tx; }, redo: () => { pa.redo(); delete l.text; } }); } else acts.push(pa);
+  }
+  return acts;
+}
+/** Selection to a new layer above the active one: what you see there, from every visible layer up to the active one
+ *  (cut: it leaves those layers; copy: they stay). One history step. */
+export function selectionToLayer(t: STab, cut: boolean): SLayer | null {
+  const src = activeLayer(t); const part = extractMerged(t); if (!part) return null;
+  const acts: Act[] = cut ? clearMerged(t) : [];
   const nl = addLayer(t, { name: cut ? 'Cut' : 'Copy', canvas: part.canvas, x: part.x, y: part.y, quiet: true });
   const act = { label: cut ? 'Cut to new layer' : 'Copy to new layer', undo: () => { const i = t.layers.indexOf(nl); if (i >= 0) t.layers.splice(i, 1); t.active = src.id; }, redo: () => { t.layers.splice(t.layers.indexOf(src) + 1, 0, nl); t.active = nl.id; } };
   acts.push(act);
-  push(t, group(act.label, acts.length === 2 ? [acts[0]!, acts[1]!] : acts));
+  push(t, group(act.label, acts));
   return nl;
 }
 export function deleteSelectionPixels(t: STab) {
@@ -308,7 +329,8 @@ export function trimTransparent(src: HTMLCanvasElement): HTMLCanvasElement | nul
 export function layerToCutout(l: SLayer): HTMLCanvasElement | null {
   const c = mkCanvas(l.canvas.width, l.canvas.height); const x = g2(c); x.globalAlpha = l.opacity; x.drawImage(l.canvas, 0, 0); return trimTransparent(c);
 }
-export function selectionToCutout(t: STab): HTMLCanvasElement | null { const p = extractSelection(t, activeLayer(t)); return p ? trimTransparent(p.canvas) : null; }
+/** The selected part of what you see (every visible layer up to the active one) as a cutout. */
+export function selectionToCutout(t: STab): HTMLCanvasElement | null { const p = extractMerged(t); return p ? trimTransparent(p.canvas) : null; }
 export function fitToDoc(t: STab, img: { width: number; height: number }) { const s = Math.min(1, t.w / img.width, t.h / img.height); return { w: Math.max(1, Math.round(img.width * s)), h: Math.max(1, Math.round(img.height * s)) }; }
 /** Put a picture on a new layer, centred on the canvas (or at `at`), scaled down when it is bigger than the canvas. */
 export function addPictureLayer(t: STab, img: CanvasImageSource & { width: number; height: number }, name: string, at?: Pt) {
