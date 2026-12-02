@@ -153,7 +153,7 @@ function useFit(ref: React.RefObject<HTMLElement | null>, x: number, y: number) 
 export type MenuItem =
   | { header: string }
   | { sep: true }
-  | { label: string; icon?: IconName; hint?: string; sub?: string; danger?: boolean; disabled?: boolean; recommended?: boolean; title?: string; onClick: () => void };
+  | { label: string; icon?: IconName; hint?: string; sub?: string; danger?: boolean; disabled?: boolean; recommended?: boolean; badge?: string; title?: string; onClick: () => void };
 /** A right-click or ⋯ menu: labelled groups, shortcut hints, danger items, disabled items with a reason, a "recommended" tag. ↑ ↓ Enter Esc work. */
 export function Menu({ x, y, items, onClose, label = 'Menu' }: { x: number; y: number; items: MenuItem[]; onClose: () => void; label?: string }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -171,7 +171,7 @@ export function Menu({ x, y, items, onClose, label = 'Menu' }: { x: number; y: n
     {items.map((it, i) => 'header' in it ? <div key={i} className="mh">{it.header}</div> : 'sep' in it ? <div key={i} className="msep" role="separator" /> :
       <button key={i} type="button" role="menuitem" className={cx('mi', it.danger && 'danger')} disabled={it.disabled} title={it.title} onClick={() => { onClose(); it.onClick(); }}>
         {it.icon ? <Icon name={it.icon} /> : <span style={{ width: 16, flex: 'none' }} />}
-        <span className="mt">{it.label}{it.recommended && <span className="rec">recommended</span>}{it.sub && <span className="sub2">{it.sub}</span>}</span>
+        <span className="mt">{it.label}{it.badge && <span className="mbadge">{it.badge}</span>}{it.recommended && <span className="rec">recommended</span>}{it.sub && <span className="sub2">{it.sub}</span>}</span>
         {it.hint && <span className="hk">{it.hint}</span>}
       </button>)}
   </div>, document.body);

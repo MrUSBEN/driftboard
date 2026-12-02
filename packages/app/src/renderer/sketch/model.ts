@@ -3,7 +3,7 @@
    History entries are small closures; pixel changes swap canvas references instead of copying twice. */
 import { useSyncExternalStore } from 'react';
 import { undoChanged } from '../undoRouter.ts';
-import { clipSel, mapSel, selBounds, type Sel } from './selection.ts';
+import { clipSel, featherOf, hasFeather, mapSel, selBounds, selPad, selPath, withFeather, type Sel } from './selection.ts';
 import { aiFiles, aiFromFiles, cloneAi, type AiData, type AiFile } from './aiData.ts';
 
 export type Pt = { x: number; y: number };
@@ -200,30 +200,49 @@ export function polyBounds(p: Pt[]) { let x0 = Infinity, y0 = Infinity, x1 = -In
 export function polyPath(c: CanvasRenderingContext2D, p: Pt[]) { c.beginPath(); p.forEach((q, i) => (i ? c.lineTo(q.x, q.y) : c.moveTo(q.x, q.y))); c.closePath(); }
 export function inPoly(pt: Pt, p: Pt[]) { let inside = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const a = p[i]!, b = p[j]!; if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) inside = !inside; } return inside; }
 export const rectPoly = (x0: number, y0: number, x1: number, y1: number): Pt[] => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-export function setSelection(t: STab, p: Pt[] | Sel | null) {
+export function setSelection(t: STab, p: Pt[] | Sel | null, label?: string) {
   const s: Sel | null = !p?.length ? null : Array.isArray(p[0]) ? p as Sel : (p as Pt[]).length >= 3 ? [p as Pt[]] : null;
+  if (s && !hasFeather(s)) withFeather(s, defaultFeather);   // a new selection gets the feather set in the bar
   const old = t.sel; const was = t.dirty; t.sel = s; const nw = t.sel;
-  push(t, { label: nw ? 'Select' : 'Deselect', undo: () => { t.sel = old; }, redo: () => { t.sel = nw; } }, true);
+  push(t, { label: label ?? (nw ? 'Select' : 'Deselect'), undo: () => { t.sel = old; }, redo: () => { t.sel = nw; } }, true);
   t.dirty = was;   // selecting alone is not a change to the picture
 }
-const selBox = (t: STab, l: SLayer) => {
-  const b = selBounds(t.sel!); const x0 = Math.max(Math.floor(b.x0), l.x, 0), y0 = Math.max(Math.floor(b.y0), l.y, 0), x1 = Math.min(Math.ceil(b.x1), l.x + l.canvas.width, t.w), y1 = Math.min(Math.ceil(b.y1), l.y + l.canvas.height, t.h);
-  return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
-};
-/** The selection as a hard mask (every pixel fully in or fully out) over the box x0,y0 w×h. A soft (anti-aliased) edge
- *  would leave half-transparent pixels on both the cut piece and the hole, and the paper would show through as a faint outline. */
-export function hardMask(s: Sel, x0: number, y0: number, w: number, h: number): HTMLCanvasElement {
-  const m = mkCanvas(Math.max(1, w), Math.max(1, h)); const g = g2(m);
-  g.translate(-x0, -y0); clipSel(g, s); g.fillStyle = '#fff'; g.fillRect(x0, y0, w, h); g.setTransform(1, 0, 0, 1, 0, 0);
-  const d = g.getImageData(0, 0, m.width, m.height); const a = d.data;
-  for (let i = 3; i < a.length; i += 4) a[i] = a[i]! >= 128 ? 255 : 0;
-  g.putImageData(d, 0, 0); return m;
+/** Change the current selection's feather (soft edge), one undo step. */
+export function setFeather(t: STab, f: number) { if (!t.sel) return; setSelection(t, withFeather(t.sel.map((r) => r), f), f ? `Feather ${f} px` : 'Hard edge'); }
+
+/* selection edges: anti-aliased (smooth) or hard, and an optional feather; set from the bar */
+let selAA = true, defaultFeather = 0;
+export const setSelAA = (v: boolean) => { selAA = v; maskCache = new WeakMap(); };
+export const setDefaultFeather = (n: number) => { defaultFeather = Math.max(0, n); };
+let maskCache = new WeakMap<Sel, { key: string; c: HTMLCanvasElement }>();
+/** The selection as a mask over the box x0,y0 w×h (document pixels): white = selected, with a smooth or hard edge and its feather. */
+export function selMask(s: Sel, x0: number, y0: number, w: number, h: number): HTMLCanvasElement {
+  w = Math.max(1, w); h = Math.max(1, h); const f = featherOf(s), key = `${x0},${y0},${w},${h},${f},${selAA}`, hit = maskCache.get(s); if (hit && hit.key === key) return hit.c;
+  const p = f ? Math.ceil(f * 1.5) + 1 : 0, a = mkCanvas(w + 2 * p, h + 2 * p), g = g2(a);
+  g.translate(p - x0, p - y0); g.fillStyle = '#fff'; selPath(g, s); g.fill('evenodd'); g.setTransform(1, 0, 0, 1, 0, 0);
+  if (!selAA) { const d = g.getImageData(0, 0, a.width, a.height); for (let i = 3; i < d.data.length; i += 4) d.data[i] = d.data[i]! >= 128 ? 255 : 0; g.putImageData(d, 0, 0); }
+  let m = a; if (f) { m = mkCanvas(w, h); const mg = g2(m); mg.filter = `blur(${f / 2}px)`; mg.drawImage(a, -p, -p); }
+  maskCache.set(s, { key, c: m }); return m;
 }
 /** Keep (destination-in) or remove (destination-out) the selected pixels of whatever `c` holds; `c` draws in document space. */
 export function maskSel(c: CanvasRenderingContext2D, s: Sel, b: { x0: number; y0: number; x1: number; y1: number }, mode: 'destination-in' | 'destination-out') {
-  const x0 = Math.floor(b.x0), y0 = Math.floor(b.y0), m = hardMask(s, x0, y0, Math.ceil(b.x1) - x0, Math.ceil(b.y1) - y0);
+  const x0 = Math.floor(b.x0), y0 = Math.floor(b.y0), m = selMask(s, x0, y0, Math.ceil(b.x1) - x0, Math.ceil(b.y1) - y0);
   c.save(); c.globalCompositeOperation = mode; c.drawImage(m, x0, y0); c.restore();
 }
+/** Draw something only inside the selection (soft edge and feather respected): `draw` paints in document space, the result goes onto `c`
+ *  with the given strength and blend (an eraser uses destination-out). Without a selection it draws straight onto `c`. */
+export function drawThroughSel(c: CanvasRenderingContext2D, s: Sel | null | undefined, box: { x0: number; y0: number; x1: number; y1: number }, draw: (g: CanvasRenderingContext2D) => void, o: { alpha?: number; op?: GlobalCompositeOperation } = {}) {
+  c.save(); c.globalAlpha = o.alpha ?? 1; c.globalCompositeOperation = o.op ?? 'source-over';
+  if (!s) { draw(c); c.restore(); return; }
+  const x0 = Math.floor(box.x0), y0 = Math.floor(box.y0), w = Math.ceil(box.x1) - x0, h = Math.ceil(box.y1) - y0; if (w <= 0 || h <= 0) { c.restore(); return; }
+  const sc = mkCanvas(w, h), g = g2(sc); g.translate(-x0, -y0); draw(g); g.setTransform(1, 0, 0, 1, 0, 0);
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(selMask(s, x0, y0, w, h), 0, 0);
+  c.drawImage(sc, x0, y0); c.restore();
+}
+const selBox = (t: STab, l: SLayer) => {
+  const b = selBounds(t.sel!), p = selPad(t.sel); const x0 = Math.max(Math.floor(b.x0 - p), l.x, 0), y0 = Math.max(Math.floor(b.y0 - p), l.y, 0), x1 = Math.min(Math.ceil(b.x1 + p), l.x + l.canvas.width, t.w), y1 = Math.min(Math.ceil(b.y1 + p), l.y + l.canvas.height, t.h);
+  return x1 > x0 && y1 > y0 ? { x0, y0, x1, y1 } : null;
+};
 /** The selected pixels of a layer as their own canvas (transparent outside the shape) and where it sits. */
 export function extractSelection(t: STab, l: SLayer): { canvas: HTMLCanvasElement; x: number; y: number } | null {
   if (!t.sel) return null; const b = selBox(t, l); if (!b) return null;
@@ -240,8 +259,8 @@ export const mergedLayers = (t: STab): SLayer[] => { const i = t.layers.indexOf(
 export function mergedPicture(t: STab): HTMLCanvasElement { const c = mkCanvas(t.w, t.h); drawLayers(g2(c), { ...t, layers: mergedLayers(t) }); return c; }
 /** The selected part of the merged picture as its own canvas, and where it sits. */
 export function extractMerged(t: STab): { canvas: HTMLCanvasElement; x: number; y: number } | null {
-  if (!t.sel) return null; const q = selBounds(t.sel);
-  const x0 = Math.max(0, Math.floor(q.x0)), y0 = Math.max(0, Math.floor(q.y0)), x1 = Math.min(t.w, Math.ceil(q.x1)), y1 = Math.min(t.h, Math.ceil(q.y1)); if (x1 <= x0 || y1 <= y0) return null;
+  if (!t.sel) return null; const q = selBounds(t.sel), pd = selPad(t.sel);
+  const x0 = Math.max(0, Math.floor(q.x0 - pd)), y0 = Math.max(0, Math.floor(q.y0 - pd)), x1 = Math.min(t.w, Math.ceil(q.x1 + pd)), y1 = Math.min(t.h, Math.ceil(q.y1 + pd)); if (x1 <= x0 || y1 <= y0) return null;
   const c = mkCanvas(x1 - x0, y1 - y0), x = g2(c); x.translate(-x0, -y0); x.drawImage(mergedPicture(t), 0, 0); maskSel(x, t.sel, { x0, y0, x1, y1 }, 'destination-in');
   const d = x.getImageData(0, 0, c.width, c.height).data; let any = false; for (let i = 3; i < d.length; i += 4) if (d[i]) { any = true; break; }
   return any ? { canvas: c, x: x0, y: y0 } : null;
@@ -308,8 +327,9 @@ export function drawLayers(c: CanvasRenderingContext2D, t: STab, stage: Stage = 
     const s = scratch(t.w, t.h); const sc = g2(s);
     sc.drawImage(l.canvas, l.x, l.y);
     if (stage.float) sc.drawImage(stage.float.canvas, stage.float.x, stage.float.y);
-    if (stage.strokeBuf) { sc.save(); if (stage.clip) clipSel(sc, stage.clip); sc.globalAlpha = stage.strokeAlpha ?? 1; sc.globalCompositeOperation = stage.strokeErase ? 'destination-out' : 'source-over'; sc.drawImage(stage.strokeBuf, 0, 0); sc.restore(); }
-    if (stage.preview) { sc.save(); if (stage.clip) clipSel(sc, stage.clip); stage.preview(sc); sc.restore(); }
+    const all = { x0: 0, y0: 0, x1: t.w, y1: t.h };
+    if (stage.strokeBuf) { const buf = stage.strokeBuf; drawThroughSel(sc, stage.clip, all, (g) => g.drawImage(buf, 0, 0), { alpha: stage.strokeAlpha ?? 1, op: stage.strokeErase ? 'destination-out' : 'source-over' }); }
+    if (stage.preview) { const pv = stage.preview; drawThroughSel(sc, stage.clip, all, (g) => pv(g)); }
     c.globalAlpha = l.opacity; c.drawImage(s, 0, 0);
   }
   c.globalAlpha = 1;

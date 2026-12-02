@@ -135,6 +135,7 @@ button.chip { cursor:pointer; } button.chip:hover { color:var(--text); }
 .dmenu .mi .mt { flex:1; min-width:0; }
 .dmenu .mi .hk { margin-left:auto; font-family:var(--font-mono); font-size:10.5px; color:var(--faint); padding-left:12px; }
 .dmenu .mi .rec { margin-left:6px; font-size:10px; font-weight:600; color:var(--ok); }
+.dmenu .mi .mbadge { margin-left:6px; padding:0 5px; border-radius:6px; font-size:10px; font-weight:600; letter-spacing:.02em; color:var(--accent-ink, var(--ink)); background:var(--sel, rgba(127,127,127,.15)); }
 .dmenu .mi .sub2 { display:block; font-size:11px; color:var(--faint); }
 .dmenu .mi.danger, .dmenu .mi.danger > .ic { color:var(--bad); }
 .dmenu .mi:disabled { opacity:.45; cursor:default; background:none; }

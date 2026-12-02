@@ -2,7 +2,7 @@
    the next drag starts from the original pixels again, so resizing down and up, or turning a few times, does not blur anything. Text stays text. */
 import { activeLayer, commitPixels, extractSelection, g2, maskSel, layerById, mkCanvas, pixelAct, polyBounds, pushAct, requestDraw, snapOf, type Act, type Pt, type Snap, type SLayer, type STab, type TextData } from './model.ts';
 import { renderText } from './fill.ts';
-import { clipSel, mapSel, selBounds, type Sel } from './selection.ts';
+import { clipSel, mapSel, selBounds, selPad, type Sel } from './selection.ts';
 
 /** Where the source pixels (w0 x h0) are: centre, scale along their own axes, turn in radians. */
 export interface Xf { cx: number; cy: number; w0: number; h0: number; sx: number; sy: number; rot: number }
@@ -52,7 +52,7 @@ export function targetOf(t: STab): Target | null {
   if (t.sel) {
     if (!extractSelection(t, l)) return null;
     // the whole selected shape, its empty parts too, so the frame is what was selected
-    const q = selBounds(t.sel), bx = Math.floor(q.x0), by = Math.floor(q.y0), pc = mkCanvas(Math.max(1, Math.ceil(q.x1) - bx), Math.max(1, Math.ceil(q.y1) - by)); const pg = g2(pc);
+    const q = selBounds(t.sel), pd = selPad(t.sel), bx = Math.floor(q.x0 - pd), by = Math.floor(q.y0 - pd), pc = mkCanvas(Math.max(1, Math.ceil(q.x1 + pd) - bx), Math.max(1, Math.ceil(q.y1 + pd) - by)); const pg = g2(pc);
     pg.translate(-bx, -by); pg.drawImage(l.canvas, l.x, l.y); maskSel(pg, t.sel, { x0: bx, y0: by, x1: bx + pc.width, y1: by + pc.height }, 'destination-in');
     const part = { canvas: pc, x: bx, y: by };
     target = { kind: 'selection', layerId: l.id, src: part.canvas, poly: t.sel, o: { x: part.x + part.canvas.width / 2, y: part.y + part.canvas.height / 2 }, xf: { cx: part.x + part.canvas.width / 2, cy: part.y + part.canvas.height / 2, w0: part.canvas.width, h0: part.canvas.height, sx: 1, sy: 1, rot: 0 } };
@@ -75,7 +75,7 @@ export function beginXf(t: STab): Session | null {
   const hidden = { canvas: l.canvas, x: l.x, y: l.y };
   if (target.kind === 'selection') {
     if (!target.base) {   // first time: the layer without the selected part
-      const b = snapOf(l); const g = g2(b.canvas); g.setTransform(1, 0, 0, 1, -b.x, -b.y); const q = selBounds(target.poly!); maskSel(g, target.poly!, { x0: q.x0 - 1, y0: q.y0 - 1, x1: q.x1 + 1, y1: q.y1 + 1 }, 'destination-out'); g.setTransform(1, 0, 0, 1, 0, 0);
+      const b = snapOf(l); const g = g2(b.canvas); g.setTransform(1, 0, 0, 1, -b.x, -b.y); const q = selBounds(target.poly!), pd = selPad(target.poly) + 1; maskSel(g, target.poly!, { x0: q.x0 - pd, y0: q.y0 - pd, x1: q.x1 + pd, y1: q.y1 + pd }, 'destination-out'); g.setTransform(1, 0, 0, 1, 0, 0);
       target.base = b;
     }
     l.canvas = target.base.canvas; l.x = target.base.x; l.y = target.base.y;

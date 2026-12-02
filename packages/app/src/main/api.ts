@@ -154,9 +154,13 @@ export interface AppApi {
   /** Subject mask (white = keep) of a PNG given as base64. */
   bgMask(b64: string): Promise<{ ok: true; b64: string } | { ok: false; error: string }>;
   /** SAM3 object mask (white = keep) from points on a PNG given as base64. */
-  samMask(b64: string, pos: { x: number; y: number }[], neg: { x: number; y: number }[]): Promise<{ ok: true; b64: string } | { ok: false; error: string }>;
+  samMask(b64: string, pos: { x: number; y: number }[], neg: { x: number; y: number }[], box?: { x: number; y: number; w: number; h: number }): Promise<{ ok: true; b64: string } | { ok: false; error: string }>;
   /** Whether SAM3 can run (model file and nodes), or why not. */
   samReady(): Promise<{ ok: true; model: string } | { ok: false; error: string }>;
+  /** Whether background removal can run (BiRefNet and nodes), or why not. */
+  bgReady(): Promise<{ ok: true; model: string } | { ok: false; error: string }>;
+  /** Open a model's Hugging Face page in the browser. */
+  openModelPage(url: string): Promise<void>;
   mediaEdit(assetId: string, op: import('@driftboard/media').MediaOp, originItemId?: string): Promise<{ ok: true; assetId: string; itemId: string } | { ok: false; error: string }>;
   /** The continuity rows of clips in playing order. Only the clips in `measure` are measured (and kept); the others show what is known. */
   driftCheck(clips: ClipCut[], o?: { measure?: number[]; again?: boolean; ref?: import('@driftboard/media').DriftRef }): Promise<{ ok: true; rows: DriftRow[] } | { ok: false; error: string }>;

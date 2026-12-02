@@ -3,7 +3,7 @@ import { Button, Dialog, Field as FieldBox, Menu, type MenuItem as UiMenuItem } 
 import type { IconName } from './ui/Icon.tsx';
 
 /** One entry of a right-click / "⋯" menu: an action, a group header, or a separator. */
-export interface MenuItem { label?: string; onClick?: () => void; disabled?: boolean; danger?: boolean; sep?: boolean; hint?: string; title?: string; header?: string; icon?: IconName; recommended?: boolean; sub?: string }
+export interface MenuItem { label?: string; onClick?: () => void; disabled?: boolean; danger?: boolean; sep?: boolean; hint?: string; title?: string; header?: string; icon?: IconName; recommended?: boolean; sub?: string; /** which model does it (an AI tool) */ badge?: string }
 
 /** A right-click / "⋯" menu at a screen position, in labelled groups. Closes on outside click, Escape, scroll or after an item runs. */
 export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; items: MenuItem[]; onClose: () => void }) {
@@ -13,7 +13,7 @@ export function ContextMenu({ x, y, items, onClose }: { x: number; y: number; it
   items.forEach((it, i) => {
     if (it.header !== undefined) { const next = items.slice(i + 1).find((n) => n.header !== undefined || n.sep || n.label); if (next?.label) list.push({ header: it.header }); return; }
     if (it.sep) { if (list.length && !('sep' in list[list.length - 1]!)) list.push({ sep: true }); return; }
-    list.push({ label: it.label ?? '', icon: it.icon, hint: it.hint, sub: it.sub, danger: it.danger, disabled: it.disabled, recommended: it.recommended, title: it.title, onClick: () => it.onClick?.() });
+    list.push({ label: it.label ?? '', icon: it.icon, hint: it.hint, sub: it.sub, danger: it.danger, disabled: it.disabled, recommended: it.recommended, badge: it.badge, title: it.title, onClick: () => it.onClick?.() });
   });
   while (list.length && 'sep' in list[list.length - 1]!) list.pop();
   return <Menu x={x} y={y} items={list} onClose={onClose} />;

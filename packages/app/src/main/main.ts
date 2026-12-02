@@ -11,7 +11,7 @@ import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
 import { LlmHub } from './llmHub.ts';
 import { logger, log } from './logger.ts';
 import { zipStore } from './zip.ts';
-import { bgMask, samMask, samModels } from './bgRemove.ts';
+import { bgMask, bgModels, samMask, samModels } from './bgRemove.ts';
 import { Workflows, type WorkflowDraft } from './workflows.ts';
 import { registerLlm } from './llmApi.ts';
 import { ScriptPlans, type ElCat, type ScriptPlanOpts } from './script.ts';
@@ -675,10 +675,13 @@ function register() {
     try { return { ok: true, b64: Buffer.from(await bgMask(client, Buffer.from(b64, 'base64'))).toString('base64') }; } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
   /** SAM3 on ComfyUI: the object under the points (pixel coordinates of the PNG); mask PNG base64, white = keep. */
-  h('samMask', async (b64: string, pos: { x: number; y: number }[], neg: { x: number; y: number }[]) => {
-    try { return { ok: true, b64: Buffer.from(await samMask(client, Buffer.from(b64, 'base64'), pos, neg)).toString('base64') }; } catch (e) { return { ok: false, error: (e as Error).message }; }
+  h('samMask', async (b64: string, pos: { x: number; y: number }[], neg: { x: number; y: number }[], box?: { x: number; y: number; w: number; h: number }) => {
+    try { return { ok: true, b64: Buffer.from(await samMask(client, Buffer.from(b64, 'base64'), pos, neg, { box })).toString('base64') }; } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
   h('samReady', async () => { const r = await samModels(client); return r.error ? { ok: false, error: r.error } : { ok: true, model: r.models[0] }; });
+  h('bgReady', async () => { const r = await bgModels(client); return r.error ? { ok: false, error: r.error } : { ok: true, model: r.models[0] }; });
+  /** A model's download page, in the user's browser (only Hugging Face pages: the app never downloads models itself). */
+  h('openModelPage', (url: string) => { if (/^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+/.test(url)) void shell.openExternal(url); });
   /** The picture or clip a chain started from (follow "made from" links back): its first frame is the look every later clip is held to. */
   const lineageRoot = (assetId: string): string => {
     const jobs = project!.jobs.list().map(jobView);

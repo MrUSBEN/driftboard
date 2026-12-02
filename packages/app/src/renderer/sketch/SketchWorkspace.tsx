@@ -1,8 +1,9 @@
 import { docOf, docOfRecord, imageOf, openEdit, restoreOpen, saveAndClose, takePending, worthSaving, type EditReq } from './docs.ts';
 import { AiPanel } from './AiPanel.tsx';
 import { aiRunning, catchUp, layerOf, plainLayer } from './ai.ts';
-import { invertSel, maskOf, selBounds } from './selection.ts';
-import { aiObject, narrowToSubject, removeLayerBg, selectSubject, subjectToLayer } from './bg.ts';
+import { featherOf, invertSel, maskOf, reshapeSel, selBounds, withFeather, type Reshape } from './selection.ts';
+import { narrowToSubject, removeLayerBg, selectSubject, snapSelection, snapToObject, subjectToLayer, type SnapAsk } from './bg.ts';
+import { ModelNeedDialog, TOOL_MODELS, useToolModels, type ToolModel } from '../ModelNeed.tsx';
 import { SmartGrow, pictureAt, spread } from './smart.ts';
 import { barXf, scaleCommit, scaleLive, setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
@@ -22,11 +23,11 @@ import { SketchLayers } from './SketchLayers.tsx';
 import { SketchLibrary } from './SketchLibrary.tsx';
 import { CanvasSizeDialog, ColorPopover, NewSketchDialog, pickScreenColor } from './SketchDialogs.tsx';
 import { DEFAULT_OPTS, PALETTE, TOOL_INFO, isSel, isShape, loadOpts, saveOpts, type Opts, type Tool } from './opts.ts';
-import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, emit, store, deleteSelectionPixels, duplicateLayer, flatten, g2, layerToCutout, loadImage, mergeDown, mkCanvas, moveLayer, moveLayerBy, canvasB64, newTab, polyBounds, rectPoly, redoTab, removeLayer, renameTab, requestDraw, resetAll, selectTab, selectionToCutout, selectionToLayer, setLayerProp, setSelection, undoTab, uniqueName, useSketches, fitToDoc, type SLayer, type STab, type TextData } from './model.ts';
+import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, emit, store, deleteSelectionPixels, duplicateLayer, flatten, g2, layerToCutout, loadImage, mergeDown, mkCanvas, moveLayer, moveLayerBy, canvasB64, newTab, setFeather, setSelAA, setDefaultFeather, polyBounds, rectPoly, redoTab, removeLayer, renameTab, requestDraw, resetAll, selectTab, selectionToCutout, selectionToLayer, setLayerProp, setSelection, undoTab, uniqueName, useSketches, fitToDoc, type SLayer, type STab, type TextData } from './model.ts';
 import { FONTS, applyTextLayer } from './fill.ts';
 import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, patchEntries, saveTab, sketchFlat, lib, uniqueEntryName, type LibEntry } from './library.ts';
 
-(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { addLayer, undoTab, docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, aiObject, SmartGrow, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
+(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { addLayer, undoTab, docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, snapSelection, snapToObject, reshapeSel, setFeather, featherOf, SmartGrow, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
 
 const TOOLS: { group: string; items: Tool[] }[] = [
   { group: 'Select', items: ['select', 'ellsel', 'lasso', 'selbrush', 'smart', 'move', 'transform'] },
@@ -34,7 +35,7 @@ const TOOLS: { group: string; items: Tool[] }[] = [
   { group: 'Shapes', items: ['line', 'rect', 'ellipse', 'triangle', 'text'] },
   { group: 'Canvas', items: ['crop'] },
 ];
-const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', ellsel: 'ellsel', lasso: 'lasso', selbrush: 'selbrush', smart: 'smartsel', move: 'move', transform: 'resize', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
+const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', ellsel: 'ellsel', lasso: 'lasso', selbrush: 'selbrush', smart: 'quicksel', move: 'move', transform: 'resize', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
 
 export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void; onLeave: () => void }) {
   const S = useSketches(); const { assets, story } = useContext(C);
@@ -150,8 +151,10 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
     { label: 'Cut to a new layer', icon: 'cutout', hint: 'Ctrl+X', recommended: true, sub: 'What you see there, from every visible layer up to the active one', onClick: () => cutToLayer(true) },
     { label: 'Copy to a new layer', icon: 'copy', hint: 'Ctrl+J', sub: 'The same, and the layers stay as they are', onClick: () => cutToLayer(false) },
     { label: 'Save as cutout…', icon: 'export', sub: 'Into the sketch library, reusable in any sketch', onClick: () => void saveCutoutOf(selectionToCutout(t), 'Cutout') },
-    { label: 'Remove background to a new layer', icon: 'cutout', sub: 'The subject inside the selection (from everything you see there), soft edges kept; the layers stay', onClick: () => void bgRun('Removing the background…', () => subjectToLayer(t), 'Background removed: the subject is on a new layer') },
-    { label: 'Narrow to the subject', icon: 'smartsel', sub: 'The selection shrinks to the thing inside it', onClick: () => void bgRun('Finding the subject…', () => narrowToSubject(t), 'Selection narrowed to the subject') },
+    { label: 'Remove background to a new layer', icon: 'cutout', badge: 'BiRefNet', sub: 'The subject inside the selection (from everything you see there), soft edges kept; the layers stay', onClick: bgCut },
+    { label: 'Snap to object', icon: 'objsnap', badge: 'SAM3', sub: 'The rough selection becomes the exact object inside it', onClick: snapNow },
+    { label: 'Narrow to the subject', icon: 'quicksel', badge: 'BiRefNet', sub: 'The selection shrinks to the main thing inside it', onClick: narrow },
+    ...modifyItems(),
     { label: 'AI edit…', icon: 'wand', sub: 'Say what should change; only the selected part does, as its own layer', onClick: () => aiEdit() },
     { label: 'Delete the pixels', icon: 'trash', hint: 'Del', onClick: () => { deleteSelectionPixels(t); requestDraw(); } },
     { sep: true }, { label: 'Deselect', icon: 'x', hint: 'Ctrl+D', onClick: () => setSelection(t, null) },
@@ -161,11 +164,42 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
     if (bgBusy) return; setBgBusy(label);
     try { await f(); notify(done); } catch (e) { notify(`Background removal failed: ${(e as Error).message}`); } finally { setBgBusy(''); }
   };
-  useEffect(() => {   // the smart brush's AI mode: the stroke's points go to SAM3 when it is let go
-    const f = (e: Event) => { const t = activeTab(); if (!t) return; const d = (e as CustomEvent<{ pts: { x: number; y: number }[]; off: boolean }>).detail;
-      void bgRun('Finding the object…', () => aiObject(t, spread(d.pts, 12), [], d.off ? 'sub' : 'add'), d.off ? 'Object taken off the selection' : 'Object selected'); };
-    window.addEventListener('driftboard-smart-ai', f); return () => window.removeEventListener('driftboard-smart-ai', f);
+  const models = useToolModels(); const [need, setNeed] = useState<ToolModel | null>(null);
+  /** Run an AI tool only when its model is there; otherwise say where to get it. */
+  const withModel = (k: ToolModel, f: () => void) => { if (models[k].ok === false) setNeed(k); else f(); };
+  useEffect(() => {   // Auto-snap: a selection tool finished; when SAM3 is there, the rough selection becomes the object it points at
+    const f = (e: Event) => { const t = activeTab(); if (!t || models.sam3.ok !== true) return; const d = (e as CustomEvent<SnapAsk>).detail;
+      void bgRun('SAM3 · snapping to the object…', () => snapToObject(t, d), 'Snapped to the object (SAM3)'); };
+    window.addEventListener('driftboard-snap', f); return () => window.removeEventListener('driftboard-snap', f);
   });
+  useEffect(() => { setSelAA(opts.selAA); setDefaultFeather(opts.selFeather); requestDraw(); }, [opts.selAA, opts.selFeather]);
+  const snapNow = () => { const t = activeTab(); if (t) withModel('sam3', () => void bgRun('SAM3 · snapping to the object…', () => snapSelection(t), 'Snapped to the object (SAM3)')); };
+  const bgCut = () => { const t = activeTab(); if (t) withModel('birefnet', () => void bgRun('BiRefNet · removing the background…', () => subjectToLayer(t), 'Background removed: the subject is on a new layer')); };
+  const narrow = () => { const t = activeTab(); if (t) withModel('birefnet', () => void bgRun('BiRefNet · finding the subject…', () => narrowToSubject(t), 'Selection narrowed to the subject')); };
+  const subject = () => { const t = activeTab(); if (t) withModel('birefnet', () => void bgRun('BiRefNet · finding the subject…', () => selectSubject(t), 'Subject selected')); };
+  /** Grow, shrink, border, smooth, feather: Krita-style changes to any selection, each one undo step. */
+  const reshape = async (op: Reshape | 'feather') => {
+    const t = activeTab(); if (!t?.sel) return;
+    const words: Record<Reshape | 'feather', [string, string, number]> = { grow: ['Grow selection', 'Grow by (px)', 4], shrink: ['Shrink selection', 'Shrink by (px)', 4], border: ['Border selection', 'Border width (px)', 6], smooth: ['Smooth selection', 'Smooth away bumps up to (px)', 6], feather: ['Feather selection', 'Soft edge (px, 0 = none)', featherOf(t.sel) || 8] };
+    const [title, label, def] = words[op]; const v = await askText(title, label, { value: String(def), ok: 'Apply' }); if (v === null || v === undefined) return; const n = Number(v); if (!Number.isFinite(n) || n < 0) return;
+    if (op === 'feather') { setFeather(t, Math.min(500, n)); requestDraw(); return; }
+    if (!n) return; const f = featherOf(t.sel), r = reshapeSel(t.sel, t.w, t.h, op, Math.min(2000, n));
+    setSelection(t, r ? withFeather(r, f) : null, `${title.replace(' selection', '')} ${n} px`); requestDraw(); if (!r) notify('Nothing is left of the selection.');
+  };
+  const modifyItems = (): MenuItem[] => [
+    { header: 'Modify the selection' },
+    { label: 'Grow…', icon: 'plus', onClick: () => void reshape('grow') }, { label: 'Shrink…', icon: 'minus', onClick: () => void reshape('shrink') },
+    { label: 'Border…', icon: 'ellsel', sub: 'A band around the edge', onClick: () => void reshape('border') }, { label: 'Smooth…', icon: 'quicksel', sub: 'Rounds corners and small bumps', onClick: () => void reshape('smooth') },
+    { label: 'Feather…', icon: 'feather', sub: 'A soft edge for cuts, painting and fills', onClick: () => void reshape('feather') },
+    { sep: true }, { label: 'Invert', icon: 'swap', onClick: () => { const t = activeTab(); if (t) { setSelection(t, invertSel(t.w, t.h, t.sel), 'Invert selection'); requestDraw(); } } },
+  ];
+  const modifyMenu = (x: number, y: number) => setMenu({ x, y, items: modifyItems() });
+  const moreMenu = (x: number, y: number) => { const t = activeTab(); if (!t) return; setMenu({ x, y, items: [
+    { label: 'Narrow to the subject', icon: 'quicksel', badge: 'BiRefNet', sub: 'The selection shrinks to the main thing inside it', onClick: narrow },
+    { label: 'AI edit…', icon: 'wand', sub: 'Say what should change; only the selected part does, as its own layer', onClick: () => aiEdit() },
+    { label: 'Save as cutout…', icon: 'export', sub: 'Into the edit library, reusable in any picture', onClick: () => void saveCutoutOf(selectionToCutout(t), 'Cutout') },
+    { sep: true }, { label: 'Deselect', icon: 'x', hint: 'Ctrl+D', onClick: () => setSelection(t, null) },
+  ] }); };
   const aiEdit = () => { const t = activeTab(); if (!t) return; setFresh(t.active); setSide('ai'); };
   const canvasMenu = (x: number, y: number) => { if (activeTab()) { setMenu(null); setPop({ x, y }); } };
   const layerMenu = (l: SLayer, x: number, y: number) => { const t = activeTab(); if (!t) return; const i = t.layers.indexOf(l); setMenu({ x, y, items: [
@@ -175,8 +209,8 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
     { label: 'Duplicate', icon: 'copy', onClick: () => duplicateLayer(t, l.id) },
     { label: 'Merge down', icon: 'merge', disabled: i <= 0, onClick: () => mergeDown(t, l.id) },
     { header: 'Background' },
-    { label: 'Remove background', icon: 'cutout', sub: 'Keeps the subject, the rest of this layer turns transparent', onClick: () => void bgRun('Removing the background…', () => removeLayerBg(t, l.id), 'Background removed') },
-    { label: 'Select the subject', icon: 'marquee', sub: 'Of the whole visible picture', onClick: () => void bgRun('Finding the subject…', () => selectSubject(t), 'Subject selected') },
+    { label: 'Remove background', icon: 'cutout', badge: 'BiRefNet', sub: 'Keeps the subject, the rest of this layer turns transparent', onClick: () => withModel('birefnet', () => void bgRun('BiRefNet · removing the background…', () => removeLayerBg(t, l.id), 'Background removed')) },
+    { label: 'Select the subject', icon: 'marquee', badge: 'BiRefNet', sub: 'Of the whole visible picture', onClick: subject },
     { header: 'Library' }, { label: 'Save layer as cutout…', icon: 'export', sub: 'Trimmed to what is drawn, kept in the sketch library', onClick: () => void saveCutoutOf(layerToCutout(l), l.name) },
     { header: 'Order' }, { label: 'Move up', icon: 'up', disabled: i >= t.layers.length - 1, onClick: () => moveLayer(t, l.id, i + 1) }, { label: 'Move down', icon: 'chev', disabled: i <= 0, onClick: () => moveLayer(t, l.id, i - 1) },
     { sep: true }, { label: t.layers.length === 1 ? 'Clear layer' : 'Delete layer', icon: 'trash', danger: true, onClick: () => removeLayer(t, l.id) },
@@ -259,7 +293,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
       </header>
       <div className="skMain">
         <nav className="skTools" aria-label="Sketch tools">
-          {TOOLS.map((g, gi) => <div key={g.group} className="skGroup">{gi > 0 && <span className="skSep" />}{g.items.map((t) => <button key={t} type="button" className={opts.tool === t ? 'on' : ''} aria-pressed={opts.tool === t} aria-label={TOOL_INFO[t].label} title={`${TOOL_INFO[t].label} (${TOOL_INFO[t].key})`} onClick={() => setOpts({ tool: t })} onContextMenu={(e) => { e.preventDefault(); setOpts({ tool: t }); const r = e.currentTarget.getBoundingClientRect(); setMenu(null); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={TOOL_ICON[t]} size={19} /></button>)}</div>)}
+          {TOOLS.map((g, gi) => <div key={g.group} className="skGroup">{gi > 0 && <span className="skSep" />}{g.items.map((t) => <button key={t} type="button" className={opts.tool === t ? 'on' : ''} aria-pressed={opts.tool === t} aria-label={TOOL_INFO[t].label} title={`${TOOL_INFO[t].label} (${TOOL_INFO[t].key})`} onClick={() => setOpts({ tool: t })} onContextMenu={(e) => { e.preventDefault(); setOpts({ tool: t }); const r = e.currentTarget.getBoundingClientRect(); setMenu(null); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={TOOL_ICON[t]} size={19} />{isSel(t) && opts.autoSnap && models.sam3.ok && <span className="skSpark" title="Auto-snap is on (SAM3)" />}</button>)}</div>)}
           <span className="sp" />
           <button type="button" className="skColor" aria-label="Colour" title="Colour" onClick={(e) => setColorAnchor(colorAnchor ? null : e.currentTarget)}><span style={{ background: opts.color }} /></button>
           <button type="button" className={libOpen ? 'on' : ''} aria-pressed={libOpen} aria-label="Edit library" title="Edit library: everything you made here, and cut-outs" onClick={() => setLibOpen(!libOpen)}><Icon name="library" size={19} /></button>
@@ -278,7 +312,8 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
           {side === 'layers' ? <SketchLayers tab={tab} onMenu={layerMenu} onAi={(l) => { tab.active = l.id; setFresh(null); setSide('ai'); emit(); }} /> : <AiPanel key={tab.key + (aiLayer?.id ?? 'new')} tab={tab} layer={aiLayer} selected={selectedAssets} notify={notify} onNew={() => setFresh(tab.active)} pictureName={tab.name} />}
         </div>}
       </div>
-      {<ContextBar onEditArea={aiEdit} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} bgBusy={bgBusy} onSubject={() => tab && void bgRun('Finding the subject…', () => selectSubject(tab), 'Subject selected')} onBgCut={() => tab && void bgRun('Removing the background…', () => subjectToLayer(tab), 'Background removed: the subject is on a new layer')} />}
+      {<ContextBar onEditArea={aiEdit} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} bgBusy={bgBusy} sa={{ snap: snapNow, bgCut, subject, modify: modifyMenu, more: moreMenu, need: setNeed, models }} />}
+      {need && <ModelNeedDialog which={need} onClose={() => setNeed(null)} />}
       {pop && <OptionsPopup x={pop.x} y={pop.y} tab={tab} opts={opts} setOpts={setOpts} setColor={setColor} crop={crop} setCrop={setCrop} cutToLayer={cutToLayer} saveSelCutout={() => tab && void saveCutoutOf(selectionToCutout(tab), 'Cutout')} onSize={() => setSizeDlg(true)} onClose={() => setPop(null)} />}
       {menu && <ContextMenu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
       {newDlg && <NewSketchDialog name={uniqueName('Sketch')} onClose={() => setNewDlg(false)} onCreate={(o) => { setNewDlg(false); newTab(o); }} />}
@@ -319,8 +354,9 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
           <Num label="Opacity" value={t === 'brush' ? opts.opacity : opts.eOpacity} min={1} max={100} unit="%" onChange={(n) => setOpts(t === 'brush' ? { opacity: n } : { eOpacity: n })} />
         </>}
         {t === 'selbrush' && <Num label="Size" value={opts.qSize} min={2} max={1500} unit="px" onChange={(n) => setOpts({ qSize: n })} />}
-        {t === 'smart' && <SmartOpts opts={opts} setOpts={setOpts} />}
+        {t === 'smart' && <><Num label="Size" value={opts.sSize} min={2} max={600} unit="px" onChange={(n) => setOpts({ sSize: n })} /><Num label="Tolerance" value={opts.sTol} min={4} max={120} onChange={(n) => setOpts({ sTol: n })} /></>}
         {isSel(t) && <div className="skPopRow">{selSeg(opts, setOpts)}</div>}
+        {isSel(t) && <><Num label="Feather" value={opts.selFeather} min={0} max={200} unit="px" onChange={(n) => setOpts({ selFeather: n })} /><div className="skPopRow"><label className="skOpt"><span>Smooth edges</span><Toggle on={opts.selAA} onChange={(v) => setOpts({ selAA: v })} label="Smooth edges" /></label><label className="skOpt"><span>Auto-snap (SAM3)</span><Toggle on={opts.autoSnap} onChange={(v) => setOpts({ autoSnap: v })} label="Auto-snap" /></label></div></>}
         {isShape(t) && <>
           <Num label="Width" value={opts.shapeW} max={200} unit="px" onChange={(n) => setOpts({ shapeW: n })} />
           {t !== 'line' && <><div className="skPopRow"><label className="skOpt"><span>Fill</span><Toggle on={opts.fill} onChange={(v) => setOpts({ fill: v, stroke: v ? opts.stroke : true })} label="Fill the shape" /></label><label className="skOpt"><span>Outline</span><Toggle on={opts.stroke} onChange={(v) => setOpts({ stroke: v, fill: v ? opts.fill : true })} label="Draw the outline" /></label></div><Num label="Step" value={opts.step} min={1} max={200} unit="px" onChange={(n) => setOpts({ step: n })} /></>}
@@ -352,18 +388,20 @@ function OptionsPopup({ x, y, tab, opts, setOpts, setColor, crop, setCrop, cutTo
 }
 
 /** New selection, add to it, take off it. */
-const selSeg = (o: Opts, set: (p: Partial<Opts>) => void) => <Seg size="sm" label="Selecting" value={o.selMode} onChange={(v) => set({ selMode: v })} options={[{ value: 'new', label: 'New' }, { value: 'add', label: 'Add', icon: 'plus' }, { value: 'sub', label: 'Remove', icon: 'minus' }]} />;
+const selSeg = (o: Opts, set: (p: Partial<Opts>) => void) => <Seg size="sm" label="Selecting" value={o.selMode} onChange={(v) => set({ selMode: v })} options={[{ value: 'new', label: 'New', icon: 'selNew' }, { value: 'add', label: 'Add', icon: 'selAdd' }, { value: 'sub', label: 'Remove', icon: 'selSub' }]} />;
 
-/** Smart brush settings: how it finds the edges, size, and (Edges mode) how alike colours must be. */
-function SmartOpts({ opts, setOpts }: { opts: Opts; setOpts: (p: Partial<Opts>) => void }) {
-  const [ready, setReady] = useState<string | null>(null);
-  useEffect(() => { if (opts.smartMode !== 'ai') return; let live = true; void api.samReady().then((r) => { if (live) setReady(r.ok ? '' : r.error); }); return () => { live = false; }; }, [opts.smartMode]);
-  return <>
-    <Seg size="sm" label="Finds edges by" value={opts.smartMode} onChange={(v) => setOpts({ smartMode: v })} options={[{ value: 'edges', label: 'Edges', title: 'Grows into alike colours and stops at edges, right here, as you paint' }, { value: 'ai', label: 'AI object', title: 'SAM3 on your ComfyUI selects the whole object under the stroke when you let go' }]} />
-    <Num label="Size" value={opts.sSize} min={2} max={600} unit="px" onChange={(n) => setOpts({ sSize: n })} />
-    {opts.smartMode === 'edges' && <Num label="Tolerance" value={opts.sTol} min={4} max={120} onChange={(n) => setOpts({ sTol: n })} />}
-    {opts.smartMode === 'ai' && ready && <span className="xs" style={{ color: 'var(--bad)', maxWidth: 320 }} title={ready}>{ready}</span>}
-  </>;
+/** Auto-snap toggle: on, every finished selection is snapped to the object it points at (SAM3). Shows when SAM3 is missing. */
+function AutoSnap({ opts, setOpts, sa }: { opts: Opts; setOpts: (p: Partial<Opts>) => void; sa: SelActs }) {
+  const st = sa.models.sam3.ok;
+  return <label className={'skOpt skSnap' + (opts.autoSnap && st ? ' on' : '')} title={st === false ? 'Auto-snap needs SAM3, which is not installed: click the warning to see where to get it' : 'Every selection you finish is snapped to the object it points at (SAM3 on your ComfyUI)'}>
+    <Icon name="objsnap" size={14} /><span>Auto-snap</span><Toggle on={opts.autoSnap} onChange={(v) => setOpts({ autoSnap: v })} label="Auto-snap to the object" />
+    {st === false && <button type="button" className="skWarn" aria-label="SAM3 is not installed" onClick={(e) => { e.preventDefault(); sa.need('sam3'); }}><Icon name="warn" size={14} /></button>}
+  </label>;
+}
+/** A button for an AI tool: names its model, and when the model is missing it is greyed with a warning that says where to get it. */
+function AiBtn({ icon, label, model, sa, busy, title, onClick }: { icon: IconName; label: string; model: ToolModel; sa: SelActs; busy: boolean; title: string; onClick: () => void }) {
+  const missing = sa.models[model].ok === false, name = TOOL_MODELS[model].name;
+  return <Button size="sm" icon={missing ? 'warn' : icon} className={missing ? 'skAiMissing' : undefined} disabled={busy} title={missing ? `${name} is not installed: click to see where to get it` : `${title} (${name})`} onClick={() => (missing ? sa.need(model) : onClick())}>{label}<span className="skModel">{name}</span></Button>;
 }
 
 /* ---------- the thin bar at the bottom: what the current tool can do, and where you are ---------- */
@@ -394,7 +432,8 @@ function XfBar({ tab, lock, setLock }: { tab: STab; lock: boolean; setLock: (v: 
   </>;
 }
 
-function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, saveSelCutout, bgBusy, onSubject, onBgCut }: { bgBusy: string; onSubject: () => void; onBgCut: () => void; onEditArea: () => void; tab: STab | null; opts: Opts; setOpts: (p: Partial<Opts>) => void; setColor: (hex: string) => void; crop: Crop | null; setCrop: (c: Crop | null) => void; cutToLayer: (cut: boolean) => void; saveSelCutout: () => void }) {
+interface SelActs { snap: () => void; bgCut: () => void; subject: () => void; modify: (x: number, y: number) => void; more: (x: number, y: number) => void; need: (k: ToolModel) => void; models: ReturnType<typeof useToolModels> }
+function ContextBar({ tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, bgBusy, sa }: { bgBusy: string; sa: SelActs; onEditArea: () => void; tab: STab | null; opts: Opts; setOpts: (p: Partial<Opts>) => void; setColor: (hex: string) => void; crop: Crop | null; setCrop: (c: Crop | null) => void; cutToLayer: (cut: boolean) => void }) {
   const p = usePointer(); useViewRev(); useSketches();
   const t = opts.tool; const info = TOOL_INFO[t];
   const selB = tab?.sel ? selBounds(tab.sel) : null;
@@ -421,11 +460,24 @@ function ContextBar({ onEditArea, tab, opts, setOpts, setColor, crop, setCrop, c
         </>}
         {t === 'transform' && <XfBar tab={tab} lock={opts.ratio} setLock={(v) => setOpts({ ratio: v })} />}
         {t === 'selbrush' && <Num label="Size" value={opts.qSize} min={2} max={1500} unit="px" onChange={(n) => setOpts({ qSize: n })} />}
-        {t === 'smart' && <SmartOpts opts={opts} setOpts={setOpts} />}
+        {t === 'smart' && <><Num label="Size" value={opts.sSize} min={2} max={600} unit="px" onChange={(n) => setOpts({ sSize: n })} /><Num label="Tolerance" value={opts.sTol} min={4} max={120} onChange={(n) => setOpts({ sTol: n })} /></>}
         {isSel(t) && selSeg(opts, setOpts)}
+        {isSel(t) && <AutoSnap opts={opts} setOpts={setOpts} sa={sa} />}
         {isSel(t) && (tab.sel && selB
-          ? <><Button size="sm" icon="wand" title="Say what should change; only the selected part does, as its own layer" onClick={onEditArea}>AI edit…</Button><span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}</span><Button size="sm" kind="primary" icon="cutout" title="Ctrl+X" onClick={() => cutToLayer(true)}>Cut to layer</Button><Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button><Button size="sm" icon="cutout" disabled={!!bgBusy} title="The subject inside the selection goes to a new layer without its background (soft edges kept); the layer below stays" onClick={onBgCut}>Remove background</Button><Button size="sm" icon="export" onClick={saveSelCutout}>Save as cutout</Button><Button size="sm" kind="quiet" onClick={() => setSelection(tab, null)}>Deselect</Button></>
-          : <><span className="xs faint">Nothing selected</span><Button size="sm" icon="cutout" disabled={!!bgBusy} title="Background removal (BiRefNet on your ComfyUI) finds the subject of the visible picture and selects it" onClick={onSubject}>Select subject</Button></>)}
+          ? <>
+            <AiBtn icon="objsnap" label="Snap to object" model="sam3" sa={sa} busy={!!bgBusy} title="SAM3 turns the rough selection into the exact object inside it" onClick={sa.snap} />
+            <Button size="sm" kind="quiet" icon="chev" title="Grow, shrink, border, smooth, feather, invert" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); sa.modify(r.left, r.top - 8); }}>Modify</Button>
+            <span className="mono xs">{Math.round(selB.x1 - selB.x0)} × {Math.round(selB.y1 - selB.y0)}{featherOf(tab.sel) ? ` · soft ${featherOf(tab.sel)} px` : ''}</span>
+            <Button size="sm" kind="primary" icon="cutout" title="Ctrl+X · what you see there, from every visible layer up to the active one" onClick={() => cutToLayer(true)}>Cut to layer</Button>
+            <Button size="sm" icon="copy" title="Ctrl+J" onClick={() => cutToLayer(false)}>Copy to layer</Button>
+            <AiBtn icon="cutout" label="Remove background" model="birefnet" sa={sa} busy={!!bgBusy} title="The subject inside the selection goes to a new layer without its background (soft edges kept); the layers stay" onClick={sa.bgCut} />
+            <Button size="sm" kind="quiet" icon="more" title="Narrow to the subject, AI edit, Save as cutout, Deselect" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); sa.more(r.left, r.top - 8); }}>More</Button>
+          </>
+          : <>
+            <Num label="Feather" slider={false} value={opts.selFeather} min={0} max={500} unit="px" onChange={(n) => setOpts({ selFeather: n })} />
+            <label className="skOpt" title="Smooth (anti-aliased) edges; off = hard pixel edges"><span>Smooth edges</span><Toggle on={opts.selAA} onChange={(v) => setOpts({ selAA: v })} label="Smooth edges" /></label>
+            <AiBtn icon="marquee" label="Select subject" model="birefnet" sa={sa} busy={!!bgBusy} title="BiRefNet finds the main subject of the visible picture and selects it" onClick={sa.subject} />
+          </>)}
         {bgBusy && <span className="row xs" style={{ gap: 6 }}><Spinner />{bgBusy}</span>}
         {t === 'fill' && <><Num label="Tolerance" value={opts.tol} min={0} max={128} onChange={(n) => setOpts({ tol: n })} /><Num label="Opacity" value={opts.opacity} min={1} max={100} unit="%" onChange={(n) => setOpts({ opacity: n })} /></>}
         {t === 'text' && <><label className="skOpt"><span>Font</span><select className="selc" style={{ width: 130, height: 26 }} value={opts.font} onChange={(e) => setOpts({ font: e.target.value })}>{FONTS.map((f) => <option key={f.id} value={f.id}>{f.id}</option>)}</select></label>

@@ -116,3 +116,13 @@
 .skPopRow .skOpt { display:inline-flex; width:auto; }
 .skPop .skOpt input[type=range] { width:100%; }
 .skBar .skExtra { min-width:74px; text-align:right; flex:none; } .skBar .skPos { min-width:74px; text-align:right; flex:none; }  /* keep their room, so the buttons beside them do not move under the pointer */
+
+/* AI tools in the bottom bar: the model's name on the button, a warning look when it is missing, the Auto-snap toggle */
+.skBar .skModel { margin-left:6px; padding:0 5px; border-radius:6px; font-size:10px; font-weight:600; letter-spacing:.02em; background:var(--sel, rgba(127,127,127,.15)); }
+.skBar .skAiMissing { opacity:.7; }
+.skBar .skAiMissing .ic { color:var(--warn); }
+.skSnap { gap:5px; }
+.skSnap.on .ic { color:var(--accent, #FF6B4A); }
+.skSnap .skWarn { display:inline-flex; align-items:center; border:0; background:none; padding:0 2px; color:var(--warn); cursor:pointer; }
+.skTools button { position:relative; }
+.skSpark { position:absolute; right:3px; top:3px; width:7px; height:7px; background:var(--accent, #FF6B4A); clip-path:polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); pointer-events:none; }

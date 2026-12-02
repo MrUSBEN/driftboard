@@ -1,5 +1,5 @@
 /* Sketch tab: fill bucket and text drawing. */
-import { activeLayer, addLayer, commitPixels, drawLayers, drawPaper, emit, g2, layerCtx, mkCanvas, pushAct, requestDraw, snapOf, type Act, type SLayer, type STab, type TextData } from './model.ts';
+import { activeLayer, addLayer, commitPixels, drawLayers, drawPaper, drawThroughSel, emit, g2, layerCtx, mkCanvas, pushAct, requestDraw, snapOf, type Act, type SLayer, type STab, type TextData } from './model.ts';
 import { clipSel } from './selection.ts';
 
 /** Fill the area around (x, y) with `color`. The area is found on what is visible (all layers and paper); the colour goes on the active layer. */
@@ -28,7 +28,7 @@ export function bucketFill(t: STab, x: number, y: number, tol: number, color: st
   for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++) if (grown[(yy + y0) * W + xx + x0]) { const k = (yy * w + xx) * 4; img.data[k] = cr; img.data[k + 1] = cg; img.data[k + 2] = cb; img.data[k + 3] = 255; }
   oc.putImageData(img, 0, 0);
   const l = activeLayer(t); const before = snapOf(l); const c = layerCtx(l, { x0, y0, x1: x1 + 1, y1: y1 + 1 });
-  c.save(); if (t.sel) clipSel(c, t.sel); c.globalAlpha = alpha; c.drawImage(out, x0, y0); c.restore();
+  drawThroughSel(c, t.sel, { x0, y0, x1: x1 + 1, y1: y1 + 1 }, (g) => g.drawImage(out, x0, y0), { alpha });
   commitPixels(t, l.id, 'Fill', before); return true;
 }
 

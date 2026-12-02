@@ -1,12 +1,13 @@
 /* Sketch tab: the drawing surface. Two stacked canvases: the picture (layers, redrawn when pixels change) and an overlay
    (selection, crop frame, brush ring: redrawn on every pointer move). All tool input is handled here. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { activeLayer, addLayer, emit, commitPixels, drawLayers, drawPaper, flatten, g2, inPoly, layerCtx, peekOf, liftFloat, dropFloat, moveLayerBy, onDraw, polyBounds, rectPoly, requestDraw, setCanvasGeometry, setSelection, snapOf, mkCanvas, type Pt, type STab, type Stage } from './model.ts';
+import { activeLayer, addLayer, emit, commitPixels, drawLayers, drawPaper, drawThroughSel, flatten, g2, inPoly, layerCtx, peekOf, liftFloat, dropFloat, moveLayerBy, onDraw, polyBounds, rectPoly, requestDraw, setCanvasGeometry, setSelection, snapOf, mkCanvas, type Pt, type STab, type Stage } from './model.ts';
 import { Stroke, drawShape, shapeBounds, shapeBox, snapAngle, lengthAngle, type ShapeKind } from './draw.ts';
 import { isSel, isShape, type Opts, type Tool } from './opts.ts';
-import { clipSel, combine, ellipseRing, inSel, maskOf, selOfMask, selPath, type Mask, type Sel } from './selection.ts';
+import { clipSel, combine, ellipseRing, inSel, insidePoints, maskOf, selOfMask, selPath, type Mask, type Sel } from './selection.ts';
+import type { SnapAsk } from './bg.ts';
 import { HANDLE_IDS, barXf, beginXf, cancelXf, corners, dragXf, finishXf, handleAt, rotHandle, sizeOf, targetOf, type HandleId, type Session, type Xf } from './transform.ts';
-import { SmartGrow, pictureAt } from './smart.ts';
+import { SmartGrow, pictureAt, spread } from './smart.ts';
 import { applyTextLayer, bucketFill, createTextLayer, fontCss } from './fill.ts';
 
 export interface Crop { x0: number; y0: number; x1: number; y1: number }
@@ -39,7 +40,7 @@ type Ix =
   | { mode: 'stroke'; stroke: Stroke; start: Pt; erase: boolean; pen: boolean }
   | { mode: 'shape'; kind: ShapeKind; start: Pt; cur: Pt; shift: boolean; alt: boolean }
   | { mode: 'marquee'; start: Pt; cur: Pt; shift: boolean; alt: boolean; round: boolean }
-  | { mode: 'mbrush'; m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; ai?: Pt[] }
+  | { mode: 'mbrush'; m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; prev: Sel | null; pts: Pt[] }
   | { mode: 'lasso'; pts: Pt[] }
   | { mode: 'float'; f: NonNullable<ReturnType<typeof liftFloat>>; start: Pt; dx: number; dy: number }
   | { mode: 'layer'; layerId: string; start: Pt; ox: number; oy: number; dx: number; dy: number }
@@ -209,17 +210,13 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     if (tool === 'smart') {
       if (e.shiftKey) { hover.current = p; ix.current = { mode: 'resize', sx: e.clientX, start: o.sSize, erase: false, sel: true, smart: true, at: p }; drawOverlay(); return; }
       const off = e.altKey || o.selMode === 'sub';
-      if (o.smartMode === 'ai') {   // the stroke is only shown; on release its points go to SAM3
-        const m = maskOf(t.w, t.h, null), veil = mkCanvas(m.c.width, m.c.height);
-        const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil, ai: [p] }; ix.current = s; mdab(s, p, o.sSize); schedule(); return;
-      }
       const m = maskOf(t.w, t.h, t.sel), veil = mkCanvas(m.c.width, m.c.height);
-      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil, grow: new SmartGrow(pictureAt(flatten(t), m), m, off, o.sTol) }; ix.current = s; mdab(s, p, o.sSize); schedule(); return;
+      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil, prev: t.sel, pts: [p], grow: new SmartGrow(pictureAt(flatten(t), m), m, off, o.sTol) }; ix.current = s; mdab(s, p, o.sSize); schedule(); return;
     }
     if (tool === 'selbrush') {
       if (e.shiftKey) { hover.current = p; ix.current = { mode: 'resize', sx: e.clientX, start: o.qSize, erase: false, sel: true, at: p }; drawOverlay(); return; }
       const off = e.altKey || o.selMode === 'sub', m = maskOf(t.w, t.h, t.sel), veil = mkCanvas(m.c.width, m.c.height);
-      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil }; ix.current = s; mdab(s, p, o.qSize); schedule(); return;
+      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil, prev: t.sel, pts: [p] }; ix.current = s; mdab(s, p, o.qSize); schedule(); return;
     }
     if (tool === 'select' || tool === 'ellsel' || tool === 'lasso') {
       if (o.selMode === 'new' && t.sel && inSel(p, t.sel)) { const f = liftFloat(t); if (f) { ix.current = { mode: 'float', f, start: p, dx: 0, dy: 0 }; schedule(); return; } }
@@ -275,8 +272,9 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     const { tab: t, opts: o } = R.current; const s = ix.current; ix.current = null; if (!s) return;
     if (s.mode === 'resize') { drawOverlay(); return; }
     if (s.mode === 'mbrush') {
-      if (s.ai) { window.dispatchEvent(new CustomEvent('driftboard-smart-ai', { detail: { pts: s.ai, off: s.off } })); schedule(); drawOverlay(); return; }
-      s.grow?.finish(); setSelection(t, selOfMask(s.m, t.w, t.h)); schedule(); drawOverlay(); return;
+      s.grow?.finish(); setSelection(t, selOfMask(s.m, t.w, t.h), s.grow ? 'Quick selection' : 'Selection brush');
+      if (o.autoSnap && s.pts.length) snapAsk({ prev: s.prev, mode: s.off ? 'sub' : 'add', pts: spread(s.pts, 12) });
+      schedule(); drawOverlay(); return;
     }
     if (s.mode === 'xf') { if (e.type === 'pointercancel') cancelXf(t, s.s); else finishXf(t, s.s, s.h === 'rot' ? 'Rotate' : s.h === 'move' ? 'Move' : 'Resize'); schedule(); return; }
     try { (e.target as HTMLElement).releasePointerCapture(e.pointerId); } catch { /* already released */ }
@@ -285,8 +283,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
         const l = activeLayer(t); const x0 = Math.max(0, Math.floor(sk.x0)), y0 = Math.max(0, Math.floor(sk.y0)), x1 = Math.min(t.w, Math.ceil(sk.x1)), y1 = Math.min(t.h, Math.ceil(sk.y1));
         if (x1 > x0 && y1 > y0) {
           const before = snapOf(l); const c = layerCtx(l, { x0, y0, x1, y1 });
-          c.save(); if (t.sel) clipSel(c, t.sel); c.globalAlpha = (s.erase ? o.eOpacity : o.opacity) / 100; c.globalCompositeOperation = s.erase ? 'destination-out' : 'source-over';
-          c.drawImage(sk.buf, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0); c.restore();
+          drawThroughSel(c, t.sel, { x0, y0, x1, y1 }, (g) => g.drawImage(sk.buf, x0, y0, x1 - x0, y1 - y0, x0, y0, x1 - x0, y1 - y0), { alpha: (s.erase ? o.eOpacity : o.opacity) / 100, op: s.erase ? 'destination-out' : 'source-over' });
           commitPixels(t, l.id, s.erase ? 'Erase' : 'Brush stroke', before);
         }
       }
@@ -297,21 +294,29 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       if (Math.hypot(box.b.x - box.a.x, box.b.y - box.a.y) < 1) { schedule(); return; }
       const l = activeLayer(t); const bb = shapeBounds(box, o.shapeW); const r = { x0: Math.max(0, bb.x0), y0: Math.max(0, bb.y0), x1: Math.min(t.w, bb.x1), y1: Math.min(t.h, bb.y1) };
       if (r.x1 > r.x0 && r.y1 > r.y0) {
-        const before = snapOf(l); const c = layerCtx(l, r); c.save(); if (t.sel) clipSel(c, t.sel);
-        drawShape(c, s.kind, box, { color: o.color, width: o.shapeW, fill: o.fill, stroke: o.stroke, alpha: o.opacity / 100 }); c.restore();
+        const before = snapOf(l); const c = layerCtx(l, r);
+        drawThroughSel(c, t.sel, r, (g) => drawShape(g, s.kind, box, { color: o.color, width: o.shapeW, fill: o.fill, stroke: o.stroke, alpha: o.opacity / 100 }));
         commitPixels(t, l.id, `Draw ${s.kind === 'rect' ? 'rectangle' : s.kind}`, before);
       }
       schedule(); return;
     }
     if (s.mode === 'marquee') {
       const b = marquee(s, o);
-      if (b.x1 - b.x0 < 2 || b.y1 - b.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else { const q = { x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(t.w, b.x1), y1: Math.min(t.h, b.y1) }; setSelection(t, combine(t.w, t.h, t.sel, [s.round ? ellipseRing(b.x0, b.y0, b.x1, b.y1).map((v) => clampP(v, t)) : q.x1 > q.x0 && q.y1 > q.y0 ? rectPoly(q.x0, q.y0, q.x1, q.y1) : rectPoly(b.x0, b.y0, b.x1, b.y1)], o.selMode)); }
+      if (b.x1 - b.x0 < 2 || b.y1 - b.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else {
+        const q = { x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(t.w, b.x1), y1: Math.min(t.h, b.y1) }, prev = t.sel;
+        const shape = s.round ? ellipseRing(b.x0, b.y0, b.x1, b.y1).map((v) => clampP(v, t)) : q.x1 > q.x0 && q.y1 > q.y0 ? rectPoly(q.x0, q.y0, q.x1, q.y1) : rectPoly(b.x0, b.y0, b.x1, b.y1);
+        setSelection(t, combine(t.w, t.h, t.sel, [shape], o.selMode));
+        if (o.autoSnap) snapAsk({ prev, mode: o.selMode, box: { x: q.x0, y: q.y0, w: q.x1 - q.x0, h: q.y1 - q.y0 }, pts: s.round ? insidePoints([shape], t.w, t.h, 3) : undefined });
+      }
       schedule(); drawOverlay(); return;
     }
     if (s.mode === 'lasso') {
       const pts = s.pts.map((p) => clampP(p, t));
       const bb = polyBounds(pts);
-      if (pts.length < 3 || bb.x1 - bb.x0 < 2 || bb.y1 - bb.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else setSelection(t, combine(t.w, t.h, t.sel, [pts], o.selMode));
+      if (pts.length < 3 || bb.x1 - bb.x0 < 2 || bb.y1 - bb.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else {
+        const prev = t.sel; setSelection(t, combine(t.w, t.h, t.sel, [pts], o.selMode));
+        if (o.autoSnap) snapAsk({ prev, mode: o.selMode, box: { x: bb.x0, y: bb.y0, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0 }, pts: insidePoints([pts], t.w, t.h, 3) });
+      }
       schedule(); drawOverlay(); return;
     }
     if (s.mode === 'float') { dropFloat(t, s.f, s.dx, s.dy); schedule(); return; }
@@ -339,9 +344,11 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     </div>
   );
 }
+/** A finished selection, for Auto-snap: the workspace asks SAM3 (if it is installed) and replaces the rough selection. */
+const snapAsk = (a: SnapAsk) => window.dispatchEvent(new CustomEvent('driftboard-snap', { detail: a }));
 /** A dab of the selection brush, in the mask and in the veil that shows it. */
-function mdab(s: { m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; ai?: Pt[] }, p: Pt, size: number) {
-  if (s.ai && Math.hypot(p.x - s.ai[s.ai.length - 1]!.x, p.y - s.ai[s.ai.length - 1]!.y) > 4) s.ai.push(p);
+function mdab(s: { m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; pts: Pt[] }, p: Pt, size: number) {
+  if (Math.hypot(p.x - s.pts[s.pts.length - 1]!.x, p.y - s.pts[s.pts.length - 1]!.y) > 4) s.pts.push(p);
   if (s.grow) {   // smart brush: grow from the colours under the brush, a dab every third of a brush
     const k = s.m.k; if (s.last && Math.hypot(p.x - s.last.x, p.y - s.last.y) < Math.max(2, size / 4)) return;
     const from = s.last ?? p, n = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / Math.max(2, size / 4)));

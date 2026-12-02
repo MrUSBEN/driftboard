@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { ComfyClient } from '@driftboard/adapter-comfy';
 
 const BG_NODES = ['LoadBackgroundRemovalModel', 'RemoveBackground', 'MaskToImage'];
-const SAM_NODES = ['SAM3_Detect', 'CheckpointLoaderSimple', 'PrimitiveString', 'MaskToImage'];
+const SAM_NODES = ['SAM3_Detect', 'CheckpointLoaderSimple', 'PrimitiveString', 'PrimitiveBoundingBox', 'MaskToImage'];
 export const SAM_FILE = 'sam3.1_multiplex_fp16.safetensors';
 
 const optionsOf = (spec: any): string[] => Array.isArray(spec?.[0]) ? spec[0] : Array.isArray(spec?.[1]?.options) ? spec[1].options : [];
@@ -28,7 +28,7 @@ export async function bgModels(client: ComfyClient): Promise<{ models: string[];
 export async function samModels(client: ComfyClient): Promise<{ models: string[]; error?: string }> {
   const r = await info(client, SAM_NODES); if (r.error) return { models: [], error: r.error };
   const list = optionsOf(r.info.CheckpointLoaderSimple?.input?.required?.ckpt_name).filter((f) => /sam3/i.test(f));
-  if (!list.length) return { models: [], error: `AI object selection needs the SAM3 model: put ${SAM_FILE} in ComfyUI's models/checkpoints folder.` };
+  if (!list.length) return { models: [], error: `Snap to object needs the SAM3.1 model: ${SAM_FILE} in ComfyUI's models/checkpoints folder.` };
   return { models: list.sort((a, b) => Number(b === SAM_FILE) - Number(a === SAM_FILE)) };
 }
 
@@ -63,9 +63,9 @@ export async function bgMask(client: ComfyClient, png: Uint8Array, opts: { model
 }
 
 /** The object under the given points (pixel coordinates of the picture): positive points are on it, negative ones are not. */
-export async function samMask(client: ComfyClient, png: Uint8Array, pos: { x: number; y: number }[], neg: { x: number; y: number }[] = [], opts: { model?: string; threshold?: number } = {}): Promise<Uint8Array> {
+export async function samMask(client: ComfyClient, png: Uint8Array, pos: { x: number; y: number }[], neg: { x: number; y: number }[] = [], opts: { model?: string; threshold?: number; box?: { x: number; y: number; w: number; h: number } } = {}): Promise<Uint8Array> {
   const m = await samModels(client); if (m.error) throw new Error(m.error);
-  if (!pos.length) throw new Error('Paint over the object first.');
+  if (!pos.length && !opts.box) throw new Error('Select or paint over the object first.');
   const model = opts.model && m.models.includes(opts.model) ? opts.model : m.models[0]!;
   const name = await client.upload(png, `driftboard-sam-${Date.now()}.png`);
   const pts = (l: { x: number; y: number }[]) => JSON.stringify(l.map((p) => ({ x: Math.round(p.x), y: Math.round(p.y) })));
@@ -74,7 +74,8 @@ export async function samMask(client: ComfyClient, png: Uint8Array, pos: { x: nu
     ck: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: model } },
     pp: { class_type: 'PrimitiveString', inputs: { value: pts(pos) } },
     np: { class_type: 'PrimitiveString', inputs: { value: pts(neg) } },
-    sam: { class_type: 'SAM3_Detect', inputs: { model: ['ck', 0], image: ['img', 0], threshold: opts.threshold ?? 0.5, refine_iterations: 2, individual_masks: false, positive_coords: ['pp', 0], negative_coords: ['np', 0] } },
+    ...(opts.box ? { bb: { class_type: 'PrimitiveBoundingBox', inputs: { x: Math.max(0, Math.round(opts.box.x)), y: Math.max(0, Math.round(opts.box.y)), width: Math.max(1, Math.round(opts.box.w)), height: Math.max(1, Math.round(opts.box.h)) } } } : {}),
+    sam: { class_type: 'SAM3_Detect', inputs: { model: ['ck', 0], image: ['img', 0], threshold: opts.threshold ?? 0.5, refine_iterations: 2, individual_masks: false, positive_coords: ['pp', 0], negative_coords: ['np', 0], ...(opts.box ? { bboxes: ['bb', 0] } : {}) } },
     ...saveMask('sam'),
   });
 }

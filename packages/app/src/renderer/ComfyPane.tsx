@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { confirmUser } from './Ask.tsx';
+import { ModelInfo } from './ModelNeed.tsx';
 import { Button } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { api, type Slot } from './shared.tsx';
@@ -63,6 +64,10 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
         <input type="text" defaultValue={prefs.url} key={prefs.url} onBlur={async (e) => { if (e.target.value && e.target.value !== prefs.url) { await api.setComfyUrl(e.target.value); await loadPrefs(); await check(); } }} />
         <div className="note">The built-in workflows run on a plain ComfyUI install: no custom node packs are needed. Optional speed-ups appear only when ComfyUI has them.</div>
       </div>
+
+      <h3>Optional tools</h3>
+      <div className="note">Edit's cut-out tools run these models on your ComfyUI. Driftboard never downloads models: get the file from its page and put it in the folder shown.</div>
+      <div className="card col" style={{ gap: 14 }}>{(['sam3', 'birefnet'] as const).map((k) => <ModelInfo key={k} which={k} />)}</div>
 
       <div className="row"><h3 style={{ margin: 0 }}>Workflows</h3><span className="sp" /><Button icon="plus" kind="primary" onClick={() => openWorkflowImport()}>Add a ComfyUI workflow…</Button></div>
       <div className="note">A workflow profile is one ComfyUI workflow plus what Driftboard may change in it. Defaults set here apply to every generation; Create shows them under Advanced and can change them for one run.</div>
