@@ -4,10 +4,10 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { activeLayer, addLayer, emit, commitPixels, drawLayers, drawPaper, drawThroughSel, flatten, g2, inPoly, layerCtx, peekOf, liftFloat, dropFloat, moveLayerBy, onDraw, polyBounds, rectPoly, requestDraw, setCanvasGeometry, setSelection, snapOf, mkCanvas, type Pt, type STab, type Stage } from './model.ts';
 import { Stroke, drawShape, shapeBounds, shapeBox, snapAngle, lengthAngle, type ShapeKind } from './draw.ts';
 import { isSel, isShape, type Opts, type Tool } from './opts.ts';
-import { clipSel, combine, ellipseRing, inSel, insidePoints, maskOf, selOfMask, selPath, type Mask, type Sel } from './selection.ts';
+import { clipSel, combine, ellipseRing, inSel, maskOf, selOfMask, selPath, type Mask, type Sel } from './selection.ts';
 import type { SnapAsk } from './bg.ts';
 import { HANDLE_IDS, barXf, beginXf, cancelXf, corners, dragXf, finishXf, handleAt, rotHandle, sizeOf, targetOf, type HandleId, type Session, type Xf } from './transform.ts';
-import { SmartGrow, pictureAt, spread } from './smart.ts';
+import { quickSelect, pictureAt, spread } from './smart.ts';
 import { applyTextLayer, bucketFill, createTextLayer, fontCss } from './fill.ts';
 
 export interface Crop { x0: number; y0: number; x1: number; y1: number }
@@ -40,7 +40,7 @@ type Ix =
   | { mode: 'stroke'; stroke: Stroke; start: Pt; erase: boolean; pen: boolean }
   | { mode: 'shape'; kind: ShapeKind; start: Pt; cur: Pt; shift: boolean; alt: boolean }
   | { mode: 'marquee'; start: Pt; cur: Pt; shift: boolean; alt: boolean; round: boolean }
-  | { mode: 'mbrush'; m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; prev: Sel | null; pts: Pt[] }
+  | { mode: 'mbrush'; m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; smart?: { size: number; tol: number }; prev: Sel | null; pts: Pt[] }
   | { mode: 'lasso'; pts: Pt[] }
   | { mode: 'float'; f: NonNullable<ReturnType<typeof liftFloat>>; start: Pt; dx: number; dy: number }
   | { mode: 'layer'; layerId: string; start: Pt; ox: number; oy: number; dx: number; dy: number }
@@ -211,7 +211,7 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       if (e.shiftKey) { hover.current = p; ix.current = { mode: 'resize', sx: e.clientX, start: o.sSize, erase: false, sel: true, smart: true, at: p }; drawOverlay(); return; }
       const off = e.altKey || o.selMode === 'sub';
       const m = maskOf(t.w, t.h, t.sel), veil = mkCanvas(m.c.width, m.c.height);
-      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil, prev: t.sel, pts: [p], grow: new SmartGrow(pictureAt(flatten(t), m), m, off, o.sTol) }; ix.current = s; mdab(s, p, o.sSize); schedule(); return;
+      const s: Extract<Ix, { mode: 'mbrush' }> = { mode: 'mbrush', m, at: p, off, veil, prev: t.sel, pts: [p], smart: { size: o.sSize, tol: o.sTol } }; ix.current = s; mdab(s, p, o.sSize); schedule(); return;
     }
     if (tool === 'selbrush') {
       if (e.shiftKey) { hover.current = p; ix.current = { mode: 'resize', sx: e.clientX, start: o.qSize, erase: false, sel: true, at: p }; drawOverlay(); return; }
@@ -272,8 +272,14 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
     const { tab: t, opts: o } = R.current; const s = ix.current; ix.current = null; if (!s) return;
     if (s.mode === 'resize') { drawOverlay(); return; }
     if (s.mode === 'mbrush') {
-      s.grow?.finish(); setSelection(t, selOfMask(s.m, t.w, t.h), s.grow ? 'Quick selection' : 'Selection brush');
-      if (o.autoSnap && s.pts.length) snapAsk({ prev: s.prev, mode: s.off ? 'sub' : 'add', pts: spread(s.pts, 12) });
+      if (s.smart) {   // Quick selection is worked out once, here, from the whole trail
+        if (s.at !== s.pts[s.pts.length - 1]) s.pts.push(s.at);   // the last bit of the trail
+        const k = s.m.k; let ok = false;
+        try { ok = quickSelect(pictureAt(flatten(t), s.m), s.m, s.pts.map((q) => ({ x: q.x * k, y: q.y * k })), (s.smart.size * k) / 2, s.off, s.smart.tol); } catch (err) { console.error('quick selection', err); }
+        if (!ok) { schedule(); drawOverlay(); return; }
+      }
+      setSelection(t, selOfMask(s.m, t.w, t.h), s.smart ? 'Quick selection' : 'Selection brush');
+      if (s.smart && o.autoSnap && s.pts.length) snapAsk({ prev: s.prev, mode: s.off ? 'sub' : 'add', pts: spread(s.pts, 12) });
       schedule(); drawOverlay(); return;
     }
     if (s.mode === 'xf') { if (e.type === 'pointercancel') cancelXf(t, s.s); else finishXf(t, s.s, s.h === 'rot' ? 'Rotate' : s.h === 'move' ? 'Move' : 'Resize'); schedule(); return; }
@@ -306,7 +312,6 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
         const q = { x0: Math.max(0, b.x0), y0: Math.max(0, b.y0), x1: Math.min(t.w, b.x1), y1: Math.min(t.h, b.y1) }, prev = t.sel;
         const shape = s.round ? ellipseRing(b.x0, b.y0, b.x1, b.y1).map((v) => clampP(v, t)) : q.x1 > q.x0 && q.y1 > q.y0 ? rectPoly(q.x0, q.y0, q.x1, q.y1) : rectPoly(b.x0, b.y0, b.x1, b.y1);
         setSelection(t, combine(t.w, t.h, t.sel, [shape], o.selMode));
-        if (o.autoSnap) snapAsk({ prev, mode: o.selMode, box: { x: q.x0, y: q.y0, w: q.x1 - q.x0, h: q.y1 - q.y0 }, pts: s.round ? insidePoints([shape], t.w, t.h, 3) : undefined });
       }
       schedule(); drawOverlay(); return;
     }
@@ -315,7 +320,6 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
       const bb = polyBounds(pts);
       if (pts.length < 3 || bb.x1 - bb.x0 < 2 || bb.y1 - bb.y0 < 2) { if (t.sel && o.selMode === 'new') setSelection(t, null); } else {
         const prev = t.sel; setSelection(t, combine(t.w, t.h, t.sel, [pts], o.selMode));
-        if (o.autoSnap) snapAsk({ prev, mode: o.selMode, box: { x: bb.x0, y: bb.y0, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0 }, pts: insidePoints([pts], t.w, t.h, 3) });
       }
       schedule(); drawOverlay(); return;
     }
@@ -347,14 +351,11 @@ export function SketchCanvas({ tab, opts, setColor, setOpts, setSize, crop, setC
 /** A finished selection, for Auto-snap: the workspace asks SAM3 (if it is installed) and replaces the rough selection. */
 const snapAsk = (a: SnapAsk) => window.dispatchEvent(new CustomEvent('driftboard-snap', { detail: a }));
 /** A dab of the selection brush, in the mask and in the veil that shows it. */
-function mdab(s: { m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; grow?: SmartGrow; last?: Pt; pts: Pt[] }, p: Pt, size: number) {
+function mdab(s: { m: Mask; at: Pt; off: boolean; veil: HTMLCanvasElement; smart?: { size: number; tol: number }; pts: Pt[] }, p: Pt, size: number) {
   if (Math.hypot(p.x - s.pts[s.pts.length - 1]!.x, p.y - s.pts[s.pts.length - 1]!.y) > 4) s.pts.push(p);
-  if (s.grow) {   // smart brush: grow from the colours under the brush, a dab every third of a brush
-    const k = s.m.k; if (s.last && Math.hypot(p.x - s.last.x, p.y - s.last.y) < Math.max(2, size / 4)) return;
-    const from = s.last ?? p, n = Math.max(1, Math.ceil(Math.hypot(p.x - from.x, p.y - from.y) / Math.max(2, size / 4)));
-    for (let i = 1; i <= n; i++) { const q = { x: from.x + ((p.x - from.x) * i) / n, y: from.y + ((p.y - from.y) * i) / n }; s.grow.dab(q.x * k, q.y * k, (size * k) / 2); }
-    s.last = p; s.at = p; s.grow.flush();
-    const v = g2(s.veil); v.globalCompositeOperation = 'copy'; v.drawImage(s.m.c, 0, 0); v.globalCompositeOperation = 'source-in'; v.fillStyle = '#FF6B4A'; v.fillRect(0, 0, s.veil.width, s.veil.height); return;
+  if (s.smart) {   // Quick selection: only the trail while dragging (cheap); the selection is worked out on release
+    const k = s.m.k, v = g2(s.veil); v.globalCompositeOperation = 'source-over'; v.strokeStyle = s.off ? '#5AA9FF' : '#FF6B4A'; v.lineWidth = Math.max(1, size * k); v.lineCap = v.lineJoin = 'round';
+    v.beginPath(); v.moveTo(s.at.x * k, s.at.y * k); v.lineTo(p.x * k + 0.01, p.y * k); v.stroke(); s.at = p; return;
   }
   const k = s.m.k, g = g2(s.m.c); g.setTransform(1, 0, 0, 1, 0, 0); g.globalCompositeOperation = s.off ? 'destination-out' : 'source-over'; g.strokeStyle = '#fff'; g.lineWidth = Math.max(1, size * k); g.lineCap = g.lineJoin = 'round'; g.beginPath(); g.moveTo(s.at.x * k, s.at.y * k); g.lineTo(p.x * k + 0.01, p.y * k); g.stroke(); s.at = p;
   const v = g2(s.veil); v.globalCompositeOperation = 'copy'; v.drawImage(s.m.c, 0, 0); v.globalCompositeOperation = 'source-in'; v.fillStyle = '#FF6B4A'; v.fillRect(0, 0, s.veil.width, s.veil.height);

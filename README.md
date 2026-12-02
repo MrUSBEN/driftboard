@@ -81,7 +81,10 @@ Models are described by small **profiles** (a ComfyUI workflow plus a manifest),
 
 **Edit and export**
 - **Edit:** layers, brushes, shapes, text, cut-outs, and AI edits of a selected part that stay editable. Everything outside the selection stays exactly as it was.
-- **Cut things out:** select with any tool (box, ellipse, freehand, selection brush, or *Quick selection*, which grows into what you paint over and stops at its edges, no AI). With *Auto-snap* on (the default), SAM3 then turns the rough selection into the exact object inside it; *Snap to object* does the same on demand. Every selection can be grown, shrunk, bordered, smoothed and feathered (*Modify*), with *Smooth edges* (anti-aliasing) on by default, so cuts, painting and fills get soft edges. *Remove background* on a selection puts the subject on its own layer. Buttons that use a model show its name (SAM3.1, BiRefNet). Cuts, copies, cut-outs and background removal take what you see in the selection (every visible layer up to the active one), not just the active layer. A layer, or any picture on the canvas or in the Library, can lose its background in one click.
+- **Cut things out:** select with any tool: box, ellipse, freehand, selection brush, or *Quick selection*, which grows into what you paint over and stops at its edges (no AI, worked out when you let go, so it never slows the brush down). With *Auto-snap* on (the default), each Quick selection stroke is also snapped by SAM3 to the exact object; the other tools stay as you drew them, and *Snap to object* snaps any selection on demand. Every selection can be grown, shrunk, bordered, smoothed and feathered (*Modify*), with *Smooth edges* (anti-aliasing) on by default, so cuts, painting and fills get soft edges. *Remove background* on a selection puts the subject on its own layer. Buttons that use a model show its name (SAM3.1, BiRefNet). Cuts, copies, cut-outs and background removal take what you see in the selection (every visible layer up to the active one), not just the active layer. A layer, or any picture on the canvas or in the Library, can lose its background in one click.
+
+<p align="center"><img src=".github/readme/edit.png" alt="Edit: a Quick selection snapped to the boat, with Snap to object, Modify, Cut to layer and Remove background in the bar" width="80%" /></p>
+
 - Timeline with ripple editing, split, trim, speed, linked audio, a clip menu (regenerate, replace, continue, bridge into a gap), zoom and full-screen preview.
 - Export with quality, resolution, frame rate and audio settings.
 - Crop, trim, resize and upscale on the canvas; nothing is ever overwritten (every edit is a new copy).
@@ -121,7 +124,7 @@ The exe is not code-signed yet, so Windows SmartScreen may warn the first time: 
 3. Open **⚙ Settings → ComfyUI**: every profile should say *ready*. If something is missing it names the node or model file.
 4. Open **⚙ Settings → LLM and guides**: pick the server and the model. The app loads the model when it needs it and frees the graphics card before ComfyUI generates.
 
-<p align="center"><img src=".github/readme/settings-comfyui.png" alt="Settings → ComfyUI: profiles, model choice and defaults" width="80%" /></p>
+<p align="center"><img src=".github/readme/settings-comfyui.png" alt="Settings → ComfyUI: connection, optional cut-out models, workflow profiles" width="80%" /></p>
 
 ## How to use it
 
@@ -141,6 +144,11 @@ The exe is not code-signed yet, so Windows SmartScreen may warn the first time: 
 - **Script**: paste a script or a short story. *Interpret* turns it into a screenplay you can check; then the Bible, the shots and the prompts are written step by step. The shots appear in the Shots stage as soon as they are planned.
 - **Board**: once the shots are planned (*Plan the shots* is right there too), it shows one storyboard frame per cut. *Make the missing frames* makes them in order, each from the bible's pictures and the frame before it; view them as a grid (small, medium, large) or as a list with every beat, and click a frame to see it full size.
 - **Board, from your own pictures**: drop your own pictures in order, let the LLM describe them and build the story, then write the prompts. Pictures can be chained so each one ends where the next begins.
+
+**Cut something out (Edit)**
+- Open a picture in **Edit**, take **Quick selection** (A) and paint over the thing; let go and it fills to its edges (Alt takes parts off). With Auto-snap on, SAM3 then snaps it to the whole object. For a box, ellipse or freehand selection, press **Snap to object** when you want the same.
+- **Modify** grows, shrinks, smooths or feathers the edge. **Cut to layer**, **Copy to layer** or **Remove background** then put it on its own layer; **Send to canvas** brings the result back.
+- Snap to object and Remove background need two optional model files on your ComfyUI; *Settings → ComfyUI → Optional tools* says which and where. Driftboard never downloads them.
 
 **Export**: **Export…** on the timeline writes the film to the project's `exports` folder.
 
@@ -192,10 +200,10 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 ## Changelog
 
 <details open>
-<summary><b>0.3.0</b> (1 Dec 2026): Edit area, your own workflows, Script panel, LoRAs, Sketch</summary>
+<summary><b>0.3.0</b> (2 Dec 2026): Edit area with cut-outs, your own workflows, Script panel, LoRAs</summary>
 
 - **Your own ComfyUI workflows:** *Settings › ComfyUI › Add a ComfyUI workflow…* takes a JSON (both formats), a picture or clip ComfyUI made, one of ComfyUI's saved workflows, or a paste. It finds the prompt, size, pictures, seed, models and LoRA place; you tick, name and order what the form shows. Built-in workflows can be copied and changed.
-- **Cut-outs and backgrounds:** Quick selection (no AI) and SAM3 *Snap to object* / *Auto-snap* for any selection tool, selection *Modify* (grow, shrink, border, smooth, feather, invert) and *Smooth edges*, new selection icons, model names on the buttons that use one, missing-model warnings (the app never downloads), *Remove background* among the cut options, for a layer and for pictures on the canvas and in the Library, *Select subject*. Scale slider for resizing. Cuts take what you see from every visible layer up to the active one. Library items can be dragged into folders.
+- **Cut-outs and backgrounds:** Quick selection (no AI, computed once when you let go, so big strokes and Alt removals stay smooth), SAM3 *Auto-snap* for Quick selection and *Snap to object* for any selection, selection *Modify* (grow, shrink, border, smooth, feather, invert) and *Smooth edges*, new selection icons, model names on the buttons that use one, missing-model warnings (the app never downloads), *Remove background* among the cut options, for a layer and for pictures on the canvas and in the Library, *Select subject*. Scale slider for resizing. Cuts take what you see from every visible layer up to the active one. The Edit tool bar wraps to a second row when its options do not fit. Library items can be dragged into folders.
 - **Edit** (was Sketch): one workspace for pictures, with layers. Draw and paint, cut out, scale and rotate, text, and **AI edit**: select a part (box, ellipse, freehand, brush; add and remove), say what should change, and only that changes, as a layer of its own that stays editable (prompt, references, results, how it blends in). Everything saves by itself in the edit library; only *Send to canvas* (or *Use in place*) puts the finished picture somewhere.
 - **Story › Script:** paste a script; the LLM plans the shots, you tick the ones that become cards, and pictures of its characters and places go to the shelf. The old **Auto** panel is off unless switched on in *Settings › Appearance*.
 - **LoRA cards** for every model, with strength, on/off and saved defaults.

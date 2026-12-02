@@ -21,7 +21,7 @@ export const TOOL_INFO: Record<Tool, { label: string; key: string; hint: string 
   lasso: { label: 'Freehand select', key: 'L', hint: 'Draw around what you want. Right-click the selection: Cut to a new layer, Save as cutout…' },
   ellsel: { label: 'Ellipse select', key: 'N', hint: 'Drag an ellipse to select. Shift = circle, Alt = from the centre.' },
   selbrush: { label: 'Selection brush', key: 'Q', hint: 'Paint the selection; hold Alt to take parts off. Hold Shift and drag sideways to change the size.' },
-  smart: { label: 'Quick selection', key: 'A', hint: 'Paint over a thing: the selection grows into it and stops at its edges (no AI). Strokes add; Alt takes parts off. Shift+drag sideways = size.' },
+  smart: { label: 'Quick selection', key: 'A', hint: 'Paint over a thing and let go: the selection grows into it and stops at its edges (no AI). Strokes add; Alt takes parts off. Shift+drag sideways = size.' },
   move: { label: 'Move layer', key: 'V', hint: 'Drag to move the active layer. Shift keeps one direction. Arrow keys nudge.' },
   transform: { label: 'Resize and rotate', key: 'S', hint: 'Drag the handles of the layer (or of the selection): with Keep ratio on every handle keeps the proportions, off they stretch freely (Shift does the opposite), Alt works from the centre. The round handle turns (Shift: 15° steps). Click another layer to take that one.' },
   brush: { label: 'Brush', key: 'B', hint: 'Hold Shift and drag sideways to change the size. Alt+click picks a colour.' },

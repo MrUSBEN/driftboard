@@ -4,7 +4,7 @@ import { aiRunning, catchUp, layerOf, plainLayer } from './ai.ts';
 import { featherOf, invertSel, maskOf, reshapeSel, selBounds, withFeather, type Reshape } from './selection.ts';
 import { narrowToSubject, removeLayerBg, selectSubject, snapSelection, snapToObject, subjectToLayer, type SnapAsk } from './bg.ts';
 import { ModelNeedDialog, TOOL_MODELS, useToolModels, type ToolModel } from '../ModelNeed.tsx';
-import { SmartGrow, pictureAt, spread } from './smart.ts';
+import { quickSelect, pictureAt } from './smart.ts';
 import { barXf, scaleCommit, scaleLive, setXf, sizeOf, targetOf } from './transform.ts';
 import './sketch.css';
 /* Sketch tab: the workspace. Header with sketch tabs (New, Add), tools and library button on the left, canvas in the middle,
@@ -27,7 +27,7 @@ import { activeLayer, activeTab, addLayer, addPictureLayer, closeTab, emit, stor
 import { FONTS, applyTextLayer } from './fill.ts';
 import { cutoutCanvas, loadLib, openSketch, renameEntry, saveCutout, patchEntries, saveTab, sketchFlat, lib, uniqueEntryName, type LibEntry } from './library.ts';
 
-(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { addLayer, undoTab, docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, snapSelection, snapToObject, reshapeSel, setFeather, featherOf, SmartGrow, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
+(globalThis as unknown as { __sketchFx?: unknown }).__sketchFx = { addLayer, undoTab, docOf, selectionToLayer, setSelection, flatten, removeLayerBg, selectSubject, subjectToLayer, narrowToSubject, snapSelection, snapToObject, reshapeSel, setFeather, featherOf, quickSelect, pictureAt, maskOf, scaleLive, scaleCommit, targetOf, activeTab };   // test hook, like __sketch
 
 const TOOLS: { group: string; items: Tool[] }[] = [
   { group: 'Select', items: ['select', 'ellsel', 'lasso', 'selbrush', 'smart', 'move', 'transform'] },
@@ -293,7 +293,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
       </header>
       <div className="skMain">
         <nav className="skTools" aria-label="Sketch tools">
-          {TOOLS.map((g, gi) => <div key={g.group} className="skGroup">{gi > 0 && <span className="skSep" />}{g.items.map((t) => <button key={t} type="button" className={opts.tool === t ? 'on' : ''} aria-pressed={opts.tool === t} aria-label={TOOL_INFO[t].label} title={`${TOOL_INFO[t].label} (${TOOL_INFO[t].key})`} onClick={() => setOpts({ tool: t })} onContextMenu={(e) => { e.preventDefault(); setOpts({ tool: t }); const r = e.currentTarget.getBoundingClientRect(); setMenu(null); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={TOOL_ICON[t]} size={19} />{isSel(t) && opts.autoSnap && models.sam3.ok && <span className="skSpark" title="Auto-snap is on (SAM3)" />}</button>)}</div>)}
+          {TOOLS.map((g, gi) => <div key={g.group} className="skGroup">{gi > 0 && <span className="skSep" />}{g.items.map((t) => <button key={t} type="button" className={opts.tool === t ? 'on' : ''} aria-pressed={opts.tool === t} aria-label={TOOL_INFO[t].label} title={`${TOOL_INFO[t].label} (${TOOL_INFO[t].key})`} onClick={() => setOpts({ tool: t })} onContextMenu={(e) => { e.preventDefault(); setOpts({ tool: t }); const r = e.currentTarget.getBoundingClientRect(); setMenu(null); setPop({ x: r.right + 6, y: r.top }); }}><Icon name={TOOL_ICON[t]} size={19} />{t === 'smart' && opts.autoSnap && models.sam3.ok && <span className="skSpark" title="Auto-snap is on (SAM3)" />}</button>)}</div>)}
           <span className="sp" />
           <button type="button" className="skColor" aria-label="Colour" title="Colour" onClick={(e) => setColorAnchor(colorAnchor ? null : e.currentTarget)}><span style={{ background: opts.color }} /></button>
           <button type="button" className={libOpen ? 'on' : ''} aria-pressed={libOpen} aria-label="Edit library" title="Edit library: everything you made here, and cut-outs" onClick={() => setLibOpen(!libOpen)}><Icon name="library" size={19} /></button>
@@ -393,7 +393,7 @@ const selSeg = (o: Opts, set: (p: Partial<Opts>) => void) => <Seg size="sm" labe
 /** Auto-snap toggle: on, every finished selection is snapped to the object it points at (SAM3). Shows when SAM3 is missing. */
 function AutoSnap({ opts, setOpts, sa }: { opts: Opts; setOpts: (p: Partial<Opts>) => void; sa: SelActs }) {
   const st = sa.models.sam3.ok;
-  return <label className={'skOpt skSnap' + (opts.autoSnap && st ? ' on' : '')} title={st === false ? 'Auto-snap needs SAM3, which is not installed: click the warning to see where to get it' : 'Every selection you finish is snapped to the object it points at (SAM3 on your ComfyUI)'}>
+  return <label className={'skOpt skSnap' + (opts.autoSnap && st ? ' on' : '')} title={st === false ? 'Auto-snap needs SAM3, which is not installed: click the warning to see where to get it' : 'Each Quick selection stroke is snapped to the object it paints over (SAM3 on your ComfyUI). The other select tools stay as drawn: use Snap to object for them.'}>
     <Icon name="objsnap" size={14} /><span>Auto-snap</span><Toggle on={opts.autoSnap} onChange={(v) => setOpts({ autoSnap: v })} label="Auto-snap to the object" />
     {st === false && <button type="button" className="skWarn" aria-label="SAM3 is not installed" onClick={(e) => { e.preventDefault(); sa.need('sam3'); }}><Icon name="warn" size={14} /></button>}
   </label>;
@@ -462,7 +462,7 @@ function ContextBar({ tab, opts, setOpts, setColor, crop, setCrop, cutToLayer, b
         {t === 'selbrush' && <Num label="Size" value={opts.qSize} min={2} max={1500} unit="px" onChange={(n) => setOpts({ qSize: n })} />}
         {t === 'smart' && <><Num label="Size" value={opts.sSize} min={2} max={600} unit="px" onChange={(n) => setOpts({ sSize: n })} /><Num label="Tolerance" value={opts.sTol} min={4} max={120} onChange={(n) => setOpts({ sTol: n })} /></>}
         {isSel(t) && selSeg(opts, setOpts)}
-        {isSel(t) && <AutoSnap opts={opts} setOpts={setOpts} sa={sa} />}
+        {t === 'smart' && <AutoSnap opts={opts} setOpts={setOpts} sa={sa} />}
         {isSel(t) && (tab.sel && selB
           ? <>
             <AiBtn icon="objsnap" label="Snap to object" model="sam3" sa={sa} busy={!!bgBusy} title="SAM3 turns the rough selection into the exact object inside it" onClick={sa.snap} />
