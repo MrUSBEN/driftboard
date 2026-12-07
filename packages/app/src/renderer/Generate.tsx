@@ -241,7 +241,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
     const a = assets.get(id);
     const list = slot.type !== 'image' && slot.type !== 'video';
     return (
-      <div className="slotTile" key={slot.id + id + i} data-peek={id} draggable={list && ids.length > 1} title={`${nameOf(id)}${a?.width ? ` · ${a.width}×${a.height}` : ''}${list && ids.length > 1 ? ' · drag to change the order' : ''} · hold Alt to see it large`}
+      <div className={`slotTile${a && a.kind !== 'image' ? ' media' : ''}`} key={slot.id + id + i} data-peek={id} draggable={list && ids.length > 1} title={`${nameOf(id)}${a?.width ? ` · ${a.width}×${a.height}` : ''}${list && ids.length > 1 ? ' · drag to change the order' : ''} · hold Alt to see it large`}
         onDragStart={(e) => { dragIn.current = { slot: slot.id, i }; e.dataTransfer.effectAllowed = 'move'; }} onDragOver={(e) => { if (dragIn.current?.slot === slot.id) e.preventDefault(); }}
         onDrop={(e) => { const from = dragIn.current; dragIn.current = null; if (!from || from.slot !== slot.id || from.i === i) return; e.preventDefault(); e.stopPropagation(); const l = [...ids]; const [x] = l.splice(from.i, 1); l.splice(i, 0, x!); setDraft({ ...d, inputs: { ...d.inputs, [slot.id]: l } }); }}>
         <Tile src={a?.kind === 'audio' ? undefined : thumbUrl(id)} kind={a?.kind === 'audio' ? 'audio' : 'image'} badge={badge} onRemove={() => dropAsset(id)} removeLabel="Remove this input">

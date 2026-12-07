@@ -96,6 +96,8 @@ export interface Ctx {
   jobsById: Map<string, JobView>;
   progress: Record<string, number>;
   profiles: Manifest[];
+  /** every enabled profile, tools included (for naming jobs) */
+  allProfiles: Manifest[];
   board: BoardView;
   /** asset id -> number of timeline clips using it */
   usage: Map<string, number>;

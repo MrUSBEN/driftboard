@@ -19,8 +19,8 @@ export type ComfyState = { ok: boolean; version?: string; error?: string; url: s
 
 /** A profile's title for the UI (ids stay in the Inspector and Settings). */
 export function useProfileTitle() {
-  const { profiles } = useContext(C);
-  return useCallback((id: string | null | undefined) => (id ? profiles.find((p) => p.id === id)?.title ?? id : 'Job'), [profiles]);
+  const { allProfiles } = useContext(C);
+  return useCallback((id: string | null | undefined) => (id ? allProfiles.find((p) => p.id === id)?.title ?? id : 'Job'), [allProfiles]);
 }
 
 /* ---------- top bar ---------- */

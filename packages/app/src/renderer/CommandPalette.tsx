@@ -62,6 +62,7 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
       add('Actions', 'Continue the selected clip', 'cont', () => canvasAct('continueBest'), 'next shot');
       add('Actions', 'Add the selected clip to the timeline', 'film', () => canvasAct('addToTimeline'));
       add('Actions', 'Trim the selected clip…', 'trim', () => canvasAct('trim'), 'cut');
+      add('Actions', 'Upscale the selected clip…', 'upscale', () => canvasAct('upscaleAi'), 'resolution bigger rtx seedvr');
       add('Actions', 'Regenerate the selected clip…', 'regen', () => canvasAct('regenerate'), 'again');
     } else if (one?.kind === 'image') {
       add('Actions', 'Generate from the selected picture…', 'create', () => canvasAct('generate'), 'image to video');

@@ -1,0 +1,87 @@
+{
+  "id": "upscale-esrgan",
+  "version": 1,
+  "title": "Upscale: ESRGAN models (stock nodes)",
+  "workflow": "workflow.json",
+  "kind": "video",
+  "tool": "upscale",
+  "outputHasAudio": true,
+  "slots": [
+    {
+      "id": "clip",
+      "type": "video",
+      "role": "source",
+      "required": true,
+      "label": "Clip to upscale",
+      "bind": [
+        {
+          "node": "10",
+          "input": "file"
+        }
+      ]
+    },
+    {
+      "id": "width",
+      "type": "number",
+      "role": "width",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Width",
+      "bind": [
+        {
+          "node": "80",
+          "input": "resize_type.width"
+        }
+      ]
+    },
+    {
+      "id": "height",
+      "type": "number",
+      "role": "height",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Height",
+      "bind": [
+        {
+          "node": "80",
+          "input": "resize_type.height"
+        }
+      ]
+    },
+    {
+      "id": "upscale_model",
+      "type": "enum",
+      "label": "Upscale model",
+      "default": "RealESRGAN_x4plus.safetensors",
+      "bind": [
+        {
+          "node": "20",
+          "input": "model_name"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "id": "video",
+      "type": "video",
+      "node": "91",
+      "kind": "SaveVideo",
+      "note": "mp4 (h264) with the original sound."
+    }
+  ],
+  "requires": {
+    "nodeClasses": [
+      "UpscaleModelLoader",
+      "ImageUpscaleWithModel",
+      "LoadVideo",
+      "GetVideoComponents",
+      "CreateVideo",
+      "SaveVideo",
+      "ResizeImageMaskNode"
+    ],
+    "models": {}
+  }
+}

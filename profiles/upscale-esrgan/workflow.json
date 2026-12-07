@@ -1,0 +1,102 @@
+{
+  "10": {
+    "class_type": "LoadVideo",
+    "inputs": {
+      "file": ""
+    },
+    "_meta": {
+      "title": "Clip to upscale"
+    }
+  },
+  "11": {
+    "class_type": "GetVideoComponents",
+    "inputs": {
+      "video": [
+        "10",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Frames and sound"
+    }
+  },
+  "20": {
+    "class_type": "UpscaleModelLoader",
+    "inputs": {
+      "model_name": "RealESRGAN_x4plus.safetensors"
+    },
+    "_meta": {
+      "title": "Upscale model"
+    }
+  },
+  "21": {
+    "class_type": "ImageUpscaleWithModel",
+    "inputs": {
+      "upscale_model": [
+        "20",
+        0
+      ],
+      "image": [
+        "11",
+        0
+      ]
+    },
+    "_meta": {
+      "title": "Upscale frames"
+    }
+  },
+  "80": {
+    "class_type": "ResizeImageMaskNode",
+    "inputs": {
+      "input": [
+        "21",
+        0
+      ],
+      "resize_type": "scale dimensions",
+      "resize_type.width": 1920,
+      "resize_type.height": 1080,
+      "resize_type.crop": "center",
+      "scale_method": "lanczos"
+    },
+    "_meta": {
+      "title": "Exact size"
+    }
+  },
+  "90": {
+    "class_type": "CreateVideo",
+    "inputs": {
+      "images": [
+        "80",
+        0
+      ],
+      "fps": [
+        "11",
+        2
+      ],
+      "audio": [
+        "11",
+        1
+      ]
+    },
+    "_meta": {
+      "title": "Frames and sound back to a clip"
+    }
+  },
+  "91": {
+    "class_type": "SaveVideo",
+    "inputs": {
+      "video": [
+        "90",
+        0
+      ],
+      "filename_prefix": "driftboard/upscale",
+      "format": "mp4",
+      "format.codec": "h264",
+      "format.codec.encoding": "re-encode",
+      "format.codec.encoding.crf": 17.0
+    },
+    "_meta": {
+      "title": "Save"
+    }
+  }
+}

@@ -70,6 +70,7 @@ Models are described by small **profiles** (a ComfyUI workflow plus a manifest),
 <p align="center"><img src=".github/readme/continuity.png" alt="Continuity of the timeline: each clip with what was measured, fixes and Undo fix" width="80%" /></p>
 - Prepare any input: pictures show their real size and can be scaled up or down or edited with an image model first; reference clips can be trimmed and resized; reference sounds can be trimmed and sped up (pitch stays). Each option makes a new copy and the original stays.
 - Sounds on the canvas can be trimmed and sped up from their menu.
+- **Upscale any clip** (canvas menu, Inspector, Prepare on a clip input, Ctrl+K): RTX Video Super Resolution (fast), SeedVR2 (best quality, slow) or ESRGAN models (stock nodes), to a size you pick (megapixels or exact width × height). It runs as a normal ComfyUI job, the new clip lands on the canvas and the original stays. A method is greyed out with what is missing; Driftboard never downloads models or nodes.
 
 **Story workspace**
 - **Story (manual) and Auto:** the **Story** panel is now the hands-on way to make a film: shots in an ordered list, each a card with **Frame** and **Clip** tabs that share one strip of pictures (each picture can be Both, Frame or Clip, On or Off, and numbered as the model receives it). Type **@** in a prompt to pick a picture; it becomes a chip that turns into "Picture N" when the step runs. Each tab has the model and a folded Settings section (sampler, size, advanced) so you never need the Create form. Import any clip or picture as a shot's pick, send clips from the canvas, the Library or the timeline to the Story, set seams between shots (cut, last frame, held frames) and send the picks to the timeline. With **Script** in its header you paste a script, the LLM plans the shots, and the ones you tick become cards. The previous LLM-driven system (**Auto**, described below) is off unless you switch it on in *Settings › Appearance*.
@@ -201,11 +202,19 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 ## Changelog
 
 <details open>
+<summary><b>0.3.3</b> (7 Dec 2026): Upscale for video</summary>
+
+- **Upscale…** for clips with three methods (RTX Video Super Resolution, SeedVR2, ESRGAN models) and the same size choices as Prepare. Each method is a bundled tool profile (`upscale-rtx`, `upscale-seedvr2`, `upscale-esrgan`) that stays out of the model pickers but shows in Settings › ComfyUI.
+- Smaller number and length capsules on clip and sound input tiles, so nothing covers Prepare or the remove cross. Seeds now respect a workflow's own maximum.
+
+</details>
+
+<details>
 <summary><b>0.3.2</b> (7 Dec 2026): Prepare for video and sound inputs</summary>
 
 - **Prepare on every reference:** clips and sounds in Create and in the Story shots now have the Prepare button pictures had. Clips: Trim and Resize (0.1–2 MP presets or an exact size). Sounds: Trim and Speed (×0.5 to ×2 presets or any value from 0.25 to 4, pitch kept). A new copy is made and replaces the input; the original stays.
 - **Sounds on the canvas:** Trim… and Speed… in the sound's menu and selection bar (new `.wav` copy next to the original).
-- The length chip on an input tile moved to the top so it no longer hides Prepare.
+- The length chip on an input tile moved to the top centre so it no longer hides Prepare.
 
 </details>
 

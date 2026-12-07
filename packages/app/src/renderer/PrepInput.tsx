@@ -8,6 +8,7 @@ import { AddSource } from './AddSource.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { Button, Notice, Popover, Spinner, Tile } from './ui/ui.tsx';
 import { TrimDialog } from './MediaDialogs.tsx';
+import { openUpscale } from './UpscaleDialog.tsx';
 import type { MediaOp } from '@driftboard/media';
 
 const VID_MPS = [0.1, 0.25, 0.5, 1, 2];
@@ -73,6 +74,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
             <div className="row wrap">{VID_MPS.map((x) => <Button key={x} size="sm" disabled={!!busy || !(vmp > 0) || Math.abs(x - vmp) / vmp < 0.03} title={x < vmp ? `Scale down to about ${x} MP` : `Upscale to about ${x} MP`} onClick={() => void run(x < vmp ? { op: 'resize', scale: Math.sqrt(x / vmp) } : { op: 'upscale', toMp: x }, `Resizing to ${x} MP…`)}>{x} MP{x === targetMp ? ' (target)' : ''}</Button>)}</div>
             <CustomSize ratio={vr} step={2} disabled={!!busy} go={(w, h) => void run({ op: 'resize', width: w, height: h }, `Resizing to ${w}×${h}…`)} />
             <span className="xs faint">Plain resize (Lanczos). The sound is kept.</span>
+            <Button size="sm" icon="upscale" style={{ justifyContent: 'flex-start' }} disabled={!!busy} title="RTX, SeedVR2 or ESRGAN. The new clip replaces this one here when it is done" onClick={() => { setAnchor(null); openUpscale(a, undefined, onReplace); }}>Upscale with AI…</Button>
           </>}
           {busy && <div className="row"><Spinner /><span className="small">{busy}</span></div>}
           {err && <Notice tone="bad">{err}</Notice>}
@@ -166,12 +168,12 @@ function CustomSize({ ratio, step, disabled, go }: { ratio: number; step: number
 }
 
 /** The size of a result made from one picture: the same, a quick MP pick, any MP, or an exact width × height. */
-export function SizeRow({ label, ratio, step, value, onChange, disabled }: { label: string; ratio: number; step: number; value: { mp?: number; custom?: { w: number; h: number } }; onChange: (v: { mp?: number; custom?: { w: number; h: number } }) => void; disabled?: boolean }) {
+export function SizeRow({ label, ratio, step, value, onChange, disabled, noSame }: { noSame?: boolean; label: string; ratio: number; step: number; value: { mp?: number; custom?: { w: number; h: number } }; onChange: (v: { mp?: number; custom?: { w: number; h: number } }) => void; disabled?: boolean }) {
   const snap = (n: number) => Math.max(step, Math.round(n / step) * step);
   const mode = value.custom ? 'custom' : value.mp ? String(value.mp) : 'same';
   return <div className="row wrap" style={{ gap: 6 }}><span className="lbl">{label}</span>
     <select className="selc" style={{ width: 'auto' }} aria-label={label} disabled={disabled} value={MPS.includes(value.mp ?? 0) || mode === 'same' || mode === 'custom' ? mode : 'x'} onChange={(e) => { const v = e.target.value; onChange(v === 'same' ? {} : v === 'custom' ? { custom: { w: snap(Math.sqrt(1e6 * ratio)), h: snap(Math.sqrt(1e6 / ratio)) } } : v === 'x' ? value : { mp: Number(v) }); }}>
-      <option value="same">Same as the input</option>
+      {!noSame && <option value="same">Same as the input</option>}
       {value.mp && !MPS.includes(value.mp) ? <option value="x">{value.mp} MP</option> : null}
       {MPS.map((m) => <option key={m} value={m}>{m} MP</option>)}
       <option value="custom">Exact size…</option>

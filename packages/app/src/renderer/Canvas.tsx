@@ -19,6 +19,7 @@ import { RegenerateDialog } from './Regenerate.tsx';
 import { C, api, requestPlay, type JobView, thumbUrl, type Asset, type Draft, assignAssets, draftFromJob, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, videoModelFor } from './shared.tsx';
 import { hit, combo } from './keys.ts';
 import { CropDialog, TrimDialog } from './MediaDialogs.tsx';
+import { openUpscale } from './UpscaleDialog.tsx';
 import { addLatest, latestOf, seenLatest, useLatest } from './latest.ts';
 import { arrangeFamilies, layoutInfo, spotsBeside, type LNode, type SpotItem } from '@driftboard/core/src/layout.ts';
 import { ContextMenu, ParamDialog, arrangeLinear, type Field, type MenuItem } from './CanvasMenu.tsx';
@@ -445,6 +446,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     ...(one && one.asset.kind === 'audio' ? [{ header: 'Edit sound' }, { label: 'Trim…', icon: 'trim' as IconName, onClick: () => askTrim(one) }, { label: 'Speed…', icon: 'clock' as IconName, sub: 'Faster or slower, pitch stays', onClick: () => askSpeed(one) }] : []),
     ...(one && one.asset.kind !== 'audio' ? [{ header: 'Edit media' }, ...(one.asset.kind === 'video' ? [{ label: 'Trim…', icon: 'trim' as IconName, onClick: () => askTrim(one) }] : []),
       { label: 'Crop…', icon: 'crop' as IconName, onClick: () => askCrop(one) }, { label: 'Resize…', icon: 'resize' as IconName, onClick: () => askResize(one) },
+      ...(one.asset.kind === 'video' ? [{ label: 'Upscale…', icon: 'upscale' as IconName, sub: 'RTX, SeedVR2 or ESRGAN, to a size you pick', onClick: () => openUpscale(one.asset, one.item.id) }] : []),
       { label: 'Upscale ×2', icon: 'upscale' as IconName, sub: 'Lanczos resample, not AI', onClick: () => void doEdit(one.asset.id, { op: 'upscale', factor: 2 }, one.item.id, 'Upscale') }] : []),
     ...(videos.length >= 1 && videos.length === selAssets.length ? [{ header: 'Check' }, { label: 'Check continuity…', icon: 'chart' as IconName, sub: 'Brightness, colour, exposure and sound at every join', title: 'Clips in the order selected', onClick: doContinuity }] : []),
     { header: 'Arrange' },
@@ -468,6 +470,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     continueBest: () => (heldProfile ? void heldDraft(false) : doContinue()),
     generate: generic, regenerate: () => { if (regenJob && one) setRegen({ job: regenJob, origin: one.item.id }); }, continueHeld: () => void heldDraft(false), continue: doContinue,
     branch: doBranch, bridgeHeld: () => void heldDraft(true), bridge: doBridge, addToTimeline, trim: () => one && askTrim(one), crop: () => one && askCrop(one), resize: () => one && askResize(one),
+    upscaleAi: () => one && openUpscale(one.asset, one.item.id),
     upscale: () => one && void doEdit(one.asset.id, { op: 'upscale', factor: 2 }, one.item.id, 'Upscale'), continuity: doContinuity,
     removeBg: () => void doBgRemove(selAssets.filter((x) => x.asset.kind === 'image')),
     fitAll, arrangeLineage: () => void arrangeByLineage(),

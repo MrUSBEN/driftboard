@@ -87,6 +87,8 @@ export const Manifest = z.object({
   /** id of the guide file (guides/<id>.md) the LLM uses to write prompts for this model */
   guide: z.string().optional(),
   kind: z.enum(['image', 'video', 'audio']),
+  /** A tool the app runs itself (e.g. "upscale"): kept out of the model pickers. */
+  tool: z.string().optional(),
   outputHasAudio: z.boolean().optional(),
   frameGrid: z.object({ fps: z.number(), rule: z.string().optional(), note: z.string().optional() }).optional(),
   slots: z.array(Slot),

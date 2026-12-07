@@ -1,0 +1,124 @@
+{
+  "id": "upscale-rtx",
+  "version": 1,
+  "title": "Upscale: RTX Video Super Resolution (fast)",
+  "workflow": "workflow.json",
+  "kind": "video",
+  "tool": "upscale",
+  "outputHasAudio": true,
+  "slots": [
+    {
+      "id": "clip",
+      "type": "video",
+      "role": "source",
+      "required": true,
+      "label": "Clip to upscale",
+      "bind": [
+        {
+          "node": "10",
+          "input": "file"
+        }
+      ]
+    },
+    {
+      "id": "width",
+      "type": "number",
+      "role": "width",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Width",
+      "bind": [
+        {
+          "node": "80",
+          "input": "resize_type.width"
+        }
+      ]
+    },
+    {
+      "id": "height",
+      "type": "number",
+      "role": "height",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Height",
+      "bind": [
+        {
+          "node": "80",
+          "input": "resize_type.height"
+        }
+      ]
+    },
+    {
+      "id": "scale",
+      "type": "number",
+      "min": 1,
+      "max": 4,
+      "label": "Scale",
+      "bind": [
+        {
+          "node": "20",
+          "input": "scale"
+        }
+      ]
+    },
+    {
+      "id": "quality",
+      "type": "enum",
+      "options": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "ULTRA"
+      ],
+      "default": "ULTRA",
+      "label": "Quality",
+      "bind": [
+        {
+          "node": "20",
+          "input": "quality"
+        }
+      ]
+    },
+    {
+      "id": "deblur",
+      "type": "enum",
+      "options": [
+        "OFF",
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "ULTRA"
+      ],
+      "default": "OFF",
+      "label": "Deblur",
+      "bind": [
+        {
+          "node": "20",
+          "input": "deblur"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "id": "video",
+      "type": "video",
+      "node": "91",
+      "kind": "SaveVideo",
+      "note": "mp4 (h264) with the original sound."
+    }
+  ],
+  "requires": {
+    "nodeClasses": [
+      "RTXVideoSuperResolution",
+      "LoadVideo",
+      "GetVideoComponents",
+      "CreateVideo",
+      "SaveVideo",
+      "ResizeImageMaskNode"
+    ],
+    "models": {}
+  }
+}

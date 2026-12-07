@@ -57,7 +57,7 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
       const b = 'bind' in s ? s.bind?.[0] : undefined; const v = b ? profile.workflow[b.node]?.inputs[b.input] : undefined;
       if ((s.type === 'number' && typeof v === 'number') || (s.type === 'enum' && typeof v === 'string')) values[s.id] = v;
     }
-    for (const s of profile.manifest.slots) if (s.type === 'number' && s.role === 'seed' && values[s.id] === undefined) values[s.id] = randomInt(0, 2 ** 47);
+    for (const s of profile.manifest.slots) if (s.type === 'number' && s.role === 'seed' && values[s.id] === undefined) values[s.id] = randomInt(0, Math.min(2 ** 47, (s.max ?? 2 ** 47) + 1));
     // fail now, not later: check values with placeholder image names
     applySlots(profile, mapImages(profile, values, (id) => `${id}.png`));
     const inputs: IoRef[] = [];

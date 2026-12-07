@@ -8,7 +8,7 @@ const profiles = await loadProfiles(ROOT);
 const P = (id: string) => profiles.find((p) => p.manifest.id === id)!;
 
 test('all shipped profiles load and match their workflows', () => {
-  assert.deepEqual(profiles.map((p) => p.manifest.id), ['h3-image-edit', 'h3-video-i2v', 'h3-video-reference', 'h3-video-t2v', 'moss-image']);
+  assert.deepEqual(profiles.map((p) => p.manifest.id), ['h3-image-edit', 'h3-video-i2v', 'h3-video-reference', 'h3-video-t2v', 'moss-image', 'upscale-esrgan', 'upscale-rtx', 'upscale-seedvr2']);
 });
 
 test('video refs: 0, 1 and 9 images build valid graphs with no dangling links', () => {
@@ -185,4 +185,14 @@ test('video profiles default to the official H3 model files', () => {
     const unet = Object.values(P(id).workflow).find((n) => n.class_type === 'UNETLoader')!;
     assert.deepEqual([unet.inputs.unet_name], P(id).manifest.requires.models.unet, id);   // the workflow itself names the official file
   }
+});
+
+test('upscale tools: marked as tools, size and method values reach the graph', () => {
+  assert.deepEqual(profiles.filter((p) => p.manifest.tool).map((p) => p.manifest.id), ['upscale-esrgan', 'upscale-rtx', 'upscale-seedvr2']);
+  const rtx = applySlots(P('upscale-rtx'), { clip: 'a.mp4', width: 2688, height: 1536, scale: 2, quality: 'HIGH' }).graph;
+  assert.equal(rtx['10']!.inputs.file, 'a.mp4'); assert.equal(rtx['20']!.inputs.scale, 2); assert.equal(rtx['20']!.inputs.quality, 'HIGH');
+  assert.equal(rtx['80']!.inputs['resize_type.width'], 2688); assert.equal(rtx['80']!.inputs['resize_type.height'], 1536);
+  const sv = applySlots(P('upscale-seedvr2'), { clip: 'a.mp4', width: 1920, height: 1080, resolution: 1080 }).graph;
+  assert.equal(sv['22']!.inputs.resolution, 1080);
+  assert.throws(() => applySlots(P('upscale-rtx'), { clip: 'a.mp4', width: 8, height: 8 }), /at least 16/);
 });

@@ -45,7 +45,7 @@ export function applySlots(profile: Profile, input: SlotValues): Applied {
         let val = v ?? s.default;
         if (val === undefined || val === null) {
           if (s.role !== 'seed') break;   // leave the workflow's own value
-          val = randomInt(0, 2 ** 47);
+          val = randomInt(0, Math.min(2 ** 47, (s.max ?? 2 ** 47) + 1));
         }
         if (typeof val !== 'number' || !Number.isFinite(val)) throw new SlotError(`${s.id} must be a number`);
         if ((s.integer || s.role === 'seed') && !Number.isInteger(val)) throw new SlotError(`${s.id} must be a whole number`);

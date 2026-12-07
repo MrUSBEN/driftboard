@@ -1,0 +1,146 @@
+{
+  "id": "upscale-seedvr2",
+  "version": 1,
+  "title": "Upscale: SeedVR2 (best quality, slow)",
+  "workflow": "workflow.json",
+  "kind": "video",
+  "tool": "upscale",
+  "outputHasAudio": true,
+  "slots": [
+    {
+      "id": "clip",
+      "type": "video",
+      "role": "source",
+      "required": true,
+      "label": "Clip to upscale",
+      "bind": [
+        {
+          "node": "10",
+          "input": "file"
+        }
+      ]
+    },
+    {
+      "id": "width",
+      "type": "number",
+      "role": "width",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Width",
+      "bind": [
+        {
+          "node": "80",
+          "input": "resize_type.width"
+        }
+      ]
+    },
+    {
+      "id": "height",
+      "type": "number",
+      "role": "height",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Height",
+      "bind": [
+        {
+          "node": "80",
+          "input": "resize_type.height"
+        }
+      ]
+    },
+    {
+      "id": "resolution",
+      "type": "number",
+      "integer": true,
+      "min": 16,
+      "max": 16384,
+      "label": "Short side",
+      "bind": [
+        {
+          "node": "22",
+          "input": "resolution"
+        }
+      ]
+    },
+    {
+      "id": "seed",
+      "type": "number",
+      "role": "seed",
+      "integer": true,
+      "bind": [
+        {
+          "node": "22",
+          "input": "seed"
+        }
+      ],
+      "max": 4294967295,
+      "min": 0
+    },
+    {
+      "id": "batch_size",
+      "type": "number",
+      "integer": true,
+      "min": 1,
+      "max": 81,
+      "default": 5,
+      "label": "Frames per batch (4n+1; more = smoother, needs more VRAM)",
+      "advanced": true,
+      "bind": [
+        {
+          "node": "22",
+          "input": "batch_size"
+        }
+      ]
+    },
+    {
+      "id": "dit_model",
+      "type": "enum",
+      "label": "SeedVR2 model",
+      "default": "seedvr2_ema_3b_fp8_e4m3fn.safetensors",
+      "advanced": true,
+      "bind": [
+        {
+          "node": "20",
+          "input": "model"
+        }
+      ]
+    },
+    {
+      "id": "vae_model",
+      "type": "enum",
+      "label": "SeedVR2 VAE",
+      "default": "ema_vae_fp16.safetensors",
+      "advanced": true,
+      "bind": [
+        {
+          "node": "21",
+          "input": "model"
+        }
+      ]
+    }
+  ],
+  "outputs": [
+    {
+      "id": "video",
+      "type": "video",
+      "node": "91",
+      "kind": "SaveVideo",
+      "note": "mp4 (h264) with the original sound."
+    }
+  ],
+  "requires": {
+    "nodeClasses": [
+      "SeedVR2LoadDiTModel",
+      "SeedVR2LoadVAEModel",
+      "SeedVR2VideoUpscaler",
+      "LoadVideo",
+      "GetVideoComponents",
+      "CreateVideo",
+      "SaveVideo",
+      "ResizeImageMaskNode"
+    ],
+    "models": {}
+  }
+}

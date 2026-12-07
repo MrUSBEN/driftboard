@@ -23,6 +23,7 @@ import { hit } from './keys.ts';
 import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
 import { EditHost } from './sketch/docs.ts';
+import { UpscaleHost } from './UpscaleDialog.tsx';
 import { WorkflowImportHost } from './WorkflowImport.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
@@ -44,9 +45,11 @@ const loadLayout = (): Layout => { try { return { ...DEFAULT_LAYOUT, ...JSON.par
 export function App() {
   const [project, setProject] = useState<ProjectView | null>(null);
   const [comfy, setComfy] = useState<{ ok: boolean; version?: string; error?: string; url: string } | null>(null);
-  const [profiles, setProfiles] = useState<Manifest[]>([]);
+  const [allProfiles, setAllProfiles] = useState<Manifest[]>([]);
+  /** the models the pickers offer: tools the app runs itself (upscale) are left out */
+  const profiles = useMemo(() => allProfiles.filter((p) => !p.tool), [allProfiles]);
   // Settings → ComfyUI changed which profiles are on, or reloaded the profile folders
-  useEffect(() => { const f = () => { void api.profiles().then((l) => setProfiles(l.filter((p) => p.enabled))); }; window.addEventListener('driftboard-profiles', f); return () => window.removeEventListener('driftboard-profiles', f); }, []);
+  useEffect(() => { const f = () => { void api.profiles().then((l) => setAllProfiles(l.filter((p) => p.enabled))); }; window.addEventListener('driftboard-profiles', f); return () => window.removeEventListener('driftboard-profiles', f); }, []);
   const [assets, setAssets] = useState<Asset[]>([]);
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [board, setBoard] = useState<BoardView>(EMPTY);
@@ -110,7 +113,7 @@ export function App() {
   const loadAll = useCallback(async () => { setProject(await api.projectCurrent()); try { const f = await api.blobGet('film'); setFilmState({ ...DEFAULT_FILM, ...(f ? JSON.parse(f) : {}) }); } catch { setFilmState(DEFAULT_FILM); } setJobs(await api.jobs()); await Promise.all([refreshAssets(), refreshBoard()]); }, [refreshAssets, refreshBoard]);
 
   useEffect(() => {
-    void (async () => { setProfiles((await api.profiles()).filter((p) => p.enabled)); await loadAll(); await refreshComfy(); })();
+    void (async () => { setAllProfiles((await api.profiles()).filter((p) => p.enabled)); await loadAll(); await refreshComfy(); })();
     const t = setInterval(refreshComfy, 5000);
     const offJob = api.onJob((j) => { setJobs((cur) => [j, ...cur.filter((x) => x.id !== j.id)].sort((a, b) => (a.created_at < b.created_at ? 1 : -1))); if (j.status === 'done') void refreshAssets(); });
     const offP = api.onProgress((id, f) => setProgress((p) => ({ ...p, [id]: f })));
@@ -148,10 +151,10 @@ export function App() {
   useEffect(() => {
     for (const j of jobs) {
       const prev = seenStatus.current.get(j.id); seenStatus.current.set(j.id, j.status);
-      if (prev && prev !== 'failed' && j.status === 'failed') notify(`${profiles.find((p) => p.id === j.profile_id)?.title ?? 'A generation'} failed: ${(j.error ?? '').slice(0, 160)} (details in Activity › Jobs)`);
+      if (prev && prev !== 'failed' && j.status === 'failed') notify(`${allProfiles.find((p) => p.id === j.profile_id)?.title ?? 'A generation'} failed: ${(j.error ?? '').slice(0, 160)} (details in Activity › Jobs)`);
     }
-  }, [jobs, notify, profiles]);
-  const ctx = useMemo<Ctx>(() => ({ assets: new Map(assets.map((a) => [a.id, a])), jobs, jobsById: new Map(jobs.map((j) => [j.id, j])), progress, profiles, board, usage, story, takeOf, film, setFilm }), [assets, jobs, progress, profiles, board, usage, story, takeOf, film, setFilm]);
+  }, [jobs, notify, allProfiles]);
+  const ctx = useMemo<Ctx>(() => ({ assets: new Map(assets.map((a) => [a.id, a])), jobs, jobsById: new Map(jobs.map((j) => [j.id, j])), progress, profiles, allProfiles, board, usage, story, takeOf, film, setFilm }), [assets, jobs, progress, profiles, allProfiles, board, usage, story, takeOf, film, setFilm]);
 
   const items = new Map(board.items.map((i) => [i.id, i]));
   const selAssetIds = selected.map((id) => items.get(id)).filter((i) => i?.kind === 'asset' && i.ref).map((i) => i!.ref!);
@@ -255,6 +258,7 @@ export function App() {
       <WorkflowImportHost notify={notify} />
       <AskHost />
       {project && <EditHost projectDir={project.dir} />}
+      <UpscaleHost />
       <ContinuityHost />
       {project && <MediaPeek showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} />}
       {project && <CommandPaletteHost {...paletteHost} />}
