@@ -7,6 +7,10 @@ import { MentionBox, resolveMentions } from './MentionBox.tsx';
 import { AddSource } from './AddSource.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { Button, Notice, Popover, Spinner, Tile } from './ui/ui.tsx';
+import { TrimDialog } from './MediaDialogs.tsx';
+import type { MediaOp } from '@driftboard/media';
+
+const VID_MPS = [0.1, 0.25, 0.5, 1, 2];
 
 /** "1024×576 · 0.59 MP" for a picture's size, or '' when it is not known. */
 export const sizeText = (a?: { width: number | null; height: number | null }) => (a?.width && a.height ? `${a.width}×${a.height} · ${((a.width * a.height) / 1e6).toFixed(2)} MP` : '');
@@ -33,8 +37,50 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
   const alive = useRef(true);
   const ghost = useRef<HTMLSpanElement>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const [trim, setTrim] = useState(false);
+  const [speed, setSpeed] = useState('1');
   const a = assets.get(id);
-  if (!a || a.kind !== 'image') return null;
+  if (!a || (a.kind !== 'image' && a.kind !== 'video' && a.kind !== 'audio')) return null;
+  if (a.kind !== 'image') {
+    // video and sound: trim, resize (video) or change the speed (sound). Every option makes a new asset; the original stays.
+    const isAudio = a.kind === 'audio';
+    const run = async (op: MediaOp, label: string) => {
+      setBusy(label); setErr('');
+      const r = await api.mediaEdit(id, op);
+      setBusy('');
+      if (r.ok) { setAnchor(null); onReplace(r.assetId); } else setErr(r.error);
+    };
+    const vmp = a.width && a.height ? (a.width * a.height) / 1e6 : 0;
+    const vr = a.width && a.height ? a.width / a.height : 16 / 9;
+    const dur = (a.duration_ms ?? 0) / 1000;
+    const sp = Number(speed);
+    return (
+      <span className="prep" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="prepB" aria-haspopup="dialog" aria-expanded={!!anchor} title={`Prepare this ${isAudio ? 'sound' : 'clip'}: trim${isAudio ? ', speed' : ', resize'}`} onClick={(e) => { setAnchor(anchor ? null : e.currentTarget); setErr(''); }}><Icon name="prep" size={10} />Prepare</button>
+        {anchor && <Popover anchor={anchor} onClose={() => setAnchor(null)} width={340}>
+          <div className="row" style={{ alignItems: 'flex-start' }}><Tile src={isAudio ? undefined : thumbUrl(id)} kind={isAudio ? 'audio' : 'image'} style={{ width: 84 }} />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><h4>Prepare {isAudio ? 'sound' : 'clip'}</h4><span className="mono xs">{[!isAudio && vmp ? sizeText(a) : '', dur ? `${dur.toFixed(2)} s` : ''].filter(Boolean).join(' · ') || 'details unknown'}</span></div></div>
+          <Button size="sm" icon="trim" style={{ justifyContent: 'flex-start' }} disabled={!!busy || !dur} onClick={() => setTrim(true)}>Trim…</Button>
+          {isAudio ? <>
+            <span className="lbl">Speed (a new sound; pitch stays)</span>
+            <div className="row wrap">{[0.5, 0.75, 1.25, 1.5, 2].map((x) => <Button key={x} size="sm" disabled={!!busy} onClick={() => void run({ op: 'speed', factor: x }, `Speed ×${x}…`)}>×{x}</Button>)}</div>
+            <div className="row"><span className="xs faint">Custom ×</span>
+              <input className="inp mono" type="number" min={0.25} max={4} step={0.05} style={{ width: 76 }} aria-label="Speed" value={speed} onChange={(e) => setSpeed(e.target.value)} />
+              <Button size="sm" disabled={!!busy || !(sp >= 0.25 && sp <= 4) || sp === 1} onClick={() => void run({ op: 'speed', factor: sp }, `Speed ×${sp}…`)}>Change speed</Button></div>
+            {dur > 0 && sp >= 0.25 && sp <= 4 && sp !== 1 && <span className="xs faint mono">{'→'} {(dur / sp).toFixed(2)} s</span>}
+          </> : <>
+            <span className="lbl">Resize (a new clip; the original stays)</span>
+            <div className="row wrap">{VID_MPS.map((x) => <Button key={x} size="sm" disabled={!!busy || !(vmp > 0) || Math.abs(x - vmp) / vmp < 0.03} title={x < vmp ? `Scale down to about ${x} MP` : `Upscale to about ${x} MP`} onClick={() => void run(x < vmp ? { op: 'resize', scale: Math.sqrt(x / vmp) } : { op: 'upscale', toMp: x }, `Resizing to ${x} MP…`)}>{x} MP{x === targetMp ? ' (target)' : ''}</Button>)}</div>
+            <CustomSize ratio={vr} step={2} disabled={!!busy} go={(w, h) => void run({ op: 'resize', width: w, height: h }, `Resizing to ${w}×${h}…`)} />
+            <span className="xs faint">Plain resize (Lanczos). The sound is kept.</span>
+          </>}
+          {busy && <div className="row"><Spinner /><span className="small">{busy}</span></div>}
+          {err && <Notice tone="bad">{err}</Notice>}
+        </Popover>}
+        {trim && <TrimDialog asset={a} onCancel={() => setTrim(false)} onOk={(st, en) => { setTrim(false); void run({ op: 'trim', start: st, end: en }, 'Trimming…'); }} />}
+      </span>
+    );
+  }
   const mp = a.width && a.height ? (a.width * a.height) / 1e6 : 0;
   const small = !!targetMp && mp > 0 && mp < targetMp * 0.9;
   const editor = profiles.find((p) => p.kind === 'image' && imageSlots(p).length > 0 && p.slots.some((s) => s.role === 'prompt'));

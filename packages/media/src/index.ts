@@ -86,11 +86,18 @@ export async function makeProxy(src: string, dest: string, height = 480): Promis
 export type MediaOp =
   | { op: 'resize'; width?: number; height?: number; scale?: number }          // image or video; one of width/height keeps the ratio, scale is a factor
   | { op: 'crop'; aspect?: string; x?: number; y?: number; w?: number; h?: number }   // aspect "16:9" = centred crop, or an exact box in pixels
-  | { op: 'trim'; start: number; end: number }                                   // video, seconds
+  | { op: 'trim'; start: number; end: number }                                   // video or audio, seconds
+  | { op: 'speed'; factor: number }                                              // audio: 0.25-4 (2 = twice as fast, pitch kept)
   | { op: 'upscale'; factor?: number; toMp?: number };                            // image or video, Lanczos: by a factor (2 by default) or up to a size in megapixels (ratio kept)
 
 /** The ffmpeg video filter (and extra arguments) for an edit. Pure, so it can be tested without ffmpeg. */
-export function mediaOpArgs(o: MediaOp, kind: 'image' | 'video', src: { width?: number; height?: number }): { vf?: string; pre: string[]; post: string[] } {
+export function mediaOpArgs(o: MediaOp, kind: 'image' | 'video' | 'audio', src: { width?: number; height?: number }): { vf?: string; af?: string; pre: string[]; post: string[] } {
+  if (kind === 'audio') {
+    if (o.op === 'trim') { if (!(o.end > o.start) || o.start < 0) throw new Error('Trim needs 0 <= start < end.'); return { pre: ['-ss', String(o.start), '-to', String(o.end)], post: [] }; }
+    if (o.op === 'speed') { if (!(o.factor >= 0.25 && o.factor <= 4)) throw new Error('Speed must be between 0.25 and 4.'); return { af: atempoChain(o.factor), pre: [], post: [] }; }
+    throw new Error(`${o.op} does not work on sound.`);
+  }
+  if (o.op === 'speed') throw new Error('Speed change works on sound only.');
   const even = (n: number) => Math.max(2, Math.round(n / 2) * 2);
   switch (o.op) {
     case 'resize': {
@@ -134,12 +141,13 @@ export async function applyAlphaMask(src: string, mask: string, dest: string): P
   if (r.code !== 0) throw new Error(`Could not apply the mask: ${r.stderr.split('\n').filter(Boolean).slice(-2).join(' ')}`);
 }
 
-export async function transformMedia(src: string, dest: string, o: MediaOp, kind: 'image' | 'video', info: { width?: number; height?: number } = {}): Promise<void> {
+export async function transformMedia(src: string, dest: string, o: MediaOp, kind: 'image' | 'video' | 'audio', info: { width?: number; height?: number } = {}): Promise<void> {
   const a = mediaOpArgs(o, kind, info);
   await fs.mkdir(path.dirname(dest), { recursive: true });
   const tmp = `${dest}.${process.pid}.tmp${path.extname(dest)}`;
-  const args = ['-hide_banner', '-y', ...a.pre, '-i', src, ...(a.vf ? ['-vf', a.vf] : [])];
-  if (kind === 'video') args.push('-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart');
+  const args = ['-hide_banner', '-y', ...a.pre, '-i', src, ...(a.vf ? ['-vf', a.vf] : []), ...(a.af ? ['-af', a.af] : [])];
+  if (kind === 'audio') args.push('-vn', '-c:a', 'pcm_s16le');
+  else if (kind === 'video') args.push('-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'medium', '-crf', '17', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart');
   else args.push('-frames:v', '1');
   args.push(...a.post, tmp);
   const { code, stderr } = await run(args, 20 * 60_000);

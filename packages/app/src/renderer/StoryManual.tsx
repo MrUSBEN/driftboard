@@ -524,7 +524,7 @@ function SharedInputs({ sh, tab, env, lead }: { sh: MShot; tab: Stage; env: Env;
         const a = assets.get(i.asset); const mk = a?.kind ?? 'image'; const mw = media.get(i.id); const n = nums.get(i.id) ?? (tab === 'clip' && mw ? mw.replace(/[<>]/g, '').replace('Video ', 'V').replace('Audio ', 'A') : undefined); const use = i.use ?? 'both';
         return (
           <div key={i.id} className={'mTile' + (i.on ? '' : ' off') + (i.on && !n ? ' idle' : '')}>
-            <div className="im"><Thumb asset={a} w={92} h={52} onClick={() => void api.boardAddAssets([i.asset], 0, 0)} label="Show on the canvas" onRemove={() => void env.op('removeInput', sh.id, i.id, 'frame')} />{n && <span className="pn">{n}</span>}{mk === 'image' && <PrepInput id={i.asset} selected={env.selected} onReplace={(nw) => upd(i.id, { asset: nw })} />}</div>
+            <div className="im"><Thumb asset={a} w={92} h={52} onClick={() => void api.boardAddAssets([i.asset], 0, 0)} label="Show on the canvas" onRemove={() => void env.op('removeInput', sh.id, i.id, 'frame')} />{n && <span className="pn">{n}</span>}{a && <PrepInput id={i.asset} selected={env.selected} onReplace={(nw) => upd(i.id, { asset: nw })} />}</div>
             <div className="src" role="button" tabIndex={0} title={`${env.labelOf(i)} · role: ${i.role}. Click to change the role (place, person, prop, style, other): the prompt writer reads it.`}
               onClick={() => { if (mk === 'image') upd(i.id, { role: ROLES[(ROLES.indexOf(i.role) + 1) % ROLES.length] }); }}>{env.labelOf(i)}<span className="rl"> · {mk === 'image' ? i.role : mk === 'video' ? 'reference clip' : 'reference sound'}</span></div>
             <div className="row2">

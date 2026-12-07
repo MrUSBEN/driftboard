@@ -21,3 +21,12 @@ test('mediaOpArgs: upscale to a size in megapixels keeps the ratio and refuses p
   assert.throws(() => mediaOpArgs({ op: 'upscale', toMp: 1 }, 'image', {}), /not known/);
   assert.throws(() => mediaOpArgs({ op: 'upscale', toMp: 40 }, 'image', { width: 64, height: 64 }));
 });
+
+test('mediaOpArgs: sound can be trimmed and sped up, nothing else', () => {
+  assert.deepEqual(mediaOpArgs({ op: 'trim', start: 1, end: 3 }, 'audio', {}).pre, ['-ss', '1', '-to', '3']);
+  assert.equal(mediaOpArgs({ op: 'speed', factor: 1.5 }, 'audio', {}).af, 'atempo=1.5000');
+  assert.equal(mediaOpArgs({ op: 'speed', factor: 4 }, 'audio', {}).af, 'atempo=2.0000,atempo=2.0000');
+  assert.throws(() => mediaOpArgs({ op: 'speed', factor: 5 }, 'audio', {}));
+  assert.throws(() => mediaOpArgs({ op: 'resize', scale: 2 }, 'audio', {}));
+  assert.throws(() => mediaOpArgs({ op: 'speed', factor: 2 }, 'video', {}));
+});

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, Seg } from './ui/ui.tsx';
-import { thumbUrl, proxyUrl, getVolume, VolumeSlider, type Asset } from './shared.tsx';
+import { thumbUrl, proxyUrl, assetUrl, getVolume, VolumeSlider, type Asset } from './shared.tsx';
 import { ratioOf } from './size.tsx';
 
 import { clamp, fit, dragBox, RATIOS, type Box, type Handle } from './cropMath.ts';
@@ -69,12 +69,13 @@ export function TrimDialog({ asset, onOk, onCancel }: { asset: Asset; onOk: (sta
   const pct = (t: number) => `${(t / dur) * 100}%`;
   const fmt = (t: number) => t.toFixed(2) + 's';
   return (
-    <Dialog title="Trim video" icon="trim" width="w2" onClose={onCancel} footer={<>
+    <Dialog title={asset.kind === 'audio' ? 'Trim sound' : 'Trim video'} icon="trim" width="w2" onClose={onCancel} footer={<>
       <Button kind="quiet" onClick={() => setRange([0, dur])}>Reset</Button><span className="sp" />
       <Button onClick={onCancel}>Cancel</Button>
       <Button kind="primary" onClick={() => onOk(+range[0].toFixed(3), +range[1].toFixed(3))}>Trim</Button>
     </>}>
-        <video ref={vid} src={proxyUrl(asset.id)} style={{ width: '100%', maxHeight: 360, background: 'var(--media)' }} onClick={() => { const v = vid.current!; if (v.paused) { if (v.currentTime < range[0] || v.currentTime >= range[1] - 0.05) v.currentTime = range[0]; v.volume = getVolume(); void v.play(); } else v.pause(); }} />
+        {asset.kind === 'audio' && <img src={thumbUrl(asset.id)} alt="" draggable={false} style={{ width: '100%', maxHeight: 140, objectFit: 'contain', background: 'var(--media)' }} />}
+        <video ref={vid} src={asset.kind === 'audio' ? assetUrl(asset.id) : proxyUrl(asset.id)} style={asset.kind === 'audio' ? { width: 0, height: 0 } : { width: '100%', maxHeight: 360, background: 'var(--media)' }} onClick={() => { const v = vid.current!; if (v.paused) { if (v.currentTime < range[0] || v.currentTime >= range[1] - 0.05) v.currentTime = range[0]; v.volume = getVolume(); void v.play(); } else v.pause(); }} />
         <div className="trimBar" ref={bar} onPointerMove={move} onPointerUp={() => { drag.current = null; }} onPointerDown={down('p')}>
           <div className="trimKeep" style={{ left: pct(range[0]), width: `${((range[1] - range[0]) / dur) * 100}%` }} />
           <i className="trimPos" style={{ left: pct(pos) }} />

@@ -245,7 +245,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
         onDragStart={(e) => { dragIn.current = { slot: slot.id, i }; e.dataTransfer.effectAllowed = 'move'; }} onDragOver={(e) => { if (dragIn.current?.slot === slot.id) e.preventDefault(); }}
         onDrop={(e) => { const from = dragIn.current; dragIn.current = null; if (!from || from.slot !== slot.id || from.i === i) return; e.preventDefault(); e.stopPropagation(); const l = [...ids]; const [x] = l.splice(from.i, 1); l.splice(i, 0, x!); setDraft({ ...d, inputs: { ...d.inputs, [slot.id]: l } }); }}>
         <Tile src={a?.kind === 'audio' ? undefined : thumbUrl(id)} kind={a?.kind === 'audio' ? 'audio' : 'image'} badge={badge} onRemove={() => dropAsset(id)} removeLabel="Remove this input">
-          {a?.kind === 'image' && <PrepInput id={id} selected={selectedAssets} targetMp={targetMp} onReplace={(n) => swapAsset(id, n)} />}
+          {a && <PrepInput id={id} selected={selectedAssets} targetMp={a.kind === 'image' ? targetMp : undefined} onReplace={(n) => swapAsset(id, n)} />}
           {a?.kind !== 'image' && a?.duration_ms ? <span className="dur">{(a.duration_ms / 1000).toFixed(1)} s</span> : null}
         </Tile>
       </div>

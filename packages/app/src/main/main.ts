@@ -637,8 +637,8 @@ function register() {
   h('mediaEdit', async (assetId: string, op: MediaOp, originItemId?: string) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     const p = project; const a = p.assets.get(assetId);
-    if (!a || (a.kind !== 'image' && a.kind !== 'video')) return { ok: false, error: 'Only images and videos can be edited.' };
-    const tmp = path.join(p.dir, 'thumbs', `edit-${Date.now()}.${a.kind === 'video' ? 'mp4' : (a.ext === 'jpg' || a.ext === 'jpeg' ? 'jpg' : 'png')}`);
+    if (!a || (a.kind !== 'image' && a.kind !== 'video' && a.kind !== 'audio')) return { ok: false, error: 'Only pictures, videos and sounds can be edited.' };
+    const tmp = path.join(p.dir, 'thumbs', `edit-${Date.now()}.${a.kind === 'video' ? 'mp4' : a.kind === 'audio' ? 'wav' : (a.ext === 'jpg' || a.ext === 'jpeg' ? 'jpg' : 'png')}`);
     try {
       await transformMedia(p.assets.pathFor(a), tmp, op, a.kind, { width: a.width ?? undefined, height: a.height ?? undefined });
       const out = await p.assets.importFile(tmp, {});
