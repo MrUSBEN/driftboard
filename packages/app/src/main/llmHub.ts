@@ -26,6 +26,10 @@ export interface LlmSettings {
 }
 /** One LLM call or batch, kept for the Queue tab (memory only, newest last). */
 export interface LlmTaskRec { id: string; kind: Task; label: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; ended?: number; error?: string; model: string }
+/** Turns the API key into something safe to write to disk, and back (the app uses Windows' own protection). */
+export interface Secrets { encrypt: (text: string) => string | null; decrypt: (stored: string) => string | null }
+const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
+
 export const DEFAULT_SETTINGS: LlmSettings = {
   url: 'http://127.0.0.1:1234/v1', model: '', backend: 'auto', contextLength: 16384, maxContext: 81920,
   thinking: { director: 'medium', enhance: 'medium', chat: 'low' },
@@ -60,11 +64,30 @@ export class LlmHub {
   private busy = 0;
   private idle: NodeJS.Timeout | null = null;
 
-  constructor(private f: { settings: string; bundled: string; user: string }) {}
+  /** the API key and the one server it belongs to (it is never sent anywhere else) */
+  private key: { value: string; origin: string; stored: string | null } | null = null;
+
+  constructor(private f: { settings: string; bundled: string; user: string }, private secrets: Secrets = { encrypt: () => null, decrypt: () => null }) {}
+
+  /** whether a key is saved for the server address in use */
+  get hasKey() { return !!this.key && this.key.origin === originOf(this.s.url); }
+  /** Save (or with an empty text, forget) the API key for the server address in use. */
+  async setKey(value: string) {
+    const v = value.trim();
+    this.key = v ? { value: v, origin: originOf(this.s.url), stored: this.secrets.encrypt(v) } : null;
+    this.apply();
+    await this.save();
+  }
+  private async save() {
+    const key = this.key?.stored ? { stored: this.key.stored, origin: this.key.origin } : undefined;
+    await fs.writeFile(this.f.settings, JSON.stringify({ ...this.s, key }, null, 2)).catch(() => {});
+  }
 
   async init() {
     try {
-      const c = JSON.parse(await fs.readFile(this.f.settings, 'utf8')) as Partial<LlmSettings>;
+      const { key, ...c } = JSON.parse(await fs.readFile(this.f.settings, 'utf8')) as Partial<LlmSettings> & { key?: { stored: string; origin: string } };
+      const value = key ? this.secrets.decrypt(key.stored) : null;
+      if (key && value) this.key = { value, origin: key.origin, stored: key.stored };
       this.s = { ...DEFAULT_SETTINGS, ...c, thinking: { ...DEFAULT_SETTINGS.thinking, ...(c.thinking ?? {}) } };
     } catch { /* defaults */ }
     if (process.env.LLM_URL) this.s.url = process.env.LLM_URL;
@@ -76,13 +99,14 @@ export class LlmHub {
     this.client.baseUrl = this.s.url.replace(/\/+$/, '');
     this.client.model = this.s.model;
     this.client.backend = this.s.backend;
+    this.client.apiKey = this.hasKey ? this.key!.value : undefined;
     this.client.contextLength = this.s.contextLength;
     this.client.maxContextLength = Math.max(this.s.maxContext, this.s.contextLength);
   }
   async set(patch: Partial<LlmSettings>) {
     this.s = { ...this.s, ...patch, thinking: { ...this.s.thinking, ...(patch.thinking ?? {}) } };
     this.apply();
-    await fs.writeFile(this.f.settings, JSON.stringify(this.s, null, 2)).catch(() => {});
+    await this.save();
   }
 
   /* ----------------------------------------------------------- guides */
@@ -113,7 +137,7 @@ export class LlmHub {
     try {
       if (!this.s.model) {
         const m = (await this.client.models()).find((x) => !x.embedding);
-        if (!m) throw new Error('The LLM server has no models. Start LM Studio and download or load one.');
+        if (!m) throw new Error('The LLM server has no models. Download one in your LLM server.');
         this.s.model = m.id; this.apply();
       }
       this.client.contextLength = this.s.contextLength;   // back to the default after a fail-safe growth
@@ -147,6 +171,8 @@ export class LlmHub {
   async beforeJob() {
     while (this.busy > 0) await sleep(400);
     if (this.idle) { clearTimeout(this.idle); this.idle = null; }
-    if (this.s.unloadBeforeJob && (await this.client.models().catch(() => [])).some((m) => m.loaded)) await this.client.unloadAll();
+    if (this.s.unloadBeforeJob && (await this.client.models().catch(() => [])).some((m) => m.loaded) && !(await this.client.unloadAll())) {
+      this.onLog('warn', `The LLM model could not be unloaded before the job. ${(await this.client.keyProblem().catch(() => null)) ?? ''}`.trim());
+    }
   }
 }

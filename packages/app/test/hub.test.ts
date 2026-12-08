@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import * as os from 'node:os';
+import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { LlmHub } from '../src/main/llmHub.ts';
@@ -85,4 +86,22 @@ test('guide edits override the built-in one and can be reset', async () => {
   await hub.saveGuide('assistant', 'my version'); assert.equal(hub.guide('assistant')!.body, 'my version'); assert.equal(hub.guide('assistant')!.custom, true);
   await hub.resetGuide('assistant'); assert.equal(hub.guide('assistant')!.body, 'built-in');
   await assert.rejects(hub.saveGuide('../evil', 'x'), /Bad guide id`?/); srv.close();
+});
+
+test('API key: written encrypted, back after a restart, and only used for the address it was saved for', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'key-'));
+  const f = { settings: path.join(dir, 'llm.json'), bundled: dir, user: path.join(dir, 'u') };
+  const secrets = { encrypt: (t: string) => Buffer.from(t).reverse().toString('base64'), decrypt: (s: string) => Buffer.from(s, 'base64').reverse().toString() };
+  const a = new LlmHub(f, secrets); await a.init();
+  await a.set({ url: 'http://127.0.0.1:8888/v1' }); await a.setKey(' sk-test-123 ');
+  assert.equal(a.client.apiKey, 'sk-test-123');
+  assert.ok(!(await fs.readFile(f.settings, 'utf8')).includes('sk-test-123'));
+  const b = new LlmHub(f, secrets); await b.init();
+  assert.equal(b.client.apiKey, 'sk-test-123');
+  await b.set({ url: 'http://127.0.0.1:1234/v1' });
+  assert.deepEqual([b.client.apiKey, b.hasKey], [undefined, false]);
+  await b.set({ url: 'http://127.0.0.1:8888/v1' });
+  assert.equal(b.hasKey, true);
+  await b.setKey('');
+  assert.deepEqual([b.client.apiKey, b.hasKey], [undefined, false]);
 });

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, shell, type MenuItemConstructorOptions } from 'electron';
+import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { Project, projectFile } from '@driftboard/core';
@@ -70,7 +70,10 @@ const keepKnown = (profileId: string, values: Record<string, unknown>) => {
   return Object.fromEntries(Object.entries(values).filter(([k]) => known.has(k) || k.startsWith('__')));
 };
 if (app.isPackaged && !process.env.DRIFTBOARD_FFMPEG) process.env.DRIFTBOARD_FFMPEG = path.join(process.resourcesPath, 'ffmpeg.exe');   // ffmpeg ships next to the app, not inside app.asar
-const hub = new LlmHub({ settings: path.join(app.getPath('userData'), 'llm.json'), bundled: app.isPackaged ? path.join(process.resourcesPath, 'guides') : path.resolve(__dirname, '../../../guides'), user: path.join(app.getPath('userData'), 'guides') });
+const hub = new LlmHub({ settings: path.join(app.getPath('userData'), 'llm.json'), bundled: app.isPackaged ? path.join(process.resourcesPath, 'guides') : path.resolve(__dirname, '../../../guides'), user: path.join(app.getPath('userData'), 'guides') }, {
+  encrypt: (t) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(t).toString('base64') : null),
+  decrypt: (s) => { try { return safeStorage.decryptString(Buffer.from(s, 'base64')); } catch { return null; } },
+});
 let director: DirectorService | null = null;
 
 /** What the director needs to know about each video profile: allowed lengths, reference count, prompt guide. */

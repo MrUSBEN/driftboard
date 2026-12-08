@@ -17,7 +17,7 @@ export type { DirectorState, DirectorProgress, DirectorStep };
 export interface DirectorRunCard { id: string; name: string; ts: number; summary: string }
 export type { LlmSettings, ChatMsg, Proposal, Frame, Storyboard };
 type Batch<T> = Promise<{ ok: true; value: T } | { ok: false; error: string }>;
-export interface LlmStatus { ok: boolean; /** what the server can do: LM Studio and Ollama load/unload, others only chat */ caps?: import('@driftboard/adapter-llm').BackendCaps; url: string; model: string; models: { id: string; loaded: boolean; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[] }[]; error?: string }
+export interface LlmStatus { ok: boolean; /** what the server can do: LM Studio, Ollama and Unsloth load/unload, others only chat */ caps?: import('@driftboard/adapter-llm').BackendCaps; url: string; model: string; models: { id: string; loaded: boolean; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[] }[]; error?: string; /** why load/unload will not work right now (Unsloth without a usable API key) */ keyProblem?: string }
 export interface GuideInfo { id: string; title: string; custom: boolean; body: string; durationLine?: string }
 /** One clip of the continuity popup. `now` / `was`: measured now, and before any fix (against the same neighbours). */
 export interface DriftNums { brightnessPct: number; saturationPct: number; contrastPct?: number; cast?: number; startShiftPct?: number; audioJumpDb?: number; seamBrightness?: number; seamColor?: number; seamSharpness?: number }
@@ -53,7 +53,9 @@ export interface AppApi {
   boardImportPaths(paths: string[], x: number, y: number): Promise<void>;
   pathFor(file: File): string;
   llmStatus(): Promise<LlmStatus>;
-  llmSettings(): Promise<LlmSettings>;
+  llmSettings(): Promise<LlmSettings & { hasKey: boolean }>;
+  /** Save the API key for the current server address; empty text removes it. The key is never sent back. */
+  llmSetKey(key: string): Promise<void>;
   llmSet(patch: Partial<Omit<LlmSettings, 'thinking'>> & { thinking?: Partial<LlmSettings['thinking']> }): Promise<void>;
   guides(): Promise<GuideInfo[]>;
   guideSave(id: string, body: string): Promise<void>;

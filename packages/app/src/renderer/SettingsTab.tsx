@@ -12,12 +12,12 @@ import type { GuideInfo, LlmSettings, LlmStatus } from '../main/api.ts';
 
 const LEVELS = ['off', 'low', 'medium', 'high'] as const;
 /** Usual local addresses; one click fills the address in. */
-const SERVERS = [{ name: 'LM Studio', url: 'http://127.0.0.1:1234/v1' }, { name: 'Ollama', url: 'http://127.0.0.1:11434/v1' }, { name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1' }, { name: 'KoboldCpp', url: 'http://127.0.0.1:5001/v1' }];
-const KIND_NAME = { lmstudio: 'LM Studio', ollama: 'Ollama', openai: 'an OpenAI-compatible server' } as const;
+const SERVERS = [{ name: 'LM Studio', url: 'http://127.0.0.1:1234/v1' }, { name: 'Unsloth', url: 'http://127.0.0.1:8888/v1' }, { name: 'Ollama', url: 'http://127.0.0.1:11434/v1' }, { name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1' }, { name: 'KoboldCpp', url: 'http://127.0.0.1:5001/v1' }];
+const KIND_NAME = { lmstudio: 'LM Studio', ollama: 'Ollama', unsloth: 'Unsloth', openai: 'an OpenAI-compatible server' } as const;
 const CTX = [8192, 16384, 32768, 65536];
 
 function LlmPane({ notify }: { notify: (m: string) => void }) {
-  const [s, setS] = useState<LlmSettings | null>(null);
+  const [s, setS] = useState<(LlmSettings & { hasKey: boolean }) | null>(null);
   const [st, setSt] = useState<LlmStatus | null>(null);
 
   const refresh = useCallback(async () => { setSt(await api.llmStatus()); }, []);
@@ -38,18 +38,26 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
       <div className="card">
         <div className="row"><span className={'dot' + (st?.ok ? ' ok' : '')} /><span className="note">{st?.ok ? 'Server connected' : (st?.error ?? 'Server not reachable')}</span><span className="sp" />
           <IconButton size="sm" kind="secondary" icon="regen" label="Check again" onClick={refresh} />
-          <Button size="sm" icon="chip" title="Unload every loaded model to free GPU memory" onClick={async () => { const n = await api.llmUnload(); notify(`Unloaded ${n} model${n === 1 ? '' : 's'}`); void refresh(); }}>Free GPU</Button></div>
+          <Button size="sm" icon="chip" title="Unload every loaded model to free GPU memory" onClick={async () => { const n = await api.llmUnload(); notify(!n && st?.keyProblem ? st.keyProblem : `Unloaded ${n} model${n === 1 ? '' : 's'}`); void refresh(); }}>Free GPU</Button></div>
         <label>Server</label>
         <div className="row">
           <select value={s.backend} onChange={(e) => set({ backend: e.target.value as LlmSettings['backend'] }).then(refresh)} title="Auto asks the server what it is">
-            <option value="auto">Auto-detect</option><option value="lmstudio">LM Studio</option><option value="ollama">Ollama</option><option value="openai">Other OpenAI-compatible (llama.cpp, KoboldCpp, Jan…)</option>
+            <option value="auto">Auto-detect</option><option value="lmstudio">LM Studio</option><option value="unsloth">Unsloth</option><option value="ollama">Ollama</option><option value="openai">Other OpenAI-compatible (llama.cpp, KoboldCpp, Jan…)</option>
           </select>
           {SERVERS.map((x) => <button key={x.url} className="ghost" style={{ whiteSpace: 'nowrap' }} title={`Use ${x.url}`} onClick={() => set({ url: x.url }).then(refresh)}>{x.name}</button>)}
         </div>
         <label>Server address (OpenAI-compatible, ends in /v1)</label>
         <input type="text" defaultValue={s.url} key={s.url} onBlur={(e) => e.target.value !== s.url && set({ url: e.target.value }).then(refresh)} />
-        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}. {st.caps.loadUnload ? 'The app loads the model with the context below and frees the GPU before ComfyUI runs.' : ''}</div>}
+        <label>API key <span className="note">(only if the server asks for one{s.hasKey ? '; a key is saved for this address' : ''})</span></label>
+        <div className="row">
+          <input type="password" style={{ flex: 1 }} key={`${s.url}|${s.hasKey}`} placeholder={s.hasKey ? 'Saved. Paste a new key to replace it' : 'Paste the key'} autoComplete="off"
+            onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+            onBlur={async (e) => { const v = e.target.value.trim(); if (!v) return; e.target.value = ''; await api.llmSetKey(v); await load(); }} />
+          {s.hasKey && <Button size="sm" onClick={async () => { await api.llmSetKey(''); await load(); }}>Remove key</Button>}
+        </div>
+        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}. {st.caps.loadUnload && !st.keyProblem ? 'The app loads the model with the context below and frees the GPU before ComfyUI runs.' : ''}</div>}
         {st?.ok && st.caps && !st.caps.loadUnload && <div className="warn">This server cannot load or unload models on request, so the app cannot free the GPU before a generation. Unload the model yourself (or give ComfyUI and the LLM enough memory together), and set its context size in the server itself.</div>}
+        {st?.ok && st.keyProblem && <div className="warn">{st.keyProblem} Until then the app cannot free the GPU before a generation.</div>}
         <label>Model</label>
         <select value={s.model} onChange={(e) => set({ model: e.target.value }).then(refresh)}>
           <option value="">(first available)</option>

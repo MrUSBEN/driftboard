@@ -47,7 +47,7 @@ Driftboard is a free, open-source desktop app for making films of about one to f
 It does not generate anything itself and has no built-in models. It drives two programs you run yourself:
 
 - **[ComfyUI](https://github.com/comfyanonymous/ComfyUI)** runs the image and video workflows.
-- **A local LLM server** ([LM Studio](https://lmstudio.ai), [Ollama](https://ollama.com), or any OpenAI-compatible server) writes and checks prompts, reads pictures, and helps with the story.
+- **A local LLM server** ([LM Studio](https://lmstudio.ai), [Unsloth](https://unsloth.ai), [Ollama](https://ollama.com), or any OpenAI-compatible server) writes and checks prompts, reads pictures, and helps with the story.
 
 Models are described by small **profiles** (a ComfyUI workflow plus a manifest), so the app itself has no model knowledge and new models can be added without changing the code.
 
@@ -99,7 +99,7 @@ Models are described by small **profiles** (a ComfyUI workflow plus a manifest),
 | **Windows** | Windows 11, 64-bit | Windows 10 64-bit should work. |
 | **Graphics card** | NVIDIA RTX 4070, 12 GB | Video models need a lot of video memory; less than 12 GB is untested. |
 | **ComfyUI** | 0.45.0 | A plain install is enough: the bundled workflows use only ComfyUI's own nodes. |
-| **LLM server** | LM Studio with Gemma 4 12B | Ollama and other OpenAI-compatible servers also work. A model that can read pictures is recommended. |
+| **LLM server** | Unsloth with Qwen4 35B A3B, LM Studio with Gemma 4 12B | Ollama and other OpenAI-compatible servers also work. A model that can read pictures is recommended. |
 
 **Model files** for the bundled profiles. Put them in ComfyUI's usual model folders; Settings → ComfyUI shows what is missing. You can switch any profile to other files (a fine-tune, for example).
 
@@ -121,7 +121,7 @@ The exe is not code-signed yet, so Windows SmartScreen may warn the first time: 
 
 ## First start
 
-1. Start **ComfyUI** (default address `http://127.0.0.1:8188`) and your **LLM server** (LM Studio: `http://127.0.0.1:1234/v1`, Ollama: `http://127.0.0.1:11434/v1`).
+1. Start **ComfyUI** (default address `http://127.0.0.1:8188`) and your **LLM server** (LM Studio: `http://127.0.0.1:1234/v1`, Unsloth: `http://127.0.0.1:8888/v1`, Ollama: `http://127.0.0.1:11434/v1`).
 2. Start Driftboard and create a project in an empty folder (**📁 Projects → New project…**). A project is a normal folder: pictures, clips, exports and backups all live in it.
 3. Open **⚙ Settings → ComfyUI**: every profile should say *ready*. If something is missing it names the node or model file.
 4. Open **⚙ Settings → LLM and guides**: pick the server and the model. The app loads the model when it needs it and frees the graphics card before ComfyUI generates.
@@ -160,7 +160,10 @@ Everything can be undone (Ctrl+Z works on the area under the mouse pointer; the 
 
 - **Guides** (*Settings → Guides*): every LLM task follows a plain text guide (one per model, plus the Director, Assistant and storyboard steps). Edit one and your version is used from then on; *Reset to built-in* brings the original back. Your edits stay in your user folder.
 - **Profiles** (*Settings → ComfyUI*): choose the model files of each profile, set defaults (steps, CFG, speed-ups) for every generation, switch profiles off, or reset them to stock. To add a model, use *Add a ComfyUI workflow…* on the same page: any workflow of yours becomes a form you set up by ticking fields. (By hand: a folder with a `manifest.json` and a `workflow.json` in the user profiles folder; the same id replaces a built-in one.)
-- **LLM servers**: LM Studio and Ollama are detected automatically and get full control (load with the right context size, unload to free the graphics card). Other OpenAI-compatible servers (llama.cpp server, KoboldCpp, Jan, text-generation-webui, vLLM...) work for chat; unload their model yourself before generating if memory is tight.
+- **LLM servers**: LM Studio, Unsloth and Ollama are detected automatically and get full control (load with the right context size, unload to free the graphics card). Other OpenAI-compatible servers (llama.cpp server, KoboldCpp, Jan, text-generation-webui, vLLM...) work for chat; unload their model yourself before generating if memory is tight.
+- **Using Unsloth**: it lets other programs chat without a key, but loading and unloading models need one of two things:
+  - **An API key** (the narrower choice): create one in Unsloth and paste it into *Settings → LLM*. Driftboard stores it encrypted by Windows and sends it only to the address you saved it for.
+  - **No key**: in Unsloth's *Keyless API access*, switch on *Chat and inference* and *Everything else*. Any program on your computer can then control Unsloth, including its files and settings. Leave *Allow tools* off; Driftboard does not need it.
 
 ## Privacy
 
@@ -184,7 +187,7 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 | `packages/core` | projects, database, assets, jobs, story, film blocks |
 | `packages/profiles` | profile manifests and how values go into a workflow |
 | `packages/adapter-comfy` | ComfyUI client and job queue |
-| `packages/adapter-llm` | LLM client (LM Studio, Ollama, OpenAI-compatible) and guides |
+| `packages/adapter-llm` | LLM client (LM Studio, Unsloth, Ollama, OpenAI-compatible) and guides |
 | `packages/media` | ffmpeg operations and continuity analysis |
 | `packages/editor` | timeline editor (adapted from LTX-Desktop) |
 | `packages/director` | script → bible → scenes → shots → prompts |
@@ -196,12 +199,21 @@ Tests: `npm test` inside any package (`packages/core`, `profiles`, `adapter-comf
 - **A profile says "missing parts".** Settings → ComfyUI names the node or model file. Put the file in ComfyUI's model folder and press *Check again*, or pick another file in the profile's settings.
 - **The image edit gives noise.** Use at least about 0.5 megapixels; smaller sizes are below what the model can do.
 - **The LLM answers nothing or is very slow.** Turn thinking off for that task in Settings → LLM, or give the model more context there.
+- **Unsloth: "needs an API key".** Add a key or allow keyless access (see *Using Unsloth* above).
 - **Out of graphics memory.** Keep *Unload before each ComfyUI job* on (Settings → LLM), and with servers that cannot unload (see above) close the model yourself.
 - **Logs.** *Activity → Log* shows everything the app did; *Show file* opens the folder of the log file.
 
 ## Changelog
 
 <details open>
+<summary><b>0.3.4</b> (8 Dec 2026): Unsloth support</summary>
+
+- **Unsloth** is detected and controlled like LM Studio: models are listed, loaded with your context length, and unloaded to free the graphics card before ComfyUI generates. Pictures, thinking levels and growing the context for long prompts work too.
+- **API key field** in Settings → LLM, for servers that ask for one. The key is stored encrypted and only sent to the address it was saved for.
+
+</details>
+
+<details>
 <summary><b>0.3.3</b> (7 Dec 2026): Upscale for video</summary>
 
 - **Upscale…** for clips with three methods (RTX Video Super Resolution, SeedVR2, ESRGAN models) and the same size choices as Prepare. Each method is a bundled tool profile (`upscale-rtx`, `upscale-seedvr2`, `upscale-esrgan`) that stays out of the model pickers but shows in Settings › ComfyUI.
@@ -291,7 +303,7 @@ Driftboard builds on the work of many others:
 
 - **[LTX-Desktop](https://github.com/Lightricks/LTX-Desktop)** by Lightricks: the timeline editor core (Apache-2.0, see `packages/editor/NOTICE.md`).
 - **[ComfyUI](https://github.com/comfyanonymous/ComfyUI)**, which runs every workflow, and the **MiniMax H3** and **MOSS** model teams.
-- **[LM Studio](https://lmstudio.ai)** and **[Ollama](https://ollama.com)** for local LLMs.
+- **[LM Studio](https://lmstudio.ai)**, **[Unsloth](https://unsloth.ai)** and **[Ollama](https://ollama.com)** for local LLMs.
 - **[FFmpeg](https://ffmpeg.org)** (GPL build by [gyan.dev](https://www.gyan.dev/ffmpeg/builds/), via [ffmpeg-static](https://github.com/eugeneware/ffmpeg-static)).
 - **[Electron](https://www.electronjs.org)**, **[React](https://react.dev)**, **[React Flow](https://reactflow.dev)**, **[Vite](https://vite.dev)**, **[esbuild](https://esbuild.github.io)**, **[Zod](https://zod.dev)**, **[Zustand](https://github.com/pmndrs/zustand)**, **[Lucide](https://lucide.dev)**.
 - Ideas re-implemented from **IV Studio** and **OpenField** (MIT) for robust LLM answers.

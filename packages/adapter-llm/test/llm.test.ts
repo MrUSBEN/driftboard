@@ -248,3 +248,59 @@ test('the backend can be set by hand instead of detected', async () => {
   const c = new LlmClient({ baseUrl: 'http://127.0.0.1:9/v1', backend: 'ollama' });
   assert.equal(await c.kind(), 'ollama');
 });
+
+/** A small Unsloth: keyless listing and chat, a key for load/unload/status, load failures reported inside a 200. */
+function fakeUnsloth(o: { failLoad?: boolean } = {}) {
+  const calls: { url: string; body: any; auth?: string }[] = [];
+  let loaded: { id: string; ctx: number } | null = null;
+  const f: typeof fetch = async (u, init) => {
+    const url = String(u).replace('http://u', ''), i = init as RequestInit;
+    const body = i.body ? JSON.parse(String(i.body)) : {}, auth = (i.headers as Record<string, string>).authorization;
+    calls.push({ url, body, auth });
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
+    if (url === '/api/health') return json({ service: 'Unsloth UI Backend' });
+    if (url === '/v1/models') {
+      const row = (id: string) => ({ id, quant: 'Q4', loaded: !!loaded, ...(loaded ? { context_length: loaded.ctx, max_context_length: 40000 } : {}) });
+      return json({ data: [row('org/m-GGUF'), row('org/m-GGUF:Q4'), { id: 'org/voice', task: 'text-to-speech', loaded: false }] });
+    }
+    if (url === '/v1/chat/completions') return json({ choices: [{ message: { content: 'ok' } }] });
+    if (['/v1/load', '/v1/unload', '/v1/status'].includes(url)) {
+      if (auth !== 'Bearer k') return json({ error: { message: 'Not authenticated' } }, 401);
+      if (url === '/v1/status') return json({});
+      if (url === '/v1/unload') { loaded = null; return json({ status: 'unloaded', model: body.model_path }); }
+      if (o.failLoad) return new Response('    {"error":{"message":"out of memory"},"status":500}');
+      loaded = { id: body.model_path, ctx: body.max_seq_length };
+      return new Response('   {"status":"loaded"}');
+    }
+    return new Response('<html>', { status: 200 });   // its web page answers every other path
+  };
+  return { f, calls, loaded: () => loaded };
+}
+
+test('Unsloth is detected; loads with context and quant, chats, unloads once, all with the key', async () => {
+  const u = fakeUnsloth();
+  const c = new LlmClient({ baseUrl: 'http://u/v1', model: 'org/m-GGUF', apiKey: 'k', fetch: u.f });
+  assert.equal(await c.kind(), 'unsloth');
+  assert.equal(await c.keyProblem(), null);
+  assert.deepEqual((await c.models()).map((m) => m.embedding), [false, false, true]);
+  await c.ensureLoaded();
+  assert.deepEqual(u.calls.find((x) => x.url === '/v1/load')!.body, { model_path: 'org/m-GGUF', gguf_variant: 'Q4', max_seq_length: 16384, use_saved_settings: true });
+  const n = u.calls.length; await c.ensureLoaded();
+  assert.ok(!u.calls.slice(n).some((x) => /load/.test(x.url)));   // already loaded: left alone
+  await c.chat({ system: 's', user: 'u', thinking: 'off' });
+  const chat = u.calls.at(-1)!;
+  assert.deepEqual([chat.body.reasoning_effort, chat.body.enable_thinking, chat.auth], ['none', false, 'Bearer k']);
+  assert.equal(await c.unloadAll(), 1);   // the "repo" and "repo:quant" rows are one model
+  assert.deepEqual(u.calls.filter((x) => x.url === '/v1/unload').map((x) => x.body.model_path), ['org/m-GGUF']);
+});
+
+test('Unsloth: a picked quant is split off the name; late load failures and a missing key are reported', async () => {
+  const u = fakeUnsloth();
+  await new LlmClient({ baseUrl: 'http://u/v1', model: 'org/m-GGUF:Q4', apiKey: 'k', fetch: u.f }).ensureLoaded();
+  assert.equal(u.calls.find((x) => x.url === '/v1/load')!.body.model_path, 'org/m-GGUF');
+  const bad = fakeUnsloth({ failLoad: true });
+  await assert.rejects(new LlmClient({ baseUrl: 'http://u/v1', model: 'org/m-GGUF', apiKey: 'k', fetch: bad.f }).ensureLoaded(), /out of memory/);
+  const none = new LlmClient({ baseUrl: 'http://u/v1', model: 'org/m-GGUF', fetch: fakeUnsloth().f });
+  assert.match((await none.keyProblem())!, /needs an API key/);
+  await assert.rejects(none.ensureLoaded(), /needs an API key/);
+});

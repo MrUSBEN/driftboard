@@ -14,11 +14,11 @@ export class LlmError extends Error {
 }
 
 /**
- * Which kind of local server answers. LM Studio and Ollama can list, load (with a context size) and unload models,
+ * Which kind of local server answers. LM Studio, Unsloth and Ollama can list, load (with a context size) and unload models,
  * so the app can free the GPU before ComfyUI runs. Any other OpenAI-compatible server (llama.cpp server, KoboldCpp,
  * text-generation-webui, Jan, vLLM, LocalAI...) can chat, usually list, but not load or unload.
  */
-export type Backend = 'lmstudio' | 'ollama' | 'openai';
+export type Backend = 'lmstudio' | 'ollama' | 'unsloth' | 'openai';
 export interface BackendCaps { kind: Backend; listModels: boolean; loadUnload: boolean; setContext: boolean }
 export const capsOf = (kind: Backend): BackendCaps => ({ kind, listModels: true, loadUnload: kind !== 'openai', setContext: kind !== 'openai' });
 
@@ -45,6 +45,10 @@ export interface ChatRequest {
   temperature?: number; maxTokens?: number; timeoutMs?: number; signal?: AbortSignal;
 }
 
+/** Unsloth can list and chat without a key (if its owner allows that), but loading and unloading always need one. */
+export const UNSLOTH_KEY_NEEDED = 'Unsloth needs an API key to load and unload models. Create one in Unsloth and paste it in Settings, LLM, or allow keyless access to everything in Unsloth.';
+const UNSLOTH_KEY_BAD = 'Unsloth refused the API key. Create a new one in Unsloth and paste it in Settings, LLM.';
+
 /** OpenAI-compatible chat plus the LM Studio calls Driftboard needs (list, unload). No model knowledge. */
 export class LlmClient {
   baseUrl: string; model: string; reasoningEffort: string | null;
@@ -56,7 +60,7 @@ export class LlmClient {
   reasoningOptions?: string[];
   /** Applied to every request that has no signal of its own (lets a caller cancel a whole pipeline run). */
   signal?: AbortSignal;
-  private apiKey?: string;
+  apiKey?: string;
   private f: typeof fetch;
   private format = new Map<string, Format>();   // what each server/model accepted last time
   /** 'auto' detects the server once per address */
@@ -74,7 +78,7 @@ export class LlmClient {
     this.backend = o.backend ?? 'auto';
   }
 
-  /** What kind of server this is: the setting, or found out by asking (LM Studio's /api/v1/models, Ollama's /api/version). */
+  /** What kind of server this is: the setting, or found out by asking (LM Studio's /api/v1/models, Ollama's /api/version, Unsloth's /api/health). */
   async kind(): Promise<Backend> {
     if (this.backend !== 'auto') return this.backend;
     const hit = this.detected.get(this.baseUrl); if (hit) return hit;
@@ -84,6 +88,10 @@ export class LlmClient {
     else {
       const ol = await this.req(`${this.root()}/api/version`, { timeoutMs: 3000 }).catch(() => null);
       if (ol?.ok && typeof ((await ol.json().catch(() => ({}))) as { version?: unknown }).version === 'string') k = 'ollama';
+      else {
+        const us = await this.req(`${this.root()}/api/health`, { timeoutMs: 3000 }).catch(() => null);
+        if (us?.ok && /unsloth/i.test(((await us.json().catch(() => ({}))) as { service?: string }).service ?? '')) k = 'unsloth';
+      }
     }
     // only remember an answer from a server that is up (else the next try may find it)
     if (k !== 'openai' || (await this.req(`${this.baseUrl}/models`, { timeoutMs: 3000 }).catch(() => null))?.ok) this.detected.set(this.baseUrl, k);
@@ -103,8 +111,30 @@ export class LlmClient {
     }
   }
 
-  /** Models the server offers. For LM Studio this also says which are loaded. */
-  async models(): Promise<{ id: string; loaded: boolean; instances: string[]; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[] }[]> {
+  /** Why load and unload will not work on this server right now, or null when they will (only Unsloth asks for a key). */
+  async keyProblem(): Promise<string | null> {
+    if (await this.kind() !== 'unsloth') return null;
+    const r = await this.req(`${this.root()}/v1/status`, { timeoutMs: 5000 }).catch(() => null);
+    if (r?.status === 401 || r?.status === 403) return this.apiKey ? UNSLOTH_KEY_BAD : UNSLOTH_KEY_NEEDED;
+    return null;
+  }
+
+  /**
+   * Unsloth's load and unload. A slow call answers 200 at once, pads the body with spaces and puts a late failure
+   * inside it, so the body decides, not only the status.
+   */
+  private async unslothCall(what: 'load' | 'unload', body: object): Promise<{ ok: boolean; error: string }> {
+    const r = await this.req(`${this.root()}/v1/${what}`, { method: 'POST', body: JSON.stringify(body), timeoutMs: what === 'load' ? 900_000 : 200_000, signal: what === 'load' ? this.signal : undefined });
+    if (r.status === 401 || r.status === 403) return { ok: false, error: this.apiKey ? UNSLOTH_KEY_BAD : UNSLOTH_KEY_NEEDED };
+    const text = (await r.text().catch(() => '')).trim();
+    let j: { status?: unknown; error?: unknown; detail?: unknown } = {};
+    try { j = JSON.parse(text); } catch { /* not JSON */ }
+    const failed = !r.ok || j.error !== undefined || j.detail !== undefined || (typeof j.status === 'number' && j.status >= 400);
+    return { ok: !failed, error: failed ? `${r.status}: ${text.slice(0, 250)}` : '' };
+  }
+
+  /** Models the server offers. For LM Studio, Ollama and Unsloth this also says which are loaded. */
+  async models(): Promise<{ id: string; loaded: boolean; instances: string[]; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[]; quant?: string }[]> {
     const kind = await this.kind();
     if (kind === 'ollama') {
       const t = await this.req(`${this.root()}/api/tags`, { timeoutMs: 5000 });
@@ -116,6 +146,17 @@ export class LlmClient {
         const fam = [m.details?.family ?? '', ...(m.details?.families ?? [])].join(' ');
         return { id: m.name, loaded: !!run, instances: run ? [m.name] : [], embedding: /embed|bert/i.test(m.name + ' ' + fam), context: run?.context_length };
       });
+    }
+    if (kind === 'unsloth') {
+      const r = await this.req(`${this.baseUrl}/models`, { timeoutMs: 15_000 });
+      if (r.status === 401 || r.status === 403) throw new LlmError(this.apiKey ? UNSLOTH_KEY_BAD : 'Unsloth asks for an API key. Create one in Unsloth and paste it in Settings, LLM.');
+      if (!r.ok) throw new LlmError(`The LLM server answered ${r.status} on /models`);
+      const data = ((await r.json().catch(() => ({}))) as { data?: { id: string; loaded?: boolean; task?: string; quant?: string; context_length?: number; max_context_length?: number; native_context_length?: number }[] }).data ?? [];
+      // rows with a task are speech and sound models, not ones that can write
+      return data.map((m) => ({
+        id: m.id, loaded: !!m.loaded, instances: m.loaded ? [data.find((b) => b.loaded && m.id.startsWith(`${b.id}:`))?.id ?? m.id] : [], embedding: !!m.task || /embed/i.test(m.id),
+        context: m.context_length, maxContext: m.max_context_length ?? m.native_context_length, quant: m.quant,
+      }));
     }
     const lms = kind === 'lmstudio' ? await this.req(`${this.root()}/api/v1/models`, { timeoutMs: 5000 }).catch(() => null) : null;
     if (lms?.ok) {
@@ -132,13 +173,21 @@ export class LlmClient {
     return (j.data ?? []).map((m) => ({ id: m.id, loaded: false, instances: [], embedding: /embed/i.test(m.id) }));
   }
 
-  /** Free the memory: unload every loaded model (LM Studio). Returns how many were unloaded. */
+  /** Free the memory: unload every loaded model. Returns how many were unloaded. */
   async unloadAll(keep?: string): Promise<number> {
     const kind = await this.kind().catch(() => 'openai' as Backend);
     if (kind === 'openai') return 0;   // this kind of server cannot unload on request
     let n = 0;
-    for (const m of await this.models().catch(() => [])) for (const id of m.instances) {
-      if (keep && m.id === keep) continue;
+    const all = await this.models().catch(() => []);
+    const kept = new Set(all.find((x) => x.id === keep)?.instances ?? []);
+    const done = new Set<string>();
+    for (const m of all) for (const id of m.instances) {
+      if ((keep && m.id === keep) || kept.has(id) || done.has(id)) continue;
+      done.add(id);
+      if (kind === 'unsloth') {
+        if ((await this.unslothCall('unload', { model_path: id }).catch(() => null))?.ok) n++;
+        continue;
+      }
       const r = kind === 'ollama'
         ? await this.req(`${this.root()}/api/generate`, { method: 'POST', body: JSON.stringify({ model: m.id, keep_alive: 0 }), timeoutMs: 30_000 }).catch(() => null)
         : await this.req(`${this.root()}/api/v1/models/unload`, { method: 'POST', body: JSON.stringify({ instance_id: id }), timeoutMs: 30_000 }).catch(() => null);
@@ -148,7 +197,7 @@ export class LlmClient {
   }
 
   /**
-   * Make sure the chosen model is loaded with the wanted context length (LM Studio). Loads it if it is not,
+   * Make sure the chosen model is loaded with the wanted context length. Loads it if it is not,
    * reloads it if the context differs. Does nothing on servers without the load call (they load on demand).
    */
   async ensureLoaded(force = false): Promise<void> {
@@ -163,13 +212,28 @@ export class LlmClient {
     // Already loaded (by us or by hand): use it as is when its context is big enough (a call needs only 2-4k).
     // Free any OTHER loaded model: two models at once is what runs the GPU out of memory.
     if (m.loaded && (m.context === undefined || m.context >= Math.min(this.contextLength, 8192))) {
-      if (all.some((x) => x.id !== m.id && x.loaded)) await this.unloadAll(m.id);
+      if (all.some((x) => x.id !== m.id && x.loaded && x.instances.some((i) => !m.instances.includes(i)))) await this.unloadAll(m.id);
       return;
     }
     await this.unloadAll();
     if (await this.kind() === 'ollama') {
       const r = await this.req(`${this.root()}/api/generate`, { method: 'POST', body: JSON.stringify({ model: this.model, keep_alive: '30m', options: { num_ctx: this.contextLength } }), timeoutMs: 300_000 }).catch(() => null);
       if (r && !r.ok) throw new LlmError(`Could not load ${this.model}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+      return;
+    }
+    if (await this.kind() === 'unsloth') {
+      // "repo:QUANT" is Unsloth's listing of one downloaded quant of a repo
+      const pin = /^([^:]+\/[^:\\/]+):([^:\\/]+)$/.exec(this.model);
+      const body = {
+        model_path: pin ? pin[1] : this.model, gguf_variant: pin ? pin[2] : m.quant,
+        max_seq_length: Math.min(this.contextLength, m.maxContext ?? this.contextLength),
+        use_saved_settings: true,   // keep what the user set for this model in Unsloth (GPU layers and so on)
+      };
+      let u = await this.unslothCall('load', body);
+      if (!u.ok && u.error !== UNSLOTH_KEY_NEEDED && u.error !== UNSLOTH_KEY_BAD) {   // memory may still be settling
+        await new Promise((x) => setTimeout(x, 2000)); await this.unloadAll(); u = await this.unslothCall('load', body);
+      }
+      if (!u.ok) throw new LlmError(u.error === UNSLOTH_KEY_NEEDED || u.error === UNSLOTH_KEY_BAD ? u.error : `Could not load ${this.model}: ${u.error}`);
       return;
     }
     if (await this.kind() !== 'lmstudio') return;
@@ -219,7 +283,8 @@ export class LlmClient {
     const note = r.schema ? `\n\nAnswer with one JSON object that matches this JSON schema and nothing else:\n${JSON.stringify(r.schema)}` : '';
     let last: LlmError | undefined;
     let thinkingOff = !askedThinking;   // an empty reply with thinking on is retried once with thinking off (and some room), before stepping down the format ladder
-    if (await this.kind() === 'ollama') return this.chatOllama(r, { start, note, key, askedThinking });
+    const kind = await this.kind();
+    if (kind === 'ollama') return this.chatOllama(r, { start, note, key, askedThinking });
     for (let i = start; i < LADDER.length; i++) {
       const f = LADDER[i]!;
       const body: Record<string, unknown> = {
@@ -227,6 +292,7 @@ export class LlmClient {
         messages: [{ role: 'system', content: r.system + (f === 'json_schema' ? '' : note) }, ...(r.history ?? []), { role: 'user', content: r.images?.length ? [{ type: 'text', text: r.user }, ...r.images.map((u) => ({ type: 'image_url', image_url: { url: u } }))] : r.user }],
       };
       if (effort) body.reasoning_effort = effort;
+      if (kind === 'unsloth' && effort) body.enable_thinking = effort !== 'none';   // its switch for models that only think on/off
       if (f === 'json_schema' && r.schema) body.response_format = { type: 'json_schema', json_schema: { name: 'answer', schema: r.schema, strict: false } };
       else if (f === 'json_object') body.response_format = { type: 'json_object' };
       const res = await this.req(`${this.baseUrl}/chat/completions`, { method: 'POST', body: JSON.stringify(body), timeoutMs: r.timeoutMs, signal: r.signal ?? this.signal });
@@ -239,7 +305,7 @@ export class LlmClient {
       const j = await res.json().catch(() => ({})) as { choices?: { message?: { content?: string }; finish_reason?: string }[] };
       const text = stripThinking(j.choices?.[0]?.message?.content ?? '');
       if (!text.trim()) {
-        last = new LlmError('The LLM returned an empty reply even with thinking turned off (the model may have failed to produce output; check LM Studio).', 'empty');
+        last = new LlmError('The LLM returned an empty reply even with thinking turned off (the model may have failed to produce output; check the LLM server).', 'empty');
         if (!thinkingOff) {   // the model spent its whole budget on hidden reasoning: ask again without it, same format
           thinkingOff = true; effort = 'none'; extra = 1000; i--; continue;
         }

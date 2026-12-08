@@ -52,10 +52,11 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   h('llmStatus', async () => {
     try {
       const models = await hub.client.models();
-      return { ok: true, caps: await hub.client.caps(), url: hub.client.baseUrl, model: hub.s.model, models: models.map((m) => ({ id: m.id, loaded: m.loaded, embedding: m.embedding, context: m.context, maxContext: m.maxContext, reasoning: m.reasoning })) };
+      return { ok: true, keyProblem: (await hub.client.keyProblem()) ?? undefined, caps: await hub.client.caps(), url: hub.client.baseUrl, model: hub.s.model, models: models.map((m) => ({ id: m.id, loaded: m.loaded, embedding: m.embedding, context: m.context, maxContext: m.maxContext, reasoning: m.reasoning })) };
     } catch (e) { return { ok: false, url: hub.client.baseUrl, model: hub.s.model, models: [], error: (e as Error).message }; }
   });
-  h('llmSettings', () => hub.s);
+  h('llmSettings', () => ({ ...hub.s, hasKey: hub.hasKey }));
+  h('llmSetKey', (key: string) => hub.setKey(key));
   h('llmSet', (patch: object) => hub.set(patch));
   h('llmUnload', () => hub.client.unloadAll());
   h('guides', () => [...hub.guides.values()].map((g) => ({ id: g.id, title: g.title, custom: !!g.custom, body: g.body, durationLine: g.durationLine })));
