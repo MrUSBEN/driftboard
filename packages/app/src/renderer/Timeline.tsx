@@ -19,6 +19,9 @@ import type { ExportRec } from '../main/api.ts';
 import { Icon } from './ui/Icon.tsx';
 import { Button, Field as FieldBox, IconButton, Menu, Notice, Popover, Progress, Seg, Spinner, type MenuItem as UiMenuItem } from './ui/ui.tsx';
 import { assetName } from './Canvas.tsx';
+import { SizeRow } from './PrepInput.tsx';
+import { UpscaleMethods, defaultUpSize, useUpscalers } from './UpscaleDialog.tsx';
+import { scaleOf, upscaleTo, type UpSize } from './upscaleCalc.ts';
 import { showOnCanvas } from './MediaPeek.tsx';
 
 const ROW = 46, LABEL = 76;
@@ -45,7 +48,7 @@ function LinkIcon({ on }: { on: boolean }) {
     : <svg className="linkIcon" viewBox="0 0 16 16" width="14" height="14"><title>Not linked: this clip moves on its own (right-click to link)</title><rect x="0.8" y="5.5" width="5.6" height="5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><rect x="9.6" y="5.5" width="5.6" height="5" rx="2.5" fill="none" stroke="currentColor" strokeWidth="1.6" /><path d="M7 3.5 L9 12.5" stroke="currentColor" strokeWidth="1.4" /></svg>;
 }
 const XQ = { draft: { label: 'Draft (small, fast)', crf: 28, preset: 'veryfast' }, standard: { label: 'Standard', crf: 23, preset: 'medium' }, high: { label: 'High', crf: 18, preset: 'medium' }, master: { label: 'Master (largest, slow)', crf: 14, preset: 'slow' } } as const;
-const XDEF = { what: 'film' as 'film' | 'clips', clipSound: false, sounds: true, quality: 'high' as const, res: 'timeline', fps: 'timeline', audio: 192, name: '', ask: false };
+const XDEF = { what: 'film' as 'film' | 'clips', clipSound: false, sounds: true, quality: 'high' as const, res: 'timeline', fps: 'timeline', audio: 192, name: '', ask: false, up: false, upMethod: '', upModel: '', upFilm: null as UpSize | null, upClips: null as UpSize | null, upPieces: true };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const fmt = (t: number) => `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}`;
 
@@ -490,7 +493,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   });
 
   /* ---- export: options are remembered; the file goes straight into the project's exports folder unless "ask where" is on ---- */
-  type XSet = { what: 'film' | 'clips'; clipSound: boolean; sounds: boolean; quality: keyof typeof XQ; res: string; fps: string; audio: number; name: string; ask: boolean };
+  type XSet = { what: 'film' | 'clips'; clipSound: boolean; sounds: boolean; quality: keyof typeof XQ; res: string; fps: string; audio: number; name: string; ask: boolean; up: boolean; upMethod: string; upModel: string; upFilm: UpSize | null; upClips: UpSize | null; upPieces: boolean };
   const [xs, setXs] = useState<XSet>(() => { try { return { ...XDEF, ...JSON.parse(localStorage.getItem('driftboard.export') ?? '{}') } as XSet; } catch { return XDEF; } });
   const setX = (p: Partial<XSet>) => setXs((c) => { const n = { ...c, ...p }; try { localStorage.setItem('driftboard.export', JSON.stringify(n)); } catch { /* ignore */ } return n; });
   const [xOpen, setXOpen] = useState(() => takeExportRequest());
@@ -498,7 +501,26 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   const [xDir, setXDir] = useState('');
   useEffect(() => { if (xOpen) void api.exportsDir().then(setXDir); }, [xOpen]);
   const basePlan = xOpen || exporting !== null ? buildRenderPlan(getState(store), (id) => id) : null;
-  const finalSize = (bp: { width: number; height: number }) => { if (xs.res === 'timeline') return { w: bp.width, h: bp.height }; const h = Number(xs.res); const w = Math.round((bp.width * h) / bp.height / 2) * 2; return { w, h: Math.round(h / 2) * 2 }; };
+  const finalSize = (bp: { width: number; height: number }) => { if (xs.up || xs.res === 'timeline') return { w: bp.width, h: bp.height }; const h = Number(xs.res); const w = Math.round((bp.width * h) / bp.height / 2) * 2; return { w, h: Math.round(h / 2) * 2 }; };
+  const upscalers = useUpscalers(xOpen && xs.up, xs.upMethod, (m) => setX({ upMethod: m }), xs.upModel, (m) => setX({ upModel: m }));
+  const upChoice = () => ({ method: xs.upMethod, model: xs.upModel || undefined, pieces: xs.upPieces });
+  /** The video files of the timeline's clips, each once: what a zip export would upscale. */
+  const videoSources = () => [...new Set(selectClips(getState(store)).filter((c) => c.assetId && c.type === 'video').map((c) => c.assetId!))]
+    .map((id) => assets.get(id)).filter((a) => a?.kind === 'video' && a.width && a.height).map((a) => ({ id: a!.id, width: a!.width!, height: a!.height! }));
+  /** Upscale settings as they apply now: the size picked for each, and why Export cannot start. */
+  const upState = (film: { width: number; height: number }) => {
+    const clipsMode = xs.what === 'clips', srcs = clipsMode ? videoSources() : [{ id: '', ...film }];
+    const big = srcs.reduce((a, b) => (b.width * b.height > a.width * a.height ? b : a), srcs[0] ?? { id: '', ...film });
+    const value: UpSize = (clipsMode ? xs.upClips : xs.upFilm) ?? defaultUpSize(big.width, big.height);
+    const all = srcs.map((s) => { const to = upscaleTo(value, s); return { ...s, to, scale: scaleOf(to, s) }; });
+    const todo = all.filter((x) => x.scale > 1.001);
+    const problems: string[] = [];
+    if (clipsMode && !srcs.length) problems.push('There are no video clips to upscale.');
+    else if (!todo.length) problems.push(clipsMode ? 'No clip is smaller than that size. Pick a bigger one.' : 'The new size is not bigger than the film. Pick a bigger one.');
+    const far = Math.max(0, ...todo.map((x) => x.scale));
+    if (xs.upMethod === 'upscale-rtx' && far > 4) problems.push(`RTX scales up to 4× (this is ${far.toFixed(1)}×). Pick a smaller size, or use SeedVR2.`);
+    return { clipsMode, value, all, todo, big, problems };
+  };
   const doExport = async () => {
     setMsg('');
     try {
@@ -506,21 +528,23 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       const fz = finalSize(plan);
       const q = XQ[xs.quality];
       const full = { ...plan, width: fz.w, height: fz.h, fps: xs.fps === 'timeline' ? plan.fps : Number(xs.fps), crf: q.crf, preset: q.preset, audioKbps: xs.audio };
+      const u = xs.up ? upState(plan) : null;
       setXOpen(false); setExporting(0);
       const off = api.onExportProgress((f) => setExporting(f));
-      const r = await api.exportTimeline(full, { name: xs.name || undefined, ask: xs.ask });
+      const r = await api.exportTimeline(full, { name: xs.name || undefined, ask: xs.ask, upscale: u ? { ...upChoice(), w: u.all[0]!.to.w, h: u.all[0]!.to.h } : undefined });
       off(); setExporting(null);
-      if (r.ok) setMsg(`Exported to ${r.path}`); else if (!r.cancelled) setMsg(`Export failed: ${r.error}`);
+      if (r.ok) setMsg(`Exported to ${r.path}`); else if (!r.cancelled) setMsg(`Export failed: ${r.error}`); else if (r.film) setMsg(`Upscale cancelled. ${r.error}`);
       if (r.ok) setLast(r.path);
     } catch (e) { setExporting(null); setMsg((e as Error).message); }
   };
   const doBundle = async () => {
+    const u = xs.up ? upState(buildRenderPlan(getState(store), (id) => id)) : null;
     setMsg(''); setXOpen(false); setExporting(0);
     const s = getState(store); const vis = selectClips(s).filter((c) => c.assetId && c.type !== 'audio' && c.type !== 'text').sort((a, b) => a.startTime - b.startTime || a.trackIndex - b.trackIndex);
     const snd = selectClips(s).filter((c) => c.assetId && c.type === 'audio' && assets.get(c.assetId)?.kind === 'audio').sort((a, b) => a.startTime - b.startTime);
     const nm = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta, takeOf.get(id)?.shot.name) : 'clip'; };
     const off = api.onExportProgress((f) => setExporting(f));
-    const r = await api.exportBundle({ clips: vis.map((c) => ({ assetId: c.assetId!, name: nm(c.assetId!) })), sounds: xs.sounds ? snd.map((c) => ({ assetId: c.assetId!, name: nm(c.assetId!) })) : [], clipSound: xs.clipSound, name: xs.name || undefined, ask: xs.ask });
+    const r = await api.exportBundle({ clips: vis.map((c) => ({ assetId: c.assetId!, name: nm(c.assetId!) })), sounds: xs.sounds ? snd.map((c) => ({ assetId: c.assetId!, name: nm(c.assetId!) })) : [], clipSound: xs.clipSound, name: xs.name || undefined, ask: xs.ask, upscale: u ? { ...upChoice(), sizes: Object.fromEntries(u.todo.map((x) => [x.id, { w: x.to.w, h: x.to.h }])) } : undefined });
     off(); setExporting(null);
     if (r.ok) { setMsg(`Exported ${r.count} file${r.count === 1 ? '' : 's'} to ${r.path}`); setLast(r.path); } else if (!r.cancelled) setMsg(`Export failed: ${r.error}`);
   };
@@ -599,8 +623,8 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
         <IconButton size="sm" icon="folder" label={last ? 'Show the last export in Explorer' : 'Open the exports folder in Explorer'} onClick={showExport} />
         <IconButton size="sm" icon="chev" label="Hide the timeline" onClick={onCollapse} />
       </div>
-      {xOpen && basePlan && xBtn.current && (() => { const fz = finalSize(basePlan); return (
-        <Popover anchor={xBtn.current} align="end" onClose={() => setXOpen(false)} title="Export" width={360} style={{ top: Math.max(60, xBtn.current.getBoundingClientRect().top - 470) }}>
+      {xOpen && basePlan && xBtn.current && (() => { const fz = finalSize(basePlan), u = xs.up ? upState(basePlan) : null, top = xBtn.current.getBoundingClientRect().top; return (
+        <Popover anchor={xBtn.current} align="end" onClose={() => setXOpen(false)} title="Export" width={360} style={{ top: 'auto', bottom: xs.up ? 8 : Math.max(8, Math.min(window.innerHeight - top + 6, window.innerHeight - 520)), maxHeight: 'calc(100vh - 16px)' }}>
           <Seg label="What to export" value={xs.what} onChange={(v) => setX({ what: v })} options={[{ value: 'film', label: 'The film (MP4)', icon: 'film' }, { value: 'clips', label: 'All clips (zip)', icon: 'folder' }]} />
           <FieldBox label="File name"><input className="inp" value={xs.name} placeholder={tl?.name && tl.name !== 'Main' ? tl.name : "(the project's name)"} onChange={(e) => setX({ name: e.target.value })} /></FieldBox>
           {xs.what === 'clips' ? <>
@@ -610,19 +634,30 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
           </> : <>
           <div className="row" style={{ alignItems: 'flex-end' }}>
             <FieldBox label="Quality" style={{ flex: 1 }}><select className="selc" value={xs.quality} onChange={(e) => setX({ quality: e.target.value as XSet['quality'] })}>{Object.entries(XQ).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></FieldBox>
-            <FieldBox label="Resolution" style={{ flex: 1 }}><select className="selc" value={xs.res} onChange={(e) => setX({ res: e.target.value })}><option value="timeline">As the timeline ({basePlan.width}×{basePlan.height})</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K (2160p)</option></select></FieldBox>
+            <FieldBox label="Resolution" style={{ flex: 1 }}><select className="selc" disabled={xs.up} title={xs.up ? 'With upscale on, the film is rendered at the timeline size and the upscaler makes it bigger' : undefined} value={xs.up ? 'timeline' : xs.res} onChange={(e) => setX({ res: e.target.value })}><option value="timeline">As the timeline ({basePlan.width}×{basePlan.height})</option><option value="720">720p</option><option value="1080">1080p</option><option value="1440">1440p</option><option value="2160">4K (2160p)</option></select></FieldBox>
           </div>
           <div className="row" style={{ alignItems: 'flex-end' }}>
             <FieldBox label="Frame rate" style={{ flex: 1 }}><select className="selc" value={xs.fps} onChange={(e) => setX({ fps: e.target.value })}><option value="timeline">As the timeline ({basePlan.fps} fps)</option><option value="24">24</option><option value="25">25</option><option value="30">30</option><option value="60">60</option></select></FieldBox>
             <FieldBox label="Audio" style={{ flex: 1 }}><select className="selc" value={xs.audio} onChange={(e) => setX({ audio: Number(e.target.value) })}>{[128, 192, 256, 320].map((n) => <option key={n} value={n}>{n} kbit/s</option>)}</select></FieldBox>
           </div>
           <div className="mono xs" style={{ color: 'var(--text)' }}>→ {fz.w}×{fz.h} · {xs.fps === 'timeline' ? basePlan.fps : xs.fps} fps · H.264 + AAC (MP4) · {fmt(basePlan.duration)}</div>
-          {fz.h > basePlan.height && <Notice tone="warn">That is larger than the timeline's own size: clips are scaled up, not sharper.</Notice>}
+          {!xs.up && fz.h > basePlan.height && <Notice tone="warn">That is larger than the timeline's own size: clips are scaled up, not sharper.</Notice>}
+          </>}
+          <label className="check" style={{ flexShrink: 0 }}><input type="checkbox" checked={xs.up} onChange={(e) => setX({ up: e.target.checked })} />{xs.what === 'clips' ? 'Upscale every clip with AI' : 'Upscale the finished film with AI'}</label>
+          {u && <>
+            <UpscaleMethods compact health={upscalers.health} models={upscalers.models} method={xs.upMethod} setMethod={(m) => setX({ upMethod: m })} model={xs.upModel} setModel={(m) => setX({ upModel: m })} />
+            <SizeRow noSame label="New size" ratio={u.big.width / u.big.height} step={2} value={u.value} onChange={(v) => setX(u.clipsMode ? { upClips: v } : { upFilm: v })} />
+            <Seg label="Memory" value={xs.upPieces ? 'pieces' : 'one'} onChange={(v) => setX({ upPieces: v === 'pieces' })} options={[{ value: 'pieces', label: 'In pieces' }, { value: 'one', label: 'In one go' }]} />
+            <span className="xs faint">{xs.upPieces ? 'Long videos are upscaled a few seconds at a time and joined again, cut at clip cuts where possible.' : 'The whole video goes in at once. Long ones can run out of memory.'}</span>
+            <span className="xs">{u.clipsMode
+              ? <>{u.todo.length} of {u.all.length} clip file{u.all.length === 1 ? '' : 's'} will be upscaled, each keeping {u.value.custom ? 'the exact size above (other shapes are cropped at the edges)' : 'its own shape'}.{u.all.length > u.todo.length ? ' The rest are already that big and go in unchanged.' : ''} Originals stay.</>
+              : <><span className="mono">→ {u.all[0]!.to.w}×{u.all[0]!.to.h}</span> as a second file next to the normal film.{Math.abs(u.all[0]!.to.w / u.all[0]!.to.h / (u.big.width / u.big.height) - 1) > 0.02 ? ' Its shape differs from the film: the edges are cropped.' : ''}</>}</span>
+            {u.problems.map((p) => <Notice key={p} tone="warn">{p}</Notice>)}
           </>}
           <label className="check"><input type="checkbox" checked={xs.ask} onChange={(e) => setX({ ask: e.target.checked })} />Ask where to save each time</label>
           {!xs.ask && <span className="xs faint">Saved in <span className="mono pathText">{xDir}</span>, never over an earlier export. <button type="button" className="linkBtn" onClick={() => void api.reveal(xDir)}>Open folder</button></span>}
           {!clips.length && <Notice>Add clips to the timeline first.</Notice>}
-          <div className="row"><span className="sp" /><Button kind="quiet" onClick={() => setXOpen(false)}>Close</Button><Button kind="primary" icon="export" disabled={!clips.length} onClick={() => void (xs.what === 'clips' ? doBundle() : doExport())}>Export</Button></div>
+          <div className="row"><span className="sp" /><Button kind="quiet" onClick={() => setXOpen(false)}>Close</Button><Button kind="primary" icon="export" disabled={!clips.length || (!!u && (!upscalers.ok || u.problems.length > 0))} onClick={() => void (xs.what === 'clips' ? doBundle() : doExport())}>Export</Button></div>
         </Popover>); })()}
       {msg && <div className="tlMsg row"><Icon name={msg.startsWith('Export failed') ? 'warn' : 'info'} size="s" /><span className="small" style={{ flex: 1 }}>{msg}</span>{last && msg.startsWith('Exported') && <Button size="sm" kind="quiet" onClick={() => void api.reveal(last)}>Show in folder</Button>}<IconButton size="sm" icon="x" label="Dismiss" onClick={() => setMsg('')} /></div>}
       <div className="tlScroll" ref={scroller}>

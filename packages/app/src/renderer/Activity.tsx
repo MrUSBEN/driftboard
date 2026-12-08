@@ -108,6 +108,7 @@ function ExportCard({ x, f, cleared, onHide }: { x: ExportRec; f: number; cleare
         <span className="mono xs faint">{x.kind === 'clips' ? 'clips' : 'film'} · {x.clips} · {fmtDuration((x.finished ?? now) - x.started)}</span>
         {x.status === 'running' ? <Button size="sm" onClick={() => void api.exportCancel()}>Cancel</Button> : <IconButton size="sm" icon={cleared ? 'eye' : 'x'} label={cleared ? 'Show again in this list' : 'Hide from this list'} onClick={onHide} />}</div>
       {x.status === 'running' && <Progress value={f} label="Export" style={{ marginTop: 8 }} />}
+      {x.status === 'running' && x.note && <div className="xs faint" style={{ marginTop: 4 }}>{x.note}</div>}
       {x.status === 'done' && <div className="row" style={{ marginTop: 6 }}><Button size="sm" icon="ext" disabled={x.missing} title={x.missing ? 'The file was moved or deleted' : x.path} onClick={() => void api.reveal(x.path)}>{x.missing ? 'File is gone' : 'Show in Explorer'}</Button><span className="sp" /><span className="xs faint">{new Date(x.started).toLocaleString()}</span></div>}
       {x.error && <div className="notice bad" style={{ marginTop: 8 }}><Icon name="warn" /><div className="nb xs">{x.error}</div></div>}
     </div>

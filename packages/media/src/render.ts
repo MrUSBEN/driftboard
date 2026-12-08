@@ -166,3 +166,38 @@ export async function renderTimeline(plan: RenderPlan, out: string, opts: { onPr
     await fs.rm(tmpOut, { force: true }); await fs.rm(graphFile, { force: true });
   }
 }
+
+/** Run ffmpeg to the end; a cancel kills it. Returns what it wrote to stderr (the last part). */
+function ffmpegDo(args: string[], signal?: AbortSignal): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new Error('Export cancelled'));
+    const p = spawn(ffmpegPath(), ['-hide_banner', '-y', '-nostdin', ...args], { windowsHide: true });
+    let err = '';
+    p.stderr.on('data', (d) => { err = (err + d).slice(-8000); });
+    signal?.addEventListener('abort', () => { p.kill(); reject(new Error('Export cancelled')); });
+    p.on('error', reject);
+    p.on('close', (code) => (code === 0 ? resolve(err) : reject(new Error(`ffmpeg failed (${code}): ${err.split(String.fromCharCode(10)).slice(-6).join(' ')}`))));
+  });
+}
+
+/** How many pictures a video really has (decodes it once). */
+export async function countFrames(file: string, signal?: AbortSignal): Promise<number> {
+  const err = await ffmpegDo(['-i', file, '-map', '0:v:0', '-fps_mode', 'passthrough', '-f', 'null', '-'], signal);
+  const all = [...err.matchAll(/frame=\s*(\d+)/g)];
+  return all.length ? Number(all[all.length - 1]![1]) : 0;
+}
+
+/** Frames [from, to) of a video as their own silent, near-lossless clip. */
+export async function cutPiece(src: string, dest: string, from: number, to: number, fps: number, signal?: AbortSignal): Promise<void> {
+  await ffmpegDo(['-i', src, '-map', '0:v:0', '-an', '-vf', `trim=start_frame=${from}:end_frame=${to},setpts=N/(${fps}*TB)`, '-r', String(fps), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '12', '-pix_fmt', 'yuv420p', dest], signal);
+}
+
+/** The pictures of `videos`, one after another and not re-encoded, with the sound of `soundFrom` (if it has any). Written to a temp name first. */
+export async function joinWithSound(videos: string[], soundFrom: string, out: string, signal?: AbortSignal): Promise<void> {
+  const list = `${out}.${process.pid}.list.txt`, tmp = `${out}.${process.pid}.part.mp4`;
+  await fs.writeFile(list, videos.map((v) => `file '${path.resolve(v).split(path.sep).join('/').split("'").join(`'\\''`)}'`).join('\n'));
+  try {
+    await ffmpegDo(['-f', 'concat', '-safe', '0', '-i', list, '-i', soundFrom, '-map', '0:v:0', '-map', '1:a:0?', '-c', 'copy', '-movflags', '+faststart', tmp], signal);
+    await fs.rename(tmp, out);
+  } finally { await fs.rm(list, { force: true }); await fs.rm(tmp, { force: true }); }
+}

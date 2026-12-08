@@ -88,6 +88,7 @@ Driftboard does not include or download any AI models.
 - Cut, trim, change speed and arrange sound on the timeline.
 - Upscale a clip for a sharper picture.
 - Export your film with the quality you want.
+- Upscale as you export: the whole film, or every clip in a zip.
 
 ### Stay organised
 
@@ -198,52 +199,108 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
+<summary><b>0.3.5</b> (8 Dec 2026): Upscale when you export</summary>
+
+- **Upscale on export:** tick the AI upscale box in the Export window, for the film or for the zip of clips. Same three methods (RTX Video Super Resolution, SeedVR2, ESRGAN models) and size choices as the Upscale dialog; a method that is not installed says what is missing.
+- **Film:** rendered at the timeline size, then upscaled. Both files are kept, the normal one and one marked "(upscaled WxH)". If the upscale fails or is cancelled, the normal film is still there.
+- **Zip:** every video clip is upscaled on its own, each file once; clips already that big go in unchanged. The upscaled copies exist only in the zip, and your originals stay.
+- **Memory:** *In pieces* upscales a long video a few seconds at a time, cut at clip cuts where possible, and joins it again; *In one go* sends it whole. The sound is copied from the source.
+- Activity shows which piece or clip is being upscaled.
+
+</details>
+
+<details>
 <summary><b>0.3.4</b> (8 Dec 2026): Unsloth support and Delete forever</summary>
 
-- Works with Unsloth, including loading and unloading models.
-- New API key field for servers that ask for one.
-- **Delete forever** now removes generated files too, and is in the right-click menu of the canvas and the Library.
+- **Unsloth** is detected and controlled like LM Studio: models are listed, loaded with your context length, and unloaded to free the graphics card before ComfyUI generates. Pictures, thinking levels and growing the context for long prompts work too.
+- **API key field** in Settings → LLM, for servers that ask for one. The key is stored encrypted and only sent to the address it was saved for.
+- **Delete forever** removes generated files too (before, only unused imports could go), and is in the right-click menu of the canvas and of the Library. Files on the timeline or used by a running job are kept.
 
 </details>
 
 <details>
 <summary><b>0.3.3</b> (7 Dec 2026): Upscale for video</summary>
 
-- Upscale clips with RTX Video Super Resolution, SeedVR2 or ESRGAN models.
+- **Upscale…** for clips with three methods (RTX Video Super Resolution, SeedVR2, ESRGAN models) and the same size choices as Prepare. Each method is a bundled tool profile (`upscale-rtx`, `upscale-seedvr2`, `upscale-esrgan`) that stays out of the model pickers but shows in Settings › ComfyUI.
+- Smaller number and length capsules on clip and sound input tiles, so nothing covers Prepare or the remove cross. Seeds now respect a workflow's own maximum.
 
 </details>
 
 <details>
-<summary><b>0.3.2</b> (7 Dec 2026): Prepare clips and sounds</summary>
+<summary><b>0.3.2</b> (7 Dec 2026): Prepare for video and sound inputs</summary>
 
-- Trim and resize reference clips; trim and change the speed of sounds.
-
-</details>
-
-<details>
-<summary><b>0.3.0</b> (2 Dec 2026): Edit area and your own workflows</summary>
-
-- Picture editing with layers, cut-outs, background removal and AI edits.
-- Add your own ComfyUI workflows and LoRAs.
-- Plan shots from a script.
-- Better continuity check, timeline and canvas.
+- **Prepare on every reference:** clips and sounds in Create and in the Story shots now have the Prepare button pictures had. Clips: Trim and Resize (0.1–2 MP presets or an exact size). Sounds: Trim and Speed (×0.5 to ×2 presets or any value from 0.25 to 4, pitch kept). A new copy is made and replaces the input; the original stays.
+- **Sounds on the canvas:** Trim… and Speed… in the sound's menu and selection bar (new `.wav` copy next to the original).
+- The length chip on an input tile moved to the top centre so it no longer hides Prepare.
 
 </details>
 
 <details>
-<summary><b>0.2.0</b> (22 Nov 2026): Hands-on Story</summary>
+<summary><b>0.3.0</b> (2 Dec 2026): Edit area with cut-outs, your own workflows, Script panel, LoRAs</summary>
 
-- A new Story panel to build your film shot by shot.
-- Mention pictures with **@**, add files from anywhere, folders and groups.
-
+- **Your own ComfyUI workflows:** *Settings › ComfyUI › Add a ComfyUI workflow…* takes a JSON (both formats), a picture or clip ComfyUI made, one of ComfyUI's saved workflows, or a paste. It finds the prompt, size, pictures, seed, models and LoRA place; you tick, name and order what the form shows. Built-in workflows can be copied and changed.
+- **Cut-outs and backgrounds:** Quick selection (no AI, computed once when you let go, so big strokes and Alt removals stay smooth), SAM3 *Auto-snap* for Quick selection and *Snap to object* for any selection, selection *Modify* (grow, shrink, border, smooth, feather, invert) and *Smooth edges*, new selection icons, model names on the buttons that use one, missing-model warnings (the app never downloads), *Remove background* among the cut options, for a layer and for pictures on the canvas and in the Library, *Select subject*. Scale slider for resizing. Cuts take what you see from every visible layer up to the active one. The Edit tool bar wraps to a second row when its options do not fit. Library items can be dragged into folders.
+- **Edit** (was Sketch): one workspace for pictures, with layers. Draw and paint, cut out, scale and rotate, text, and **AI edit**: select a part (box, ellipse, freehand, brush; add and remove), say what should change, and only that changes, as a layer of its own that stays editable (prompt, references, results, how it blends in). Everything saves by itself in the edit library; only *Send to canvas* (or *Use in place*) puts the finished picture somewhere.
+- **Story › Script:** paste a script; the LLM plans the shots, you tick the ones that become cards, and pictures of its characters and places go to the shelf. The old **Auto** panel is off unless switched on in *Settings › Appearance*.
+- **LoRA cards** for every model, with strength, on/off and saved defaults.
+- **Inputs:** one References strip; one picture means first frame, two or more mean reference video; inputs stay when the model changes; **@** works in every prompt box; every Continue shows the last frame to enhance, pin or mention.
+- **Sizes:** draft to 10 MP choices, rounding to 8/16/32/64; Enhance and Prepare work at the size you choose.
+- **Timeline:** clips go on whole with a mark where held frames end (no cut ends, no smoothing copies); proxy or full quality; no black frames; export cannot stick at 100 %, exports are listed in Activity; a zip of the source files in timeline order, with sound options.
+- **Continuity:** clip by clip, with measurements kept; a view for every fix (light and colour, join, flash) with a before/after line, seek bars under both clips with their brightness and marks where something was found, values before and after, separate controls for brightness, contrast, colour, warmth and tint, and all versions of a clip to go back to.
+- **Canvas:** new results land beside what they came from, in grids; borders by kind, a glow on the newest, a *Latest* button; Show on canvas everywhere; full-screen controls; Alt shows a silent preview of any picture or clip.
 </details>
 
 <details>
-<summary><b>0.1.0</b> (18 Nov 2026): First release</summary>
+<summary><b>0.2.0</b> (22 Nov 2026): manual Story, Add menu, folders and groups</summary>
 
-- Canvas, creating pictures and clips, story tools, assistant, timeline and export.
-
+- New manual **Story** panel; the old Director/Story system is now **Auto**. Shots and dividers in one list; each shot a card with Frame and Clip tabs, one shared Pictures strip (Both/Frame/Clip, On/Off, order, numbers as the model gets them), takes, picks, seams (cut, last frame, held frames), batch Make frames / Make clips / Picks to timeline, Write for me per step.
+- **@ mentions** in prompts: pick a picture of the shot, the shelf or the canvas selection; chips become "Picture N" for the model. No tags.
+- Per-tab model and a folded **Settings** section (all the Create form's settings, advanced and size), saved per shot.
+- Pinned reference shelf with groups; clips and pictures can be imported as a shot's pick, with First/Last frame buttons.
+- **Send to Story** from the canvas, Library and timeline menus.
+- One **Add** control app-wide: canvas selection, select on the canvas (with a waiting banner), Library picker, upload. Existing drag and drop is unchanged.
+- **Project defaults** (top-bar film chip, also Settings › Defaults): the project's aspect, resolution and lengths, plus a size for Pictures, for Clips and for single models, as cards with one line each. A step takes its size from the shot, then its model, then Pictures/Clips, then the project; the Story has no size chip of its own. Prepare's Replace, Director's voice sample, frame import and the timeline's Replace use the shared Add menu.
+- Library folders; canvas groups fold to a small bar and open without overlapping; Bookmarks (formerly views).
+- Story card: ink header with Frame/Clip tabs, a coral Generate button, a Write for me button, bigger clip takes with the picked one outlined and tagged "On timeline", and a **To timeline** button; picking another clip replaces it on the timeline by itself. Clips made with held frames show and send their trimmed length (an 8 s clip is 8 s). The Alt preview is ink, picks a side with room and never runs off the window; the hover scrubber is a thin coral line.
+- A new shot starts with the models, sizes, settings and length of the shot before it. Shot cards take clips and sounds as references too (V1, A1 in prompts as Video 1, Audio 1) when the video model has those inputs; clearer section headings; a thinner scrubber line.
+- Held frames and the last-frame seam: the last frame of the shot before is taken automatically and shown as a tile you can enhance (Prepare: upscale, or edit with the image model using an editable default prompt). On a held shot the enhanced frame is pinned at the last held frame, so the clip carries the motion on but continues from a sharp picture (in a 3-clip test the detail held up where held-only frames lost about 60%). With the last-frame seam it is the clip's first frame. The last frame can be mentioned with @ in the frame prompt.
+- Prepare: resize is a plain Lanczos resample (no new detail); "Enhance with the edit model" sharpens a picture with the image-edit model and an editable default prompt. @ chips show their number; the last frame of the shot before can be referenced and removed (X); every input has a remove control; arranging a grid inside a canvas group grows the group so it still folds.
+- Timeline clip menu "To the canvas" (the cut as clip, picture or sound); Activity shows time taken and waited; more sampler and scheduler options in profiles.
 </details>
+
+<details>
+<summary><b>0.1.0</b> (18 Nov 2026): first early version</summary>
+
+- Canvas, Generate form with exact sizes, batches and variations; crop, trim, resize, upscale.
+- Profiles for MiniMax H3 (text, first/last frame and reference to video with sound; image edit) and MOSS (text to image), running on a plain ComfyUI.
+- Settings → ComfyUI: model choice per profile, defaults, profile on/off, your own profiles folder, health check.
+- LLM: LM Studio, Ollama and other OpenAI-compatible servers; editable guides; Enhance; Assistant chat with pictures.
+- Film blocks per story; Continue and Bridge (also with held frames) carry blocks and the previous prompt.
+- Continuity check and fixes (seam match, dissolves, sound levels).
+- Story (stories, scenes, shots, takes, picks), Director (script, bible, scenes, shots, prompts) and Storyboard.
+- Timeline editor with ripple editing, regenerate/replace/bridge, preview and export.
+- Library, queue, notifications, log, projects screen with backups, undo everywhere, editable shortcuts.
+
+Sand Atelier redesign and fixes from testing:
+
+
+- New look in light (default) and dark, local fonts, one line icon set.
+- Top bar with project, film settings, an Undo that names the area it acts on, ComfyUI and LLM status; panels Create, Story, Assistant, Library and Activity (queue, messages, log) float over the canvas; Settings and Projects as sheets.
+- Story and Director merged into one Story workspace (Script, Bible, Board, Shots) that keeps the story up to date by itself.
+- Inspector next to the viewer, grouped timeline toolbar, Library with Trash and Rename in order, command palette (Ctrl+K).
+- Create: optional inputs grouped in cards (Motion and sound references, Continue or bridge, Storyboard anchors) whose settings appear only once the input is filled; held frames no longer shorten the new part of a clip; Prepare can scale a picture down.
+- Every LLM task can be cancelled and shows in the status bar; lineage wires run under the nodes (all, or only the selection's); one Fold all / Open all toggle and a back-to-top button in long panels.
+- Joins: per-frame smoothing after held frames (no more flicker after a continue or bridge); a bridge's held frames at the end are trimmed too (it no longer repeats the start of the next clip) and are added to its length, so it still fills the gap.
+- Continuity check: finds flashes inside a clip, Smooth the flash, Remake for clips made by the older join fix, Undo fix per clip and Undo all; fixes from the timeline no longer put copies on the canvas; "Match whole clip to clip 1" only for real drift, against clip 1's settled look.
+- Enhance keeps every version of the prompt (Back, Forward, Original); right-click in a text box offers spelling suggestions; Show on canvas in Activity jumps to the result.
+- One style setting: the bible's style is the story's Film look block (writing the bible fills it, editing it updates the reference-picture style); shot prompts no longer get the style twice. Film blocks sit at the top of the Bible.
+- Storyboard frames per cut on the Board (from the bible's pictures and the previous frame, made in order), used as each shot's first frame; the bible makes its reference pictures by itself; continuing parts carry the previous part's pictures when they have none of their own.
+- Shot planning in clips of timed beats; long shots cut into parts of at most the longest clip (default 10 s) that Run all chains through held frames; each shot's end state carries to the next shot of the scene; the bible also fills camera, sound, music and language blocks.
+- Story stages say when you do not need them: the Board points to Shots for a story started from a script, Script and Bible explain themselves for a story started from pictures. The "Looks right" checkbox is gone.
+- Storyboard frames: a scene's frames no longer stop after the second one; the Board can plan the shots itself; frames have list and grid views in three sizes and a full-size view.
+- Storyboard anchors explain what they do in the Create form; the status dot of a shot without takes is round again.
+</details>
+
 
 ## For developers
 

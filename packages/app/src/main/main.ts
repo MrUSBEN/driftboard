@@ -11,6 +11,8 @@ import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
 import { LlmHub } from './llmHub.ts';
 import { logger, log } from './logger.ts';
 import { zipStore } from './zip.ts';
+import { upscaleRunner, type UpscaleChoice } from './exportUpscale.ts';
+import { totalmem } from 'node:os';
 import { bgMask, bgModels, samMask, samModels } from './bgRemove.ts';
 import { Workflows, type WorkflowDraft } from './workflows.ts';
 import { registerLlm } from './llmApi.ts';
@@ -99,11 +101,14 @@ const lastProject = () => path.join(app.getPath('userData'), 'last-project.txt')
 const jobView = (j: import('@driftboard/core').Job): JobView => ({ ...j, inputs: project!.jobs.inputs(j.id), outputs: project!.jobs.outputs(j.id).filter((o) => { const a = project!.assets.get(o.assetId); return !a || !isPurged(a); }) });
 const send = (ch: string, ...a: unknown[]) => win?.webContents.send(ch, ...a);
 
+/** An export is upscaling on ComfyUI right now (it runs outside the job runner). */
+let exportOnGpu = false;
+
 function makeRunner() {
   runner?.removeAllListeners();
   const r = new JobRunner(project!, client, profiles, { beforeJob: () => hub.beforeJob(), defaults: (id) => prefs.defaults(id) });
   runner = r;
-  hub.gpuBusy = () => r.busy;
+  hub.gpuBusy = () => r.busy || exportOnGpu;
   hub.freeComfy = () => client.free().then(() => true, () => false);
   const seen = new Map<string, string>(), started = new Map<string, number>();
   r.on('job', (j) => {
@@ -443,7 +448,13 @@ function register() {
   const randomId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
   h('exportsList', () => exportsOf().map((r) => (r.status === 'running' && !exportAbort ? { ...r, status: 'failed' as const, error: 'Interrupted when the app closed' } : { ...r, missing: r.status === 'done' && !existsSync(r.path) })));
   h('exportForget', (ids: string[]) => { const p = project; if (!p) return; const l = exportsOf().filter((x) => !ids.includes(x.id) || x.status === 'running'); p.saveBlob('exports', JSON.stringify(l)); send('exports', l); });
-  h('exportTimeline', async (plan: RenderPlan, opts: { name?: string; ask?: boolean; dir?: string } = {}) => {
+  /** The upscaler for one export: the same profiles and saved settings as the Upscale dialog, on a ComfyUI connection of its own. */
+  const exportUpscaler = (choice: UpscaleChoice, signal: AbortSignal) => {
+    const profile = profiles.find((x) => x.manifest.id === choice.method && x.manifest.tool === 'upscale');
+    if (!profile) throw new Error('That upscaler is not installed.');
+    return upscaleRunner({ client: new ComfyClient({ baseUrl: comfyUrl }), profile, defaults: prefs.defaults(choice.method), choice, budget: totalmem() * 0.25, signal, before: () => hub.beforeJob() });
+  };
+  h('exportTimeline', async (plan: RenderPlan, opts: { name?: string; ask?: boolean; dir?: string; upscale?: UpscaleChoice & { w: number; h: number } } = {}) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     if (exportAbort) return { ok: false, error: 'An export is already running.' };
     const fsp = await import('node:fs/promises');
@@ -459,47 +470,92 @@ function register() {
     if (pick.canceled || !pick.filePath) return { ok: false, error: 'Cancelled', cancelled: true };
     const mapped: RenderPlan = { ...plan, clips: plan.clips.map((c) => { const a = project!.assets.get(c.file); if (!a) throw new Error(`Asset ${c.file.slice(0, 8)} is missing`); return { ...c, file: project!.assets.pathFor(a) }; }) };
     exportAbort = new AbortController();
-    const rec: ExportRec = { id: randomId(), kind: 'film', path: pick.filePath, status: 'running', started: Date.now(), clips: plan.clips.filter((c) => c.kind !== 'audio').length };
+    const signal = exportAbort.signal, up = opts.upscale, film = pick.filePath;
+    let rec: ExportRec = { id: randomId(), kind: 'film', path: film, status: 'running', started: Date.now(), clips: plan.clips.filter((c) => c.kind !== 'audio').length };
     exportSave(rec);
+    let saved = false, tmp = '';
     try {
-      log.info('export', `start: ${plan.clips.length} clips → ${pick.filePath}`); const t0 = Date.now();
-      await renderTimeline(mapped, pick.filePath, { onProgress: (f) => send('exportProgress', f), signal: exportAbort.signal });
+      const upscaler = up ? exportUpscaler(up, signal) : null;
+      await upscaler?.check();   // before the render: a missing node should not cost a whole export first
+      log.info('export', `start: ${plan.clips.length} clips → ${film}`); const t0 = Date.now();
+      const share = up ? 0.15 : 1;
+      await renderTimeline(mapped, film, { onProgress: (f) => send('exportProgress', f * share * (up ? 1 : 0.999)), signal });
+      saved = true;
       log.info('export', `done in ${Math.round((Date.now() - t0) / 1000)}s`);
-      exportSave({ ...rec, status: 'done', finished: Date.now() });
-      return { ok: true, path: pick.filePath };
-    } catch (e) { const cancelled = exportAbort.signal.aborted; exportSave({ ...rec, status: cancelled ? 'cancelled' : 'failed', finished: Date.now(), error: cancelled ? undefined : (e as Error).message }); return { ok: false, error: (e as Error).message, cancelled }; }
-    finally { exportAbort = null; send('exportProgress', 1); }
+      let result = film;
+      if (up && upscaler) {
+        const stem = film.replace(/\.mp4$/i, '') + ` (upscaled ${up.w}x${up.h})`;
+        let big = `${stem}.mp4`; for (let n = 2; existsSync(big); n++) big = `${stem} (${n}).mp4`;
+        tmp = path.join(path.dirname(film), `.upscale-${rec.id}`);
+        const cuts = [...new Set(plan.clips.filter((c) => c.kind !== 'audio').flatMap((c) => [Math.round(c.start * plan.fps), Math.round((c.start + c.duration) * plan.fps)]))];
+        exportOnGpu = true;
+        await upscaler.upscale(film, big, up, tmp, { cuts, onProgress: (f, i, n) => {
+          const note = n > 1 ? `Upscaling piece ${i} of ${n}` : 'Upscaling';
+          if (rec.note !== note) { rec = { ...rec, note }; exportSave(rec); }
+          send('exportProgress', Math.min(0.999, share + (1 - share) * f));
+        } });
+        result = big;
+        log.info('export', `upscaled to ${up.w}x${up.h} in ${Math.round((Date.now() - t0) / 1000)}s → ${big}`);
+      }
+      exportSave({ ...rec, path: result, note: undefined, status: 'done', finished: Date.now() });
+      return { ok: true, path: result };
+    } catch (e) {
+      const cancelled = signal.aborted;
+      const kept = up && saved ? `The film without upscale was saved as ${path.basename(film)}.` : '';
+      const error = cancelled ? kept : [(e as Error).message, kept].filter(Boolean).join(' ');
+      if (!cancelled) log.error('export', (e as Error).message);
+      exportSave({ ...rec, note: undefined, status: cancelled ? 'cancelled' : 'failed', finished: Date.now(), error: error || undefined });
+      return { ok: false, error: error || 'Cancelled', cancelled, film: up && saved ? film : undefined };
+    } finally { exportOnGpu = false; exportAbort = null; send('exportProgress', 1); if (tmp) await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {}); }
   });
   /** The timeline's source files, whole and untouched, in one zip: named in timeline order, with the sound files (or each clip's sound as WAV) when asked. */
-  h('exportBundle', async (o: { clips: { assetId: string; name: string }[]; sounds: { assetId: string; name: string }[]; clipSound: boolean; name?: string; ask?: boolean }) => {
+  h('exportBundle', async (o: { clips: { assetId: string; name: string }[]; sounds: { assetId: string; name: string }[]; clipSound: boolean; name?: string; ask?: boolean; upscale?: UpscaleChoice & { sizes: Record<string, { w: number; h: number }> } }) => {
     if (!project) return { ok: false, error: 'Open or create a project first.' };
     if (exportAbort) return { ok: false, error: 'An export is already running.' };
     const p = project, fsp = await import('node:fs/promises');
     const clean = (x: string) => x.replace(/[^\p{L}\p{N} ._()-]+/gu, '_').trim().slice(0, 80) || 'clip';
     const dir = path.join(p.dir, 'exports'); await fsp.mkdir(dir, { recursive: true });
-    const base = clean(o.name?.trim() || p.info.name) + ' clips';
+    const base = clean(o.name?.trim() || p.info.name) + (o.upscale ? ' clips (upscaled)' : ' clips');
     let out = path.join(dir, `${base}.zip`);
     for (let n = 2; existsSync(out); n++) out = path.join(dir, `${base} (${n}).zip`);
     if (o.ask) { const r = await dialog.showSaveDialog(win!, { title: 'Export the clips as a zip', defaultPath: out, filters: [{ name: 'Zip archive', extensions: ['zip'] }] }); if (r.canceled || !r.filePath) return { ok: false, error: 'Cancelled', cancelled: true }; out = r.filePath; }
-    const rec: ExportRec = { id: randomId(), kind: 'clips', path: out, status: 'running', started: Date.now(), clips: o.clips.length };
+    let rec: ExportRec = { id: randomId(), kind: 'clips', path: out, status: 'running', started: Date.now(), clips: o.clips.length };
     exportAbort = new AbortController(); exportSave(rec);
+    const signal = exportAbort.signal, up = o.upscale; let zipping = false;
     const tmp = path.join(p.dir, 'thumbs', `bundle-${Date.now()}`); await fsp.mkdir(tmp, { recursive: true });
     try {
+      const upscaler = up ? exportUpscaler(up, signal) : null;
+      // each file is upscaled once, however often it is on the timeline; a clip with no size here goes in as it is
+      const todo = up ? [...new Set(o.clips.map((c) => c.assetId))].filter((id) => up.sizes[id] && p.assets.get(id)?.kind === 'video') : [];
+      const bigger = new Map<string, string>();
+      const share = todo.length ? 0.9 : 0;
+      if (todo.length) { await upscaler!.check(); exportOnGpu = true; }
+      for (const [i, id] of todo.entries()) {
+        const a = p.assets.get(id)!, dest = path.join(tmp, `up-${i}.mp4`);
+        await upscaler!.upscale(p.assets.pathFor(a), dest, up!.sizes[id]!, path.join(tmp, 'work'), { onProgress: (f, n, of) => {
+          const note = `Upscaling clip ${i + 1} of ${todo.length}${of > 1 ? `, piece ${n} of ${of}` : ''}`;
+          if (rec.note !== note) { rec = { ...rec, note }; exportSave(rec); }
+          send('exportProgress', (share * (i + f)) / todo.length);
+        } });
+        bigger.set(id, dest);
+      }
+      exportOnGpu = false;
       const entries: { name: string; path: string }[] = []; const pad = (n: number) => String(n).padStart(Math.max(2, String(o.clips.length).length), '0');
       for (const [i, c] of o.clips.entries()) {
         const a = p.assets.get(c.assetId); if (!a) throw new Error(`Clip ${i + 1} is missing its file.`);
-        const nm = `${pad(i + 1)}_${clean(c.name)}`; entries.push({ name: `${nm}.${a.ext}`, path: p.assets.pathFor(a) });
+        const nm = `${pad(i + 1)}_${clean(c.name)}`; const big = bigger.get(a.id); entries.push({ name: `${nm}.${big ? 'mp4' : a.ext}`, path: big ?? p.assets.pathFor(a) });
         if (o.clipSound && a.kind === 'video' && a.has_audio) { const wav = path.join(tmp, `${i}.wav`); await cutMedia(p.assets.pathFor(a), wav, { start: 0, end: (a.duration_ms ?? 0) / 1000 + 1, mode: 'audio' }); entries.push({ name: `sound/${nm}.wav`, path: wav }); }
         if (exportAbort.signal.aborted) throw new Error('Export cancelled');
-        send('exportProgress', (0.5 * (i + 1)) / Math.max(1, o.clips.length));
+        send('exportProgress', share + ((1 - share) * 0.5 * (i + 1)) / Math.max(1, o.clips.length));
       }
       for (const [i, c] of o.sounds.entries()) { const a = p.assets.get(c.assetId); if (a) entries.push({ name: `sound/track_${pad(i + 1)}_${clean(c.name)}.${a.ext}`, path: p.assets.pathFor(a) }); }
       if (!entries.length) throw new Error('The timeline has no clips.');
-      await zipStore(entries, out, (f) => send('exportProgress', 0.5 + f / 2));
-      exportSave({ ...rec, status: 'done', finished: Date.now() });
+      zipping = true;
+      await zipStore(entries, out, (f) => send('exportProgress', Math.min(0.999, share + (1 - share) * (0.5 + f / 2))));
+      exportSave({ ...rec, note: undefined, status: 'done', finished: Date.now() });
       return { ok: true, path: out, count: entries.length };
-    } catch (e) { const cancelled = exportAbort.signal.aborted; await fsp.rm(out, { force: true }).catch(() => {}); exportSave({ ...rec, status: cancelled ? 'cancelled' : 'failed', finished: Date.now(), error: cancelled ? undefined : (e as Error).message }); return { ok: false, error: (e as Error).message, cancelled }; }
-    finally { exportAbort = null; send('exportProgress', 1); await fsp.rm(tmp, { recursive: true, force: true }); }
+    } catch (e) { const cancelled = signal.aborted; if (zipping) await fsp.rm(out, { force: true }).catch(() => {}); if (!cancelled) log.error('export', (e as Error).message); exportSave({ ...rec, note: undefined, status: cancelled ? 'cancelled' : 'failed', finished: Date.now(), error: cancelled ? undefined : (e as Error).message }); return { ok: false, error: (e as Error).message, cancelled }; }
+    finally { exportOnGpu = false; exportAbort = null; send('exportProgress', 1); await fsp.rm(tmp, { recursive: true, force: true }); }
   });
   /** Manifests plus what the form needs: each slot's current value in the workflow (shown as the default), and the size node's step. */
   h('profiles', () => profiles.map((p) => ({

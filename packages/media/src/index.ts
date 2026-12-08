@@ -189,4 +189,4 @@ export async function cutMedia(src: string, dest: string, o: { start: number; en
 }
 
 export * from './continuity.ts';
-export { renderTimeline, buildRenderArgs, frameSpans, type RenderPlan, type RenderClip } from './render.ts';
+export { renderTimeline, buildRenderArgs, frameSpans, countFrames, cutPiece, joinWithSound, type RenderPlan, type RenderClip } from './render.ts';

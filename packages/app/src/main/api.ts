@@ -28,7 +28,8 @@ export interface ClipCut { assetId: string; start?: number; end?: number }
 /** Colour match: about a second of `clip` against about a second of `ref` where they meet (prev / next), or the whole of both (other). */
 export interface LookReq { clip: ClipCut; /** nothing: only by hand */ ref?: ClipCut; side: 'prev' | 'next' | 'other'; /** what is measured: about a second where the two meet, or the whole of both */ measure: 'join' | 'whole'; /** 0-1 */ light: number; color: number; manual?: Partial<import('@driftboard/media').LookManual>; /** the whole clip, or fading out over fadeSec from the join */ whole: boolean; fadeSec: number; /** the frame shown: 0..1 of the clip (default: where the two meet) */ at?: number; /** match to about a second around this frame of the target */ refAt?: number }
 /** One export of the project. */
-export interface ExportRec { id: string; kind: 'film' | 'clips'; path: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; finished?: number; clips: number; error?: string; /** the file is no longer there */ missing?: boolean }
+export interface ExportRec { id: string; kind: 'film' | 'clips'; path: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; finished?: number; clips: number; error?: string; /** what a running export is doing right now */ note?: string; /** the file is no longer there */ missing?: boolean }
+import type { UpscaleChoice } from './exportUpscale.ts';
 export interface EnhanceInput { n: number; tag?: 'Picture' | 'Video' | 'Audio'; role: string; name?: string }
 export type { LlmTaskRec as LlmTask } from './llmHub.ts';
 import type { LlmTaskRec as LlmTask } from './llmHub.ts';
@@ -126,10 +127,10 @@ export interface AppApi {
   timelineLoad(): Promise<string | null>;
   timelineSave(json: string): Promise<void>;
   /** Render the timeline plan (file fields hold asset ids) to an mp4 the user picks. */
-  exportTimeline(plan: unknown, opts?: { name?: string; ask?: boolean; dir?: string }): Promise<{ ok: true; path: string } | { ok: false; error: string; cancelled?: boolean }>;
+  exportTimeline(plan: unknown, opts?: { name?: string; ask?: boolean; dir?: string; upscale?: UpscaleChoice & { w: number; h: number } }): Promise<{ ok: true; path: string } | { ok: false; error: string; cancelled?: boolean; /** upscale did not finish: the normal film that was saved */ film?: string }>;
   exportCancel(): Promise<void>;
   /** The timeline's source files as one zip, named in order. */
-  exportBundle(o: { clips: { assetId: string; name: string }[]; sounds: { assetId: string; name: string }[]; clipSound: boolean; name?: string; ask?: boolean }): Promise<{ ok: true; path: string; count: number } | { ok: false; error: string; cancelled?: boolean }>;
+  exportBundle(o: { clips: { assetId: string; name: string }[]; sounds: { assetId: string; name: string }[]; clipSound: boolean; name?: string; ask?: boolean; upscale?: UpscaleChoice & { sizes: Record<string, { w: number; h: number }> } }): Promise<{ ok: true; path: string; count: number } | { ok: false; error: string; cancelled?: boolean }>;
   exportsList(): Promise<ExportRec[]>;
   exportForget(ids: string[]): Promise<void>;
   onExports(cb: (l: ExportRec[]) => void): () => void;
