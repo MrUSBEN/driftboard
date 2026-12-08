@@ -1,7 +1,7 @@
 import { app, BrowserWindow, Menu, dialog, ipcMain, net, protocol, safeStorage, shell, type MenuItemConstructorOptions } from 'electron';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { Project, projectFile } from '@driftboard/core';
+import { Project, projectFile, isPurged } from '@driftboard/core';
 import { applySlots, loadProfileSet, type Profile } from '@driftboard/profiles';
 import { ComfyPrefs } from './comfyPrefs.ts';
 import { chainReport, joinOffsets, type FrameLevel, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, applyAlphaMask, type MediaOp, type RenderPlan } from '@driftboard/media';
@@ -96,7 +96,7 @@ function makeDirector() {
 let client = new ComfyClient({ baseUrl: comfyUrl });
 const lastProject = () => path.join(app.getPath('userData'), 'last-project.txt');
 
-const jobView = (j: import('@driftboard/core').Job): JobView => ({ ...j, inputs: project!.jobs.inputs(j.id), outputs: project!.jobs.outputs(j.id) });
+const jobView = (j: import('@driftboard/core').Job): JobView => ({ ...j, inputs: project!.jobs.inputs(j.id), outputs: project!.jobs.outputs(j.id).filter((o) => { const a = project!.assets.get(o.assetId); return !a || !isPurged(a); }) });
 const send = (ch: string, ...a: unknown[]) => win?.webContents.send(ch, ...a);
 
 function makeRunner() {
@@ -596,19 +596,29 @@ function register() {
     project!.story.trashAssets(ids, on);
     if (on) { const set = new Set(ids); const items = B().items().filter((i) => i.kind === 'asset' && i.ref && set.has(i.ref)).map((i) => i.id); if (items.length) B().remove(items); }
   })));
-  /** Empty the trash: delete the files of trashed assets that nothing refers to (imports). Generated files are part of the lineage and stay hidden. */
+  /** Delete forever: the file leaves the disk, and the canvas, story takes and shot inputs forget it. Not undoable. */
   h('libraryPurge', async (ids: string[]) => {
     if (!project) return { deleted: 0, kept: 0 };
-    const p = project; const want = new Set(ids); const free = new Set(p.assets.unreferenced().map((a) => a.id));
-    let deleted = 0, kept = 0;
-    for (const id of want) {
-      if (!p.story.meta(id).trashed) continue;
-      const a = p.assets.get(id); if (!a) continue;
-      if (!free.has(id)) { kept++; continue; }
-      await import('node:fs/promises').then((fs) => fs.rm(p.assets.pathFor(a), { force: true }));
-      p.db.run('DELETE FROM assets WHERE id = ?', id); p.docs.set('asset_meta', id, undefined, 'Purge'); deleted++;
+    const p = project, fsp = await import('node:fs/promises'); const gone: string[] = []; let kept = 0;
+    for (const id of new Set(ids)) {
+      if (!p.assets.get(id)) continue;
+      // a waiting or running job still needs the file
+      if (p.db.get("SELECT 1 AS x FROM job_inputs i JOIN jobs j ON j.id = i.job_id WHERE i.asset_id = ? AND j.status IN ('queued','running')", id)) { kept++; continue; }
+      try {
+        await p.assets.purge(id); gone.push(id);
+        for (const f of [path.join(p.dir, 'thumbs', `${id}.jpg`), path.join(p.dir, 'proxies', `${id}.mp4`)]) await fsp.rm(f, { force: true });
+      } catch (e) { kept++; log.warn('app', `could not delete ${id.slice(0, 8)}: ${(e as Error).message}`); }
     }
-    send('board'); return { deleted, kept };
+    if (gone.length) {
+      const set = new Set(gone);
+      p.docs.batch('Delete forever', () => {
+        const items = B().items().filter((i) => i.kind === 'asset' && i.ref && set.has(i.ref)).map((i) => i.id); if (items.length) B().remove(items);
+        p.story.forgetTakes(gone); p.manual.forget(gone);
+        for (const id of gone) p.docs.set('asset_meta', id, undefined);
+      });
+      for (const j of p.jobs.list()) if (p.jobs.outputs(j.id).some((o) => set.has(o.assetId))) send('job', jobView(j));
+    }
+    send('board'); return { deleted: gone.length, kept };
   });
   h('boardConnect', (f: string, t: string, slot?: string) => changed(() => B().connect(f, t, slot)));
   h('boardDisconnect', (id: string) => changed(() => B().disconnect(id)));
@@ -1116,8 +1126,8 @@ function register() {
   h('assets', async () => {
     if (!project) return [];
     // older imports may lack size/duration: fill them in once
-    for (const a of project.db.all<{ id: string }>("SELECT id FROM assets WHERE width IS NULL AND kind IN ('image','video')")) await probeAsset(project, a.id);
-    return project.db.all('SELECT * FROM assets ORDER BY created_at DESC');
+    for (const a of project.db.all<{ id: string }>("SELECT id FROM assets WHERE width IS NULL AND kind IN ('image','video') AND meta NOT LIKE '%\"purged\":true%'")) await probeAsset(project, a.id);
+    return project.db.all<{ meta: string }>('SELECT * FROM assets ORDER BY created_at DESC').filter((a) => !isPurged(a));
   });
   h('importAssets', async () => {
     if (!project) return [];

@@ -161,6 +161,10 @@ export class StoryStore {
   private dropTake(s: Shot, assetId: string) {
     this.docs.set(SHOT, s.id, { ...s, takes: s.takes.filter((t) => t.assetId !== assetId), pick: s.pick === assetId ? undefined : s.pick });
   }
+  /** Files deleted for good: they are no longer takes of any shot. */
+  forgetTakes(assetIds: string[]) {
+    this.docs.batch('Remove takes', () => { for (const id of assetIds) for (const s of this.shots()) if (s.takes.some((t) => t.assetId === id)) this.dropTake(s, id); });
+  }
   removeTake(shotId: string, assetId: string) { const s = this.shot(shotId); if (s) { this.docs.batch('Remove take', () => this.dropTake(s, assetId)); } }
 
   setTakeStatus(shotId: string, assetId: string, status: TakeStatus) {

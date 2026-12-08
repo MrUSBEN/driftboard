@@ -250,14 +250,14 @@ export function StoryManual({ selectedAssets, focus, notify, openAuto }: { selec
         const tiles = await frameTiles(sh); if ('error' in tiles) return notify(tiles.error);
         idea = textFor(sh, 'frame', sh.frame.prompt, new Map(tiles.map((t, k) => [t.id ?? '', k + 1] as [string, number]))) || sh.name;
         p = frameModel(tiles.length, sh.frame.profileId); if (!p) return notify('No image model is on.');
-        tiles.slice(0, capacity(p)).forEach((t, i) => inputs.push({ n: i + 1, role: `${t.role} reference picture`, name: assetName(assets.get(t.asset)!, story.meta) }));
+        tiles.slice(0, capacity(p)).forEach((t, i) => inputs.push({ n: i + 1, role: `${t.role} reference picture`, name: assets.has(t.asset) ? assetName(assets.get(t.asset)!, story.meta) : undefined }));
       } else {
         idea = textFor(sh, 'clip', sh.clip.prompt, clipNums(sh)) || sh.name;
         p = clipModel(sh); if (!p) return notify('No video model fits this shot.');
         if (startOf(sh) && hasRole(p, 'first_frame')) inputs.push({ n: 1, role: 'the literal first frame (opening frame) of the video' });
-        else { const off = sh.seam === 'held' && sh.frame.pick ? 1 : 0; clipRefs(sh).forEach((i, k) => inputs.push({ n: k + 1 + off, role: `${i.role} reference picture`, name: assetName(assets.get(i.asset)!, story.meta) })); }
-        if (p.slots.some((s) => s.type === 'video_list')) clipMedia(sh, 'video').forEach((i, k) => inputs.push({ n: k + 1, role: `reference video <Video ${k + 1}>: motion or look to follow`, name: assetName(assets.get(i.asset)!, story.meta) }));
-        if (p.slots.some((s) => s.type === 'audio_list')) clipMedia(sh, 'audio').forEach((i, k) => inputs.push({ n: k + 1, role: `reference audio <Audio ${k + 1}>: a voice or sound to keep`, name: assetName(assets.get(i.asset)!, story.meta) }));
+        else { const off = sh.seam === 'held' && sh.frame.pick ? 1 : 0; clipRefs(sh).forEach((i, k) => inputs.push({ n: k + 1 + off, role: `${i.role} reference picture`, name: assets.has(i.asset) ? assetName(assets.get(i.asset)!, story.meta) : undefined })); }
+        if (p.slots.some((s) => s.type === 'video_list')) clipMedia(sh, 'video').forEach((i, k) => inputs.push({ n: k + 1, role: `reference video <Video ${k + 1}>: motion or look to follow`, name: assets.has(i.asset) ? assetName(assets.get(i.asset)!, story.meta) : undefined }));
+        if (p.slots.some((s) => s.type === 'audio_list')) clipMedia(sh, 'audio').forEach((i, k) => inputs.push({ n: k + 1, role: `reference audio <Audio ${k + 1}>: a voice or sound to keep`, name: assets.has(i.asset) ? assetName(assets.get(i.asset)!, story.meta) : undefined }));
       }
       const dur = p && durSlot(p);
       const r = await api.llmEnhance({ profileId: p.id, idea, seconds: stage === 'clip' ? sh.clip.seconds ?? (dur as { wfDefault?: number } | undefined)?.wfDefault : undefined, inputs, kind: stage === 'clip' && sh.seam === 'held' ? 'continue-held' : undefined, previousPrompt: stage === 'clip' ? prevShot(sh)?.clip.prompt : undefined });

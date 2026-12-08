@@ -225,6 +225,22 @@ export class ManualStore {
     this.addDivider(storyId, name, at === 0 ? null : list[at - 1]!.id);
   }
 
+  /** Files deleted for good: take them out of every shot (inputs, tries, picks, seam picture) and the shelf. */
+  forget(assetIds: string[]) {
+    const gone = new Set(assetIds), has = (x?: string) => !!x && gone.has(x);
+    this.docs.batch('Remove deleted files', () => {
+      for (const r of this.docs.list<MRef>(REF)) if (gone.has(r.value.asset)) this.removeRef(r.id);
+      for (const r of this.docs.list<MItem>(ITEM)) {
+        const sh = r.value; if (sh.kind !== 'shot') continue;
+        const clean = <T extends MFrame | MClip>(st: T): T => ({ ...st, inputs: (st.inputs ?? []).filter((i) => !gone.has(i.asset)), extra: st.extra.filter((x) => !gone.has(x)), pick: has(st.pick) ? undefined : st.pick });
+        const frame = clean(sh.frame), clip = clean(sh.clip);
+        if (has(frame.seamAsset)) { frame.seamAsset = undefined; frame.seamFrom = undefined; frame.seamEnhanced = undefined; }
+        const next = { ...sh, frame, clip };
+        if (JSON.stringify(next) !== JSON.stringify(sh)) this.docs.set(ITEM, sh.id, next);
+      }
+    });
+  }
+
   addRef(storyId: string, name: string, group: string, asset: string): MRef | undefined {
     if (this.docs.list<MRef>(REF).some((r) => r.value.storyId === storyId && r.value.asset === asset)) return undefined;
     const order = this.docs.list<MRef>(REF).reduce((m, r) => Math.max(m, r.value.order), 0) + 1;

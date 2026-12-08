@@ -1,4 +1,5 @@
 import { hit } from './keys.ts';
+import { deleteForever } from './purge.ts';
 import { takeLibraryView } from './goto.ts';
 import { assetName } from './Canvas.tsx';
 import { sendToStory } from './sendToStory.ts';
@@ -89,11 +90,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
   const askDelete = () => { if (sel.length) setDel([...sel]); };
   const doDelete = async (ids: string[]) => { setDel(null); await api.libraryTrash(ids, true); setSel([]); showToast(`Moved ${ids.length} item${ids.length === 1 ? '' : 's'} to the Trash`, { undo: () => void api.boardUndo(), ms: 12000 }); };
   const restore = async (ids: string[]) => { await api.libraryTrash(ids, false); setSel([]); notify(`Restored ${ids.length}`); };
-  const askPurge = (ids: string[]) => setDlg({
-    title: `Delete ${ids.length} ${ids.length === 1 ? 'file' : 'files'} forever?`, okLabel: 'Delete forever', danger: true, fields: [],
-    message: 'This removes the files from the disk and cannot be undone. Files that are part of the generation history (anything made by a job) cannot be removed and stay in the Trash.',
-    ok: async () => { setDlg(null); const r = await api.libraryPurge(ids); setSel([]); notify(`${r.deleted} deleted forever${r.kept ? `, ${r.kept} kept (part of the history)` : ''}`); },
-  });
+  const askPurge = async (ids: string[]) => { if (await deleteForever(ids, usage, notify)) setSel([]); };
   const askRename = () => {
     const ids = sel.length ? [...sel] : [];
     if (ids.length === 1) {
@@ -143,7 +140,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
     if (r.ok) notify(r.count === 1 ? `Saved to ${r.path}` : `${r.count} files saved as ${r.path}`); else if (!r.cancelled) notify(r.error);
   };
   const items: MenuItem[] = trashView
-    ? (sel.length ? [{ label: `Restore ${sel.length}`, icon: 'restore', onClick: () => void restore([...sel]) }, { sep: true }, { label: 'Delete forever…', icon: 'trash', danger: true, onClick: () => askPurge([...sel]) }] : [{ label: 'Select all', icon: 'grid', onClick: () => setSel(shown.map((x) => x.id)) }])
+    ? (sel.length ? [{ label: `Restore ${sel.length}`, icon: 'restore', onClick: () => void restore([...sel]) }, { sep: true }, { label: 'Delete forever…', icon: 'trash', danger: true, onClick: () => void askPurge([...sel]) }] : [{ label: 'Select all', icon: 'grid', onClick: () => setSel(shown.map((x) => x.id)) }])
     : sel.length ? [
       { header: 'Name' },
       { label: sel.length === 1 ? 'Rename…' : `Rename ${sel.length} in order…`, icon: 'pencil', onClick: askRename },
@@ -159,6 +156,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
       { label: sel.length === 1 ? 'Download…' : `Download ${sel.length} as zip…`, icon: 'export', onClick: () => void download() },
       { sep: true },
       { label: `Delete${sel.length > 1 ? ` ${sel.length}` : ''}…`, icon: 'trash', danger: true, hint: 'Del', sub: 'To the Trash; Undo brings it back', onClick: askDelete },
+      { label: `Delete forever${sel.length > 1 ? ` (${sel.length})` : ''}…`, icon: 'trash', danger: true, sub: 'From the disk; cannot be undone', onClick: () => void askPurge([...sel]) },
     ] : [{ label: 'Select all', icon: 'grid', hint: 'Ctrl+A', onClick: () => setSel(shown.map((x) => x.id)) }, { label: 'Import files…', icon: 'import', onClick: () => void importFiles() }, { label: 'New folder…', icon: 'folder', onClick: () => askNewFolder() }];
   const importFiles = async () => { const a = await api.importAssets(); if (a.length) await api.boardAddAssets(a.map((x) => x.id), 0, 0); };
 

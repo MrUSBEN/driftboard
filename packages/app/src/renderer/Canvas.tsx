@@ -1,4 +1,5 @@
 import { sendToStory } from './sendToStory.ts';
+import { deleteForever } from './purge.ts';
 import { openEdit } from './sketch/docs.ts';
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTheme } from './theme/theme.ts';
@@ -53,7 +54,7 @@ const fitPad = (frac: number) => ({ left: px(insets.left + 24), right: px(insets
 
 export function Canvas({ act, selected, focus }: { act: CanvasActions; selected: string[]; focus: { assetId: string; n: number } | null }) {
   const theme = useTheme().effective;
-  const { board, jobs, assets, profiles, progress, story } = useContext(C);
+  const { board, jobs, assets, profiles, progress, story, usage } = useContext(C);
   const rf = useReactFlow();
   const updateInternals = useUpdateNodeInternals();
   const wrap = useRef<HTMLDivElement>(null);
@@ -455,6 +456,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     ...arrangeItems,
     { sep: true },
     { label: `Delete${sel.length > 1 ? ` ${sel.length}` : ''}`, icon: 'trash', danger: true, hint: 'Del', sub: 'From the canvas; the file stays in the Library', title: 'Ctrl+Z undoes.', onClick: removeSel },
+    ...(selAssets.length ? [{ label: `Delete forever${selAssets.length > 1 ? ` (${selAssets.length})` : ''}…`, icon: 'trash' as IconName, danger: true, sub: 'From the disk; cannot be undone', onClick: () => void deleteForever([...new Set(selAssets.map((x) => x.asset.id))], usage, act.notify) }] : []),
   ];
   const paneItems: MenuItem[] = [
     { header: 'Add' },

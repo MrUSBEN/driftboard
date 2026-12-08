@@ -18,6 +18,8 @@ const KINDS: Record<string, AssetKind> = {
   mp4: 'video', mov: 'video', webm: 'video', mkv: 'video',
   wav: 'audio', mp3: 'audio', flac: 'audio', m4a: 'audio', ogg: 'audio', aac: 'audio',
 };
+/** whether the user deleted this file forever */
+export const isPurged = (a: { meta: string }): boolean => { try { return !!(JSON.parse(a.meta || '{}') as { purged?: boolean }).purged; } catch { return false; } };
 export const kindOf = (ext: string): AssetKind => KINDS[ext.toLowerCase()] ?? 'other';
 
 export function hashFile(file: string): Promise<string> {
@@ -45,7 +47,7 @@ export class AssetStore {
     const ext = path.extname(src).slice(1).toLowerCase() || 'bin';
     const dest = this.pathFor({ id, ext });
     const existing = this.get(id);
-    if (existing && (await exists(dest))) return existing;
+    if (existing && (await exists(dest))) { if (isPurged(existing)) this.setPurged(existing, false); return this.get(id)!; }
     await fs.mkdir(path.dirname(dest), { recursive: true });
     if (!(await exists(dest))) {
       const tmp = `${dest}.${randomUUID().slice(0, 8)}.tmp`;
@@ -62,7 +64,24 @@ export class AssetStore {
       id, ext, kindOf(ext), bytes, info.width ?? null, info.height ?? null, info.durationMs ?? null, info.fps ?? null,
       info.hasAudio === undefined ? null : info.hasAudio ? 1 : 0, /^(\.in-|edit-|frame-)/.test(path.basename(src)) ? null : path.basename(src), JSON.stringify(info.meta ?? {}),
     );
+    if (existing && isPurged(existing)) this.setPurged(existing, false);
     return this.get(id)!;
+  }
+
+  /**
+   * Delete the file for good. The row stays as a marker, because the generation history (what a job took and made)
+   * points at it; the app no longer shows it. The same content coming in again brings it back.
+   */
+  async purge(id: string): Promise<boolean> {
+    const a = this.get(id); if (!a) return false;
+    await fs.rm(this.pathFor(a), { force: true });
+    this.setPurged(a, true);
+    return true;
+  }
+  private setPurged(a: Asset, on: boolean) {
+    const meta = JSON.parse(a.meta || '{}') as Record<string, unknown>;
+    if (on) meta.purged = true; else delete meta.purged;
+    this.db.run('UPDATE assets SET meta = ? WHERE id = ?', JSON.stringify(meta), a.id);
   }
 
   async importBuffer(data: Uint8Array, ext: string, info: AssetInfo = {}): Promise<Asset> {
@@ -93,6 +112,7 @@ export class AssetStore {
   async verify(deep = false): Promise<{ id: string; problem: 'missing' | 'size' | 'hash' }[]> {
     const bad: { id: string; problem: 'missing' | 'size' | 'hash' }[] = [];
     for (const a of this.db.all<Asset>('SELECT * FROM assets')) {
+      if (isPurged(a)) continue;
       const p = this.pathFor(a);
       const st = await fs.stat(p).catch(() => null);
       if (!st) bad.push({ id: a.id, problem: 'missing' });
