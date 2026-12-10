@@ -13,7 +13,7 @@ import { trimmedCopies } from './shared.tsx';
 import { useStore, useUsage, joinForTimeline } from './editorBridge.tsx';
 import { applyPicks } from '@driftboard/editor';
 import { Icon } from './ui/Icon.tsx';
-import { Button, IconButton, Menu, Popover, Seg, Empty, type MenuItem } from './ui/ui.tsx';
+import { Button, IconButton, Menu, Popover, Seg, Empty, type MenuItem, InfoTip } from './ui/ui.tsx';
 import { Thumb, Capsule, GenButton, type StepState } from './ManualParts.tsx';
 import { ScriptPanel } from './ScriptPanel.tsx';
 import { AddSource } from './AddSource.tsx';
@@ -473,7 +473,7 @@ function Shelf({ refs, sid, open, toggle, env }: { refs: MRef[]; sid: string; op
             </div>))}</div>
         </div>)}
         <div className="mRow"><AddSource kinds={['image']} selected={env.selected} exclude={refs.map((r) => r.asset)} className="btn sm" label="Add to the shelf" what="Add pictures to the shelf." onPick={(ids) => add(ids)} />
-          <span className="xs faint">Drag a reference onto a shot, or right-click it to rename, group or remove.</span></div>
+          <InfoTip>Drag a reference onto a shot, or right-click it to rename, group or remove.</InfoTip></div>
       </div>}
     </div>
   );

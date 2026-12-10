@@ -6,7 +6,7 @@ import { openEdit } from './sketch/docs.ts';
 import { MentionBox, resolveMentions } from './MentionBox.tsx';
 import { AddSource } from './AddSource.tsx';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Notice, Popover, Spinner, Tile } from './ui/ui.tsx';
+import { Button, Notice, Popover, Spinner, Tile, InfoTip } from './ui/ui.tsx';
 import { TrimDialog } from './MediaDialogs.tsx';
 import { openUpscale } from './UpscaleDialog.tsx';
 import type { MediaOp } from '@driftboard/media';
@@ -127,8 +127,8 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
       <button type="button" className={`prepB${small ? ' small' : ''}`} aria-haspopup="dialog" aria-expanded={!!anchor} title={small ? `${sizeText(a)}: smaller than the ${targetMp} MP this runs at. Click to enhance or resize.` : `${sizeText(a)}. Prepare this input: enhance, resize, replace`} onClick={(e) => { setAnchor(anchor ? null : e.currentTarget); setErr(''); }}><Icon name="prep" size={10} />{small ? 'small' : 'Prepare'}</button>
       {anchor && <Popover anchor={anchor} onClose={() => setAnchor(null)} width={360}>
         <div className="row" style={{ alignItems: 'flex-start' }}><Tile src={thumbUrl(id)} style={{ width: 84 }} />
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><h4>Prepare input</h4><span className="mono xs">{sizeText(a) || 'size unknown'}</span>
-            {targetMp ? (small ? <span className="xs" style={{ color: 'var(--warn)' }}>smaller than the {targetMp} MP this runs at</span> : mp > targetMp * 1.5 ? <span className="xs faint">bigger than the {targetMp} MP this runs at (scaled when it runs; scale it down here to keep a smaller copy)</span> : <span className="xs faint">fits the {targetMp} MP this runs at</span>) : null}</div></div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><h4>Prepare input <InfoTip>The original stays. The new picture is saved in the Library and takes its place here.</InfoTip></h4><span className="mono xs">{sizeText(a) || 'size unknown'}</span>
+            {targetMp ? (small ? <span className="xs" style={{ color: 'var(--warn)' }}>smaller than the {targetMp} MP this runs at</span> : mp > targetMp * 1.5 ? <span className="xs faint">bigger than the {targetMp} MP this runs at <InfoTip>Scaled when it runs; scale it down here to keep a smaller copy.</InfoTip></span> : <span className="xs faint">fits the {targetMp} MP this runs at</span>) : null}</div></div>
         <Button size="sm" icon="wand" style={{ justifyContent: 'flex-start' }} disabled={!editor} on={form} title={editor ? 'Sharpen, add detail or change the picture with the edit model, using the prompt below. The result replaces it here' : 'No image-edit workflow is installed'} onClick={() => setForm((f) => !f)}>Enhance with the edit model…</Button>
         {form && editor && <div className="prepForm">
           <span className="lbl">What to do with the picture ({editor.title})</span>
@@ -140,7 +140,6 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
             <Button size="sm" kind="quiet" disabled={!!busy || prompt === ENHANCE_PROMPT} onClick={() => setPrompt(ENHANCE_PROMPT)}>Back to the default prompt</Button>
             {job && <Button size="sm" kind="quiet" onClick={() => void api.cancel(job)}>Cancel</Button>}
           </div>
-          <span className="xs faint">The original stays. The new picture is saved in the Library and takes its place here.</span>
         </div>}
         <Button size="sm" icon="brush" style={{ justifyContent: 'flex-start' }} disabled={!editor} title="Draw on it, cut out, change a part with AI. Use in place puts the result here" onClick={() => { setAnchor(null); openEdit([id], onReplace); }}>Edit this picture…</Button>
         <span className="lbl">Resize only (a new picture; the original stays)</span>

@@ -4,7 +4,7 @@ import { C, api, type Slot } from './shared.tsx';
 import { SlotField } from './SlotField.tsx';
 import { confirmUser } from './Ask.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
-import { Button, IconButton, Notice, Seg, Spinner, Toggle } from './ui/ui.tsx';
+import { Button, IconButton, Notice, Seg, Spinner, Toggle, InfoTip } from './ui/ui.tsx';
 import type { Candidate, FormField } from '@driftboard/profiles/src/import.ts';
 import type { WorkflowRead } from '../main/workflows.ts';
 import './workflowImport.css';
@@ -130,7 +130,7 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
           <div className="row"><Button kind="primary" icon="create" disabled={!ready} onClick={() => { window.dispatchEvent(new CustomEvent('driftboard-open-profile', { detail: done })); onClose(); }}>Try it in Create</Button><Button onClick={() => setShowDone(false)}>Change it more</Button></div></div>
       ) : !read ? (
         !req.profileId && <div className="wfPick">
-          <div className="card"><h3>From a file</h3><span className="small dim">A workflow saved in ComfyUI (Export or Export (API)), or a picture or clip ComfyUI made: the workflow is stored inside it. You can also drop the file here.</span>
+          <div className="card"><h3>From a file <InfoTip>A workflow saved in ComfyUI (Export or Export (API)), or a picture or clip ComfyUI made: the workflow is stored inside it. You can also drop the file here.</InfoTip></h3>
             <Button icon="import" onClick={() => void get('Reading the file…', api.workflowPick)}>Choose a file…</Button></div>
           <div className="card"><h3>From your ComfyUI</h3><span className="small dim">The workflows saved in the running ComfyUI.</span>
             {list === null ? <Spinner /> : list.length ? <><input className="inp" placeholder="Search" aria-label="Search ComfyUI workflows" value={lq} onChange={(e) => setLq(e.target.value)} /><div className="wfList">{list.filter((x) => x.path.toLowerCase().includes(lq.toLowerCase())).map((x) => <button key={x.path} type="button" className="mi" onClick={() => void get('Reading the workflow…', () => api.workflowComfy(x.path))}><span className="mt">{x.path.replace(/[.]json$/i, '')}</span><span className="xs faint">{x.modified ? new Date(x.modified).toLocaleDateString() : ''}</span></button>)}</div></> : <span className="xs faint">None found (is ComfyUI running?).</span>}</div>

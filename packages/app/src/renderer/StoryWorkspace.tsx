@@ -18,7 +18,7 @@ import { useDirector, loadDirector, resetDirectorHistory, setSyncTarget, syncNow
 import { registerUndo, undoChanged } from './undoRouter.ts';
 import { takeStoryGoto } from './goto.ts';
 import { Icon, type IconName } from './ui/Icon.tsx';
-import { Button, Card, Chip, Dialog, Empty, IconButton, Menu, Notice, Progress, Section, Spinner, Stepper, Tile, type MenuItem } from './ui/ui.tsx';
+import { Button, Card, Chip, Dialog, Empty, IconButton, Menu, Notice, Progress, Section, Spinner, Stepper, Tile, type MenuItem, InfoTip } from './ui/ui.tsx';
 
 type Stage = PlanStage | 'shots';
 const FRAMINGS = ['wide', 'medium', 'close', 'extreme-close', 'over-the-shoulder', 'low-angle', 'high-angle', 'top-down'];
@@ -118,7 +118,7 @@ function StoriesHome({ runs, refreshRuns, notify, openStage, openStory }: { runs
   return (
     <div className="pb">
       <div className="ph0 row"><h2 style={{ flex: 1 }}>Stories</h2><ViewBar value={view} onChange={setView} /></div>
-      <div className="row"><Button kind="primary" icon="plus" onClick={() => setChooser(true)}>New story…</Button><span className="xs faint" style={{ flex: 1 }}>A story holds its script, bible, storyboard and shots. Double-click a name to rename it.</span></div>
+      <div className="row"><Button kind="primary" icon="plus" onClick={() => setChooser(true)}>New story…</Button><span style={{ flex: 1 }}><InfoTip>A story holds its script, bible, storyboard and shots. Double-click a name to rename it.</InfoTip></span></div>
       <div className={viewClass(view)}>
         {story.stories.map((c) => {
           const r = runOf(c.id); const b = r?.state?.bible; const nBible = (b?.characters?.length ?? 0) + (b?.places?.length ?? 0) + (b?.props?.length ?? 0);
@@ -166,8 +166,8 @@ function NewStoryDialog({ onClose, notify, openStage, openStory }: { onClose: ()
   };
   return (
     <Dialog title="New story" width="w2" onClose={onClose} footer={<Button kind="quiet" onClick={onClose}>Cancel</Button>}>
-      <label className="field"><span className="lbl">Name <span className="xs faint">(optional; you can change it any time)</span></span><input className="inp" autoFocus value={name} placeholder={`Story ${story.stories.length + 1}`} onChange={(e) => setName(e.target.value)} /></label>
-      <span className="small dim">How do you want to start? You can use every stage later, whichever you pick.</span>
+      <label className="field"><span className="lbl">Name <InfoTip>Optional; you can change it any time.</InfoTip></span><input className="inp" autoFocus value={name} placeholder={`Story ${story.stories.length + 1}`} onChange={(e) => setName(e.target.value)} /></label>
+      <span className="small dim">How do you want to start? <InfoTip>You can use every stage later, whichever you pick.</InfoTip></span>
       <div className="chooser">
         {opts.map((o) => <button key={o.title} type="button" className="dcard hover chooseCard" onClick={() => void make(o)}><Icon name={o.icon} size="l" /><b>{o.title}</b><span className="small dim">{o.text}</span></button>)}
       </div>
@@ -261,7 +261,6 @@ function WorkingCard() {
     <div className="working wsWorking" role="status">
       <div className="row"><Spinner /><b className="small" style={{ flex: 1 }}>{label}{p && p.total > 1 ? ` · ${p.done} of ${p.total}` : ''}</b><Button size="sm" onClick={() => void (dir || w ? api.directorCancel() : api.llmCancel())}>Cancel</Button></div>
       <Progress value={p && p.total > 1 ? p.done / p.total : undefined} label={label} />
-      <span className="xs dim">The LLM is working. You can keep using the app; the status bar shows it too.</span>
     </div>
   );
 }
@@ -479,8 +478,7 @@ function ShotsStage({ selectedAssets, focus, notify, openDraft, storyId }: { sel
         </div>
         <label className="check small"><input type="checkbox" checked={alsoTaken} onChange={(e) => setAlsoTaken(e.target.checked)} />Also shots that already have takes</label>
         {sizeOk && <Section title="Size of every shot you run" icon="fit" count={sizeNow ? `· ${sizeNow.w}×${sizeNow.h}` : undefined} fold foldKey="storySize" defaultOpen={false}>
-          <SizeChooser value={size} onChange={setSize} step={sizeInfo(chosen!).step} />
-          <span className="xs faint">Shots that start from a picture follow its aspect when this says Film. One shot can be changed with Open in Create.</span>
+          <SizeChooser value={size} onChange={setSize} step={sizeInfo(chosen!).step} /><InfoTip>Shots that start from a picture follow its aspect when this says Film. One shot can be changed with Open in Create.</InfoTip>
         </Section>}
         {noFrame.length > 0 && <Notice tone="warn"><span>{chosen!.title} must start from a picture: {noFrame.length} shot{noFrame.length === 1 ? ' has' : 's have'} no first frame and {noFrame.length === 1 ? 'is' : 'are'} not run by it.</span>{needStart.length > 0 && maker && <div className="row"><Button size="sm" title={`Compose one picture per shot from the bible with ${maker.title}; it becomes the shot's first frame`} onClick={() => void makeStartFrames()}>Make {needStart.length} from the bible</Button></div>}</Notice>}
         <div className="row wrap">

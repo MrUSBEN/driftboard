@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Dialog, Seg } from './ui/ui.tsx';
+import { Button, Dialog, Seg, InfoTip } from './ui/ui.tsx';
 import { thumbUrl, proxyUrl, assetUrl, getVolume, VolumeSlider, type Asset } from './shared.tsx';
 import { ratioOf } from './size.tsx';
 
@@ -85,11 +85,10 @@ export function TrimDialog({ asset, onOk, onCancel }: { asset: Asset; onOk: (sta
         <div className="row" style={{ flexWrap: 'wrap' }}>
           <Button size="sm" onClick={() => setRange([Math.min(pos, range[1] - 0.1), range[1]])}>Start here</Button>
           <Button size="sm" onClick={() => setRange([range[0], Math.max(pos, range[0] + 0.1)])}>End here</Button>
-          <Button size="sm" icon="play" onClick={playRange}>Play selection</Button><VolumeSlider />
+          <Button size="sm" icon="play" onClick={playRange}>Play selection</Button><VolumeSlider /> <InfoTip>Click the bar to move the playhead; drag the two handles to set where the new clip starts and ends. The original stays.</InfoTip>
           <span className="sp" />
           <span className="mono xs">keep {fmt(range[0])} → {fmt(range[1])} · {fmt(range[1] - range[0])} of {fmt(dur)}</span>
         </div>
-        <span className="small dim">Click the bar to move the playhead; drag the two handles to set where the new clip starts and ends. The original stays.</span>
     </Dialog>
   );
 }

@@ -2,7 +2,7 @@
    everything at once; only new clips need a check. Every fix makes a copy, says what changed, and can be undone at any time. */
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { C, api, thumbUrl } from './shared.tsx';
-import { Button, Dialog, IconButton, Notice, Seg, Spinner } from './ui/ui.tsx';
+import { Button, Dialog, IconButton, Notice, Seg, Spinner, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import type { ClipCut, DriftNums, DriftRow, LookReq } from '../main/api.ts';
 
@@ -162,7 +162,7 @@ function ClipView({ i, items, rows, lens, refIndex, busy, onLook, onJoin, onFlas
         </figure>
       </div>
       {err && <Notice tone="bad">{err}</Notice>}
-      {view === 'join' && <div className="row"><span className="xs faint" style={{ flex: 1 }}>The preview is worked out; the applied result gets one more correction pass.</span><Button kind="primary" size="sm" icon="check" disabled={busy} onClick={onJoin}>Smooth the join</Button></div>}
+      {view === 'join' && <div className="row"><span style={{ flex: 1 }}><InfoTip>The preview is worked out; the applied result gets one more correction pass.</InfoTip></span><Button kind="primary" size="sm" icon="check" disabled={busy} onClick={onJoin}>Smooth the join</Button></div>}
       {fk && <div className="row"><span className="xs faint" style={{ flex: 1 }}>{(fk.a / fps).toFixed(2)} to {(fk.b / fps).toFixed(2)} s, {fk.peak > 0 ? '+' : ''}{fk.peak} levels</span>{fl.length > 1 && <Button size="sm" disabled={busy} onClick={() => onFlash(fl.map((f) => ({ from: f.from, to: f.to })))}>Smooth all {fl.length}</Button>}<Button kind="primary" size="sm" icon="check" disabled={busy} onClick={() => onFlash([{ from: fk.from, to: fk.to }])}>Smooth this flash</Button></div>}
       {view === 'look' && <>
         <div className="row wrap">

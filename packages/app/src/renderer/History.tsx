@@ -9,7 +9,7 @@ import { createPortal } from 'react-dom';
 import { clearRisk, relatives, type HAssetState, type HLabel, type HNode } from '@driftboard/core/src/history.ts';
 import type { HistoryView, ClearedItem } from '../main/history.ts';
 import { C, api, assetUrl, thumbUrl } from './shared.tsx';
-import { Button, Dialog, Empty, IconButton, Menu, Notice, Seg, Spinner, showToast, type MenuItem } from './ui/ui.tsx';
+import { Button, Dialog, Empty, IconButton, Menu, Notice, Seg, Spinner, showToast, type MenuItem, InfoTip } from './ui/ui.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
 import { showOnCanvas } from './MediaPeek.tsx';
 import { assetName } from './Canvas.tsx';
@@ -202,7 +202,7 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
         <span className="small"><b>{sel.size}</b> ticked · {gb(selBytes)}</span>
         <Button kind="danger-solid" icon="trash" disabled={!sel.size || busy} onClick={startClear}>{busy ? 'Clearing…' : `Clear ${sel.size || ''} ${sel.size === 1 ? 'file' : 'files'}…`}</Button>
       </footer>}
-      {mode === 'view' && <footer className="hiFoot"><span className="small dim">{LEGEND.map((l) => <span key={l} className={'hiKey l-' + l}><i />{LABELS[l].text}</span>)}</span><span className="sp" /><span className="small dim">Drag to move · wheel to zoom · click a file for its trail · right-click for more</span><Button size="sm" icon="trash" onClick={() => setMode('clean')}>Clean up…</Button></footer>}
+      {mode === 'view' && <footer className="hiFoot"><span className="small dim">{LEGEND.map((l) => <span key={l} className={'hiKey l-' + l}><i />{LABELS[l].text}</span>)}</span><span className="sp" /><InfoTip label="How to move around">Drag to move · wheel to zoom · click a file for its trail · right-click for more</InfoTip><Button size="sm" icon="trash" onClick={() => setMode('clean')}>Clean up…</Button></footer>}
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.id)} label="File" onClose={() => setMenu(null)} />}
       {ask && risk && h && <ClearDialog h={h} ids={ask.ids} risk={risk} name={name} onCancel={() => setAsk(null)} onClear={(ids) => void doClear(ids)} />}
     </div>
@@ -324,7 +324,7 @@ function List({ h, mode, sel, focus, shown, name, title, onFocus, onTick, onMenu
 /* ---------- side panel: the focused file, why it stays or goes, its trail ---------- */
 function Side({ h, id, mode, sel, name, title, onFocus, onTick, onKeep, onClose, onCanvas }: { h: HistoryView; id: string | null; mode: Mode; sel: Set<string>; name: (id: string) => string; title: (n: HNode) => string; onFocus: (id: string) => void; onTick: (id: string) => void; onKeep: (id: string, on: boolean) => void; onClose: () => void; onCanvas: (id: string) => void }) {
   const s = id ? h.assets[id] : undefined;
-  if (!s || !id) return <aside className="hiSide empty"><Icon name="lineage" size="l" /><p className="small dim">Click a file to see why it stays or goes, what it was made from and what was made from it.</p></aside>;
+  if (!s || !id) return <aside className="hiSide empty"><Icon name="lineage" size="l" /><p className="small dim">Click a file to see its trail.</p></aside>;
   const n = h.nodes.find((x) => x.id === s.node), r = relatives(h, id);
   const strip = (ids: string[], label: string) => ids.length ? <div className="sec"><div className="xs dim">{label} ({ids.length})</div><div className="strip">{ids.slice(0, 24).map((x) => h.assets[x] && <Thumb key={x} s={h.assets[x]!} mode={mode} ticked={sel.has(x)} name={name(x)} onFocus={() => onFocus(x)} onTick={() => onTick(x)} onMenu={() => {}} />)}{ids.length > 24 && <span className="xs faint">+{ids.length - 24}</span>}</div></div> : null;
   const sibs = (n?.outputs ?? []).filter((x) => x !== id && h.assets[x]);

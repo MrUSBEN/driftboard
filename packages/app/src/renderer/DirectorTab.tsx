@@ -10,7 +10,7 @@ import type { ElementGen } from '@driftboard/director';
 import type { DirectorState } from '../main/api.ts';
 import { useDirector, setDirector, updDirector, runStep, interpretScript, loadDirector, directorNow } from './directorStore.ts';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Chip, Field, IconButton, Notice, Stepper, Tile } from './ui/ui.tsx';
+import { Button, Chip, Field, IconButton, Notice, Stepper, Tile, InfoTip } from './ui/ui.tsx';
 import { FilmBlocksCard } from './FilmBlocksCard.tsx';
 import { ShotFrames } from './ShotFrames.tsx';
 import type { Draft } from './shared.tsx';
@@ -78,7 +78,7 @@ export function DirectorStage({ stage, storyId, selectedAssets, notify, focus, g
 
   const fromPictures = !!boardN && !st.parsed;
   const planned = story.all.some((t) => t.scene.storyId === storyId && t.shots.some((s) => s.brief));
-  const pictureNote = fromPictures && <Notice><b>This story is being made from pictures on the Board.</b><span>Script and Bible are for starting from text: an idea or a script becomes a bible (characters, places, props) and then shots. You do not need them for a storyboard; the Board describes your pictures, builds the story and writes the prompts. You can still use the Bible to keep reference pictures of your characters.</span></Notice>;
+  const pictureNote = fromPictures && <Notice><span><b>This story is being made from pictures on the Board.</b> <InfoTip>Script and Bible are for starting from text: an idea or a script becomes a bible (characters, places, props) and then shots. You do not need them for a storyboard; the Board describes your pictures, builds the story and writes the prompts. You can still use the Bible to keep reference pictures of your characters.</InfoTip></span></Notice>;
 
   if (stage === 'script') return (
     <div className="stageBody">
@@ -96,8 +96,7 @@ export function DirectorStage({ stage, storyId, selectedAssets, notify, focus, g
         <Button kind="quiet" icon="import" onClick={async () => { const t = await api.directorImportFile(); if (t) setText(t); }}>Import file…</Button>
       </div>
       {st.interpreted !== undefined && <div className="dcard" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div className="h3">Check the script</div>
-        <span className="small dim">The LLM rewrote your text as a script. Check that nothing of yours is lost or changed, edit anything, then use it. Scenes, places, characters and dialogue are taken from it exactly.</span>
+        <div className="h3">Check the script <InfoTip>The LLM rewrote your text as a script. Check that nothing of yours is lost or changed, edit anything, then use it. Scenes, places, characters and dialogue are taken from it exactly.</InfoTip></div>
         {missing.length > 0 && <Notice tone="warn"><b>Lines you wrote that are lost or changed here (fix them below):</b>{missing.map((m, i) => <span key={i}>{m.speaker}: “{m.line}”{m.saidBy ? ` (the script gives it to ${m.saidBy})` : ' (missing)'}</span>)}</Notice>}
         <div className="scriptCheck">
           <div><span className="lbl">What you wrote</span><div className="srcText">{st.scriptText}</div></div>
@@ -105,7 +104,7 @@ export function DirectorStage({ stage, storyId, selectedAssets, notify, focus, g
         </div>
         <div className="row">
           <Button kind="primary" disabled={!interp.trim()} onClick={async () => { if (interp !== (st.interpreted ?? '')) await api.directorSetInterpreted(interp); setDirector(await keepLink(await api.directorUseInterpreted(), st.name)); notify('Using this script. Next: the Bible.'); }}>Use this script</Button>
-          {st.parsed && st.parsed.text.trim() === interp.trim() ? <Chip tone="ok" icon="check">in use</Chip> : <span className="xs dim">not in use yet: the bible, scenes and shots are built from the script in use.</span>}
+          {st.parsed && st.parsed.text.trim() === interp.trim() ? <Chip tone="ok" icon="check">in use</Chip> : <span className="xs dim">not in use yet <InfoTip>The bible, scenes and shots are built from the script in use.</InfoTip></span>}
         </div>
       </div>}
       {st.parsed && <Notice><span>{st.parsed.mode === 'screenplay' ? `Screenplay: ${st.parsed.scenes.length} scenes` : 'Loose story: the LLM plans the scenes in Shots'} · characters: {st.parsed.characters.join(', ') || 'none found'}</span>
@@ -121,7 +120,7 @@ export function DirectorStage({ stage, storyId, selectedAssets, notify, focus, g
         <details className="card"><summary className="small dim">Start from your own pictures instead (picture storyboard{boardN ? `, ${boardN} on it` : ''})</summary>
           <Storyboard selectedAssets={selectedAssets} target={target} notify={notify} focus={focus} storyId={storyId} goShots={goShots} /></details>
       </> : <>
-        {st.parsed && <Notice><b>Storyboard frames come from the planned shots: one frame per cut.</b><span>Plan the shots now (the LLM splits each scene into shots; you can check them in Shots), and the frames are made here. Or, below, make a story from pictures you already have.</span>
+        {st.parsed && <Notice><span><b>Storyboard frames come from the planned shots: one frame per cut.</b> <InfoTip>Plan the shots now (the LLM splits each scene into shots; you can check them in Shots), and the frames are made here. Or, below, make a story from pictures you already have.</InfoTip></span>
           <div className="row"><Button size="sm" kind="primary" icon="wand" disabled={planning} onClick={async () => { setPlanning(true); try { if (st.parsed!.mode !== 'screenplay' && !st.scenes?.length) { const e = await runStep('scenes'); if (e) { setErr(e); return; } } setErr(await runStep('shots')); } finally { setPlanning(false); } }}>{planning ? 'Planning the shots…' : 'Plan the shots'}</Button>{planning && <span className="spin" />}</div></Notice>}
         <Storyboard selectedAssets={selectedAssets} target={target} notify={notify} focus={focus} storyId={storyId} goShots={goShots} />
       </>}
@@ -132,7 +131,7 @@ export function DirectorStage({ stage, storyId, selectedAssets, notify, focus, g
   return (
     <div className="stageBody">
       {errBox}
-      {pictureNote || (!st.parsed && <Notice>No script yet: the LLM writes the bible from the script. You can still add characters, places and props by hand.</Notice>)}
+      {pictureNote || (!st.parsed && <Notice><span>No script yet <InfoTip>The LLM writes the bible from the script. You can still add characters, places and props by hand.</InfoTip></span></Notice>)}
       <div className="row wrap">
         <Button kind="primary" icon="wand" disabled={!st.parsed} onClick={() => void run('bible')}>{st.bible ? 'Rewrite the bible' : 'Write the bible'}</Button>
         {imageProfile && <label className="check" title={`After the bible is written, ${imageProfile.title} makes a reference picture for every character, place and prop that has none. You can regenerate or replace any of them.`}><input type="checkbox" checked={autoPics} onChange={(e) => setAuto(e.target.checked)} />Also make the reference pictures</label>}

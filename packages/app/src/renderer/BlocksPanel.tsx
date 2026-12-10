@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { BlockUse, PromptBlock } from './shared.tsx';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Chip, IconButton } from './ui/ui.tsx';
+import { Button, Chip, IconButton, InfoTip } from './ui/ui.tsx';
 
 /**
  * The film blocks one generation uses: the story's look, location, sound, music... Each is a toggle chip; Edit changes one
@@ -23,7 +23,7 @@ export function BlocksPanel({ blocks, source, use, onUse, onSaveToStory, storyNa
   const changed = (b: PromptBlock) => use.override?.[b.id] !== undefined && use.override[b.id] !== b.text;
   const ed = shown.find((b) => b.id === editing);
   const from = source === 'story' ? `from “${storyName ?? 'this story'}”` : source === 'project' ? 'project default' : 'starter set';
-  if (!shown.length) return <span className="xs faint">No film blocks yet. Set the film look, location, sound and music once in Story (the story's Bible); every prompt then carries them.</span>;
+  if (!shown.length) return <span className="xs faint">No film blocks yet <InfoTip>Set the film look, location, sound and music once in Story (the story's Bible); every prompt then carries them.</InfoTip></span>;
   return (
     <div className="blocks">
       <span className="lbl">Film blocks <span className="xs faint">· {from} · {inUse} on</span></span>

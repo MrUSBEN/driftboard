@@ -1,5 +1,5 @@
 import type { Slot } from './shared.tsx';
-import { IconButton, Notice, Toggle } from './ui/ui.tsx';
+import { IconButton, Notice, Toggle, InfoTip } from './ui/ui.tsx';
 
 /** Model files: the ones of this profile's family first, then the rest, so a fine-tune with any name can still be picked. */
 export function modelOrder(s: Slot, list: string[]): { mine: string[]; rest: string[] } {
@@ -38,7 +38,7 @@ export function SlotField({ slot: s, value, onChange, options, saved, installed 
         {mine.map(opt)}
         {rest.length > 0 && <optgroup label="Other files">{rest.map(opt)}</optgroup>}
       </select> : <input className="inp" type="text" aria-label={label} value={(value as string) ?? ''} placeholder={String(saved ?? s.wfDefault ?? '(workflow default)')} onChange={(e) => onChange(e.target.value || undefined)} />}
-      {s.model && (missing || installed === false) && <Notice tone="bad">This file is not in ComfyUI's {s.model} folder, so the job would stop before it starts. Choose another file, or put it in that folder.</Notice>}</div>;
+      {s.model && (missing || installed === false) && <Notice tone="bad"><span>Not in ComfyUI's {s.model} folder <InfoTip tone="warn">The job would stop before it starts. Choose another file, or put it in that folder.</InfoTip></span></Notice>}</div>;
   }
   if (s.type === 'boolean') { const on = (value as boolean | undefined) ?? (saved as boolean | undefined) ?? !!s.default; return <div className="row"><Toggle on={on} label={label} onChange={onChange} /><span className="small">{label}</span>{mark}</div>; }
   return <div className="note">{label}: not supported yet</div>;

@@ -7,7 +7,7 @@ import { SlotField } from './SlotField.tsx';
 import { LoraCard } from './LoraCard.tsx';
 import { checkPrompt, providedOf, detectPromptKind, KIND_LABEL } from './promptKind.ts';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Chip, Empty, IconButton, Notice, Popover, Progress, Section, Spinner, Stepper, Tile } from './ui/ui.tsx';
+import { Button, Chip, Empty, IconButton, Notice, Popover, Progress, Section, Spinner, Stepper, Tile, InfoTip } from './ui/ui.tsx';
 import { SizeChooser, resolveSize, withSize, ratioText, type SizeChoice } from './size.tsx';
 import { defaultSize, useDefaults } from './defaults.ts';
 import { MentionBox, chipify, plainMentions, resolveMentions, type Cand } from './MentionBox.tsx';
@@ -302,7 +302,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
       <button type="button" className="moreH" aria-expanded={moreOpen} onClick={() => setMoreOpen(!moreOpen)}><Icon name="cont" size="s" /><b>More inputs</b><span className={'xs ' + (heldFilled.length ? 'inUse' : 'faint')}>{heldFilled.length ? heldFilled.map((s) => (s.role === 'guide_start' ? 'continues a clip' : 'arrives at a clip')).join(', ') : 'continue or bridge clips'}</span><span className="sp" /><Icon name={moreOpen ? 'chev' : 'chevR'} size="s" /></button>
       {moreOpen && <div className="moreB">
         {held.map((s) => { const ids = d.inputs[s.id] ?? []; return (
-          <div className="field" key={s.id}><span className="lbl">{s.role === 'guide_start' ? 'Start from the end of' : 'Arrive at the start of'}</span>
+          <div className="field" key={s.id}><span className="lbl">{s.role === 'guide_start' ? 'Start from the end of' : 'Arrive at the start of'} <InfoTip>The new clip repeats the held frames. On the timeline a mark shows where the new part starts, so you can trim there.</InfoTip></span>
             <div className="row wrap" style={{ alignItems: 'flex-start' }}>
               {ids.map((id) => <div className="slotTile" key={id} data-peek={id}><Tile src={thumbUrl(id)} onRemove={() => clearSlot(s)} removeLabel="Remove" /></div>)}
               {!ids.length && <AddSource kinds={['video']} max={1} selected={selectedAssets} className="tile add" what="Pick a clip: its frames at that end are held." onPick={(p) => void pickHeld(s, p[0]!)}><Icon name="plus" size="s" /><span>Add</span></AddSource>}
@@ -310,7 +310,6 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
             </div></div>); })}
         {heldBusy && <div className="row"><Spinner /><span className="small">{heldBusy}</span></div>}
         {stillFilled.map((s) => <div className="field" key={s.id}><span className="lbl">Picture pinned at frame {String(d.values[s.id + '_frame'] ?? 0)}</span><div className="row"><div className="slotTile" data-peek={d.inputs[s.id]![0]}><Tile src={thumbUrl(d.inputs[s.id]![0]!)} onRemove={() => clearSlot(s)} removeLabel="Remove" /></div></div></div>)}
-        <span className="xs faint">The new clip repeats the held frames. On the timeline a mark shows where the new part starts, so you can trim there.</span>
       </div>}
     </div>
   ) : null;
@@ -325,7 +324,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
           {d.previous && <div className="row"><Chip on icon="cont" title={d.previous} onRemove={() => set({ previous: undefined })} removeLabel="Do not use the previous clip's prompt">Previous clip's prompt</Chip><span className="xs faint">carried into Enhance</span></div>}
           <MentionBox live place="form" rows={6} value={raw} cands={cands} known={known} onSave={(v) => setDraft((c) => ({ ...(c ?? d), values: { ...(c ?? d).values, [promptSlot.id]: v } }))} placeholder={(isVideo && blocks.length ? 'What happens in this clip. The film blocks below add the look, place, characters and sound.' : isVideo ? 'What happens in this clip.' : 'Describe the picture.') + (hasInputs ? ' Type @ to point at an input.' : '')} />
           {warns.length > 0 && <Notice tone="bad">{warns.map((w, i) => <span key={i}>{w}</span>)}<span>Change the prompt, the inputs or the model.</span></Notice>}
-          {enh.busy && <div className="working"><div className="row"><Spinner /><b className="small">Writing the prompt with the LLM…</b></div><Progress label="Writing the prompt" /><span className="xs dim">Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</span></div>}
+          {enh.busy && <div className="working"><div className="row"><Spinner /><b className="small">Writing the prompt with the LLM…</b><InfoTip>Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</InfoTip></div><Progress label="Writing the prompt" /></div>}
           {enh.warnings.length > 0 && <Notice tone="warn">{enh.warnings.map((w, i) => <span key={i}>{w}</span>)}</Notice>}
           {enh.error && <Notice tone="bad">{enh.error}<span>Check that the LLM server is running (top bar), then try again.</span></Notice>}
           <div className="row wrap">
@@ -348,12 +347,12 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
         </Section>}
         {advanced.length > 0 && <Section title="Advanced" icon="chip" count={modelSlot ? `· ${shownOf(modelSlot)}` : undefined} fold foldKey="createAdvanced" defaultOpen={false}>
           {advanced.map((s) => <SlotField key={profile.id + s.id} slot={s as Slot} value={d.values[s.id]} onChange={(v) => setVal(s.id, v)} options={options[s.id]} saved={saved[s.id]} />)}
-          <span className="xs faint">Defaults for these live in Settings › ComfyUI. A change here is for this generation only.</span>
+          <span className="xs faint">For this generation only <InfoTip>Defaults for these live in Settings › ComfyUI. A change here is for this generation only.</InfoTip></span>
         </Section>}
       </div>
       <div className="pf">
         {sent && <Notice><span>Queued{batch > 1 ? ` ${batch}` : ''}. {batch > 1 ? 'They land' : 'It lands'} on the canvas{d.origin ? ' next to where it started' : ''} when done. <button type="button" className="linkBtn" onClick={() => window.dispatchEvent(new CustomEvent('driftboard-open-activity', { detail: 'jobs' }))}>Show in Activity</button></span></Notice>}
-        {error && <Notice tone="bad"><span>{error}</span><span>Nothing was queued. Fix the problem above (or start ComfyUI), then press Generate again.</span></Notice>}
+        {error && <Notice tone="bad"><span>{error}</span><span className="xs">Nothing was queued.</span></Notice>}
         <div className="row"><span className="lbl" style={{ whiteSpace: 'nowrap' }}>Results go to</span>
           <select className="selc" style={{ flex: 1, minWidth: 0 }} aria-label="Results go to" value={d.shotId ?? ''} onChange={(e) => set({ shotId: e.target.value || undefined })}>
             <option value="">the canvas only</option>
@@ -363,7 +362,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
           <Stepper value={batch} onChange={setBatch} label="Results" />
           <Button kind="primary" icon="create" style={{ flex: 1 }} onClick={go}>Generate{batch > 1 ? ` ${batch}` : ''}{size ? ` · ${size.w}×${size.h}` : ''}{isVideo && secs ? ` · ${secs} s` : ''}</Button>
         </div>
-        <span className="xs faint">{profile.title}{size ? ` · ${size.mp.toFixed(2)} MP · ${ratioText(size.w, size.h)}` : ''}{seedText ? ` · ${seedText}` : ''}{isVideo && secs && heldSec ? ` · runs ${(Number(secs) + heldSec).toFixed(1)} s: the ${heldSec.toFixed(1)} s of held frames come first (marked on the timeline)` : ''}</span>
+        <span className="xs faint">{profile.title}{size ? ` · ${size.mp.toFixed(2)} MP · ${ratioText(size.w, size.h)}` : ''}{seedText ? ` · ${seedText}` : ''}{isVideo && secs && heldSec ? ` · runs ${(Number(secs) + heldSec).toFixed(1)} s` : ''}{isVideo && secs && heldSec ? <InfoTip>The {heldSec.toFixed(1)} s of held frames come first (marked on the timeline).</InfoTip> : null}</span>
       </div>
     </div>
   );

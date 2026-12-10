@@ -10,7 +10,7 @@ import { AddSource } from '../AddSource.tsx';
 import { MentionBox, resolveMentions } from '../MentionBox.tsx';
 import { assetName } from '../Canvas.tsx';
 import { Icon } from '../ui/Icon.tsx';
-import { Button, Notice, Spinner, Stepper, Tile, Toggle } from '../ui/ui.tsx';
+import { Button, Notice, Spinner, Stepper, Tile, Toggle, InfoTip } from '../ui/ui.tsx';
 import { emit, requestDraw, setPeek, setSelection, useSketches, type SLayer, type STab } from './model.ts';
 import { KEEP, aiModels, blend, catchUp, changeAi, defFeather, generate, isBlending, newAi, picture, planSize, printDiffers, printOf, selOfAi, setAiSel, zoomRect } from './ai.ts';
 import { selBounds } from './selection.ts';
@@ -62,7 +62,7 @@ export function AiPanel({ tab: t, layer, selected, notify, onNew, pictureName }:
       {err && <Notice tone="bad">{err}</Notice>}
       {layer
         ? <div className="row wrap"><span className="xs faint">{sel ? `Changes ${Math.round(b!.x1 - b!.x0)} × ${Math.round(b!.y1 - b!.y0)} px` : 'Changes the whole picture'}</span><Button size="sm" kind="quiet" icon="marquee" disabled={!sel} title="Select what this edit may change, to adjust it with the selection tools" onClick={() => setSelection(t, sel)}>Load its selection</Button><Button size="sm" kind="quiet" disabled={!t.sel} title="The current selection becomes what this edit may change; the results stay" onClick={() => { setAiSel(t, layer, t.sel); notify('The edit uses the current selection now'); }}>Use current selection</Button></div>
-        : <span className="xs faint">{sel ? `Only the selection changes (${Math.round(b!.x1 - b!.x0)} × ${Math.round(b!.y1 - b!.y0)} px)` : 'Nothing is selected: the whole picture may change. Select a part with M, N, L or Q to change only that.'}</span>}
+        : <span className="xs faint">{sel ? `Only the selection changes (${Math.round(b!.x1 - b!.x0)} × ${Math.round(b!.y1 - b!.y0)} px)` : 'Changes the whole picture'}{!sel && <InfoTip>Nothing is selected: the whole picture may change. Select a part with M, N, L or Q to change only that.</InfoTip>}</span>}
       <MentionBox live rows={4} place="form" value={a.prompt} onSave={(v) => { if (v !== a.prompt) set({ prompt: v }); }} onCtrlEnter={() => void run()} placeholder="What should change? Type @ to point at this picture or a reference."
         known={{ this: { asset: shown?.source ?? t.origin ?? '', label: 'This picture' }, ...Object.fromEntries(a.refs.map((r) => [r, { asset: r, label: nameOf(r) }])) }} cands={[{ id: 'this', asset: shown?.source ?? t.origin ?? '', label: 'This picture', n: 1 }, ...a.refs.map((r, i) => ({ id: r, asset: r, label: nameOf(r), n: i + 2, sub: 'Reference' }))]} />
       <div className="row"><Button size="sm" icon="wand" disabled={writing || !a.prompt.trim() || !model} title="The LLM writes the prompt for this model, following its guide" onClick={() => void enhance()}>{writing ? 'Writing…' : 'Enhance'}</Button>{before !== null && <Button size="sm" kind="quiet" icon="undo" onClick={() => { set({ prompt: before }); setBefore(null); }}>My text</Button>}</div>

@@ -1,3 +1,4 @@
+import { InfoTip } from './ui/ui.tsx';
 import { useCallback, useEffect, useState } from 'react';
 import { api, type PromptBlock } from './shared.tsx';
 import { directorNow, updDirector } from './directorStore.ts';
@@ -31,8 +32,7 @@ export function FilmBlocksCard({ storyId, notify, open }: { storyId: string; not
 
   return (
     <details className="card filmBlocks" open={open}>
-      <summary><b>Film blocks</b> <span className="note">· {used} in use · {sb.source === 'story' ? 'this story\'s own' : 'project default'}</span></summary>
-      <div className="note">Decided once, carried into every shot prompt (Shots › Write prompts, and the Generate form). Writing the bible fills the Film look, which is also the style of the reference pictures. Empty blocks are not used.</div>
+      <summary><b>Film blocks</b> <InfoTip>Decided once, carried into every shot prompt (Shots › Write prompts, and the Generate form). Writing the bible fills the Film look, which is also the style of the reference pictures. Empty blocks are not used.</InfoTip> <span className="note">· {used} in use · {sb.source === 'story' ? 'this story\'s own' : 'project default'}</span></summary>
       {draft.map((b, i) => (
         <div className="blockRow" key={i}>
           <div className="row">

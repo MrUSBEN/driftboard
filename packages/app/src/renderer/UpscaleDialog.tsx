@@ -3,7 +3,7 @@ import { api, type Asset } from './shared.tsx';
 import { MPS } from './sizeCalc.ts';
 import { scaleOf, upscaleTo, upscaleValues, type UpSize } from './upscaleCalc.ts';
 import { SizeRow } from './PrepInput.tsx';
-import { Button, Dialog, Notice, Spinner, showToast } from './ui/ui.tsx';
+import { Button, Dialog, Notice, Spinner, showToast, InfoTip } from './ui/ui.tsx';
 
 /** The upscalers: each is a bundled profile marked `tool: "upscale"`. Order = the order offered. */
 const METHODS = [
@@ -99,7 +99,7 @@ function UpscaleDialog({ asset, originItem, onDone, onClose }: Req & { onClose: 
       <span className="sp" /><Button onClick={onClose}>Cancel</Button>
       <Button kind="primary" disabled={busy || !ok || !size || problems.length > 0} onClick={() => void go()}>{busy ? 'Starting…' : `Upscale${size ? ` to ${size.w}×${size.h}` : ''}`}</Button>
     </>}>
-      <span className="small dim">{[asset.width ? `${sw}×${sh} · ${mp.toFixed(2)} MP` : '', dur ? `${dur.toFixed(1)} s` : ''].filter(Boolean).join(' · ')}. A new clip is made; the original stays.</span>
+      <span className="small dim">{[asset.width ? `${sw}×${sh} · ${mp.toFixed(2)} MP` : '', dur ? `${dur.toFixed(1)} s` : ''].filter(Boolean).join(' · ')} <InfoTip>A new clip is made; the original stays.</InfoTip></span>
       <UpscaleMethods health={health} models={models} method={method} setMethod={setMethod} model={model} setModel={setModel} />
       <SizeRow noSame label="New size" ratio={ratio} step={2} value={out} onChange={setOut} disabled={busy} />
       {size && <span className="xs faint mono">{'→'} {size.w}×{size.h} · {size.mp.toFixed(2)} MP{scale > 0 ? ` · ${scale.toFixed(2)}×` : ''}</span>}

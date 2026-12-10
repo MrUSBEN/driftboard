@@ -1,7 +1,7 @@
 import { useContext, useEffect, useState } from 'react';
 import { C, type Asset, type Manifest, type Slot } from './shared.tsx';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Field, Notice, Popover } from './ui/ui.tsx';
+import { Button, Field, Notice, Popover, InfoTip } from './ui/ui.tsx';
 import { DEFAULT_FILM as _D } from './sizeCalc.ts';
 
 import { QUALITY, FILM_ASPECTS, PURPOSES, RESOLUTIONS, MPS, STEPS, resolveSize, ratioText, type Film, type Purpose, type SizeChoice } from './sizeCalc.ts';
@@ -108,9 +108,8 @@ export function FilmForm() {
   const setShort = (sh: number) => { if (!(sh > 0)) return; const ratio = r.w / r.h; const w = ratio >= 1 ? sh * ratio : sh, h = ratio >= 1 ? sh : sh / ratio; setFilm({ ...film, mp: Math.round((w * h) / 1e4) / 100 }); };
   return (
     <>
-        <span className="note" style={{ margin: 0 }}>These only preselect the size and length boxes. Every generation shows its exact size before it runs.</span>
         <div className="row" style={{ alignItems: 'flex-end' }}>
-          <Field label="Aspect ratio" style={{ flex: 1 }}><select className="selc" value={FILM_ASPECTS.includes(film.aspect) ? film.aspect : 'custom'} onChange={(e) => e.target.value !== 'custom' && setFilm({ ...film, aspect: e.target.value })}>{FILM_ASPECTS.map((a) => <option key={a}>{a}</option>)}<option value="custom">Custom{FILM_ASPECTS.includes(film.aspect) ? '' : ' (' + film.aspect + ')'}</option></select></Field>
+          <Field label={<>Aspect ratio <InfoTip>These only preselect the size and length boxes. Every generation shows its exact size before it runs.</InfoTip></>} style={{ flex: 1 }}><select className="selc" value={FILM_ASPECTS.includes(film.aspect) ? film.aspect : 'custom'} onChange={(e) => e.target.value !== 'custom' && setFilm({ ...film, aspect: e.target.value })}>{FILM_ASPECTS.map((a) => <option key={a}>{a}</option>)}<option value="custom">Custom{FILM_ASPECTS.includes(film.aspect) ? '' : ' (' + film.aspect + ')'}</option></select></Field>
           <Field label="Custom ratio" style={{ flex: 1 }}><input type="text" className="inp" key={'asp' + film.aspect} defaultValue={film.aspect} title="Any ratio, like 2.39:1 or 5:4" onBlur={(e) => { const m = /^\s*(\d+(?:\.\d+)?)\s*[:x/]\s*(\d+(?:\.\d+)?)\s*$/.exec(e.target.value); if (m && Number(m[1]) > 0 && Number(m[2]) > 0) setFilm({ ...film, aspect: m[1] + ':' + m[2] }); else e.target.value = film.aspect; }} /></Field>
         </div>
         <div className="row" style={{ alignItems: 'flex-end' }}>
@@ -128,7 +127,7 @@ export function FilmForm() {
           <Field label="Round to" hint="Multiples of this many pixels, for models without a rounding of their own" style={{ flex: 1 }}><select className="selc" value={film.step ?? 8} onChange={(e) => setFilm({ ...film, step: Number(e.target.value) })}>{STEPS.map((x) => <option key={x} value={x}>{x} px</option>)}</select></Field>
           <Field label="Target film length (s, optional)" style={{ flex: 1 }}><input type="number" className="inp mono" min={0} value={film.target ?? ''} onChange={(e) => setFilm({ ...film, target: e.target.value ? Number(e.target.value) : undefined })} /></Field>
         </div>
-        <span className="note" style={{ margin: 0 }}>Draft is fast; Final is slow and needs a lot of GPU memory.</span>
+        <InfoTip>Draft is fast; Final is slow and needs a lot of GPU memory.</InfoTip>
     </>
   );
 }

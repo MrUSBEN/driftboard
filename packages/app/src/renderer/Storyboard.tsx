@@ -1,3 +1,4 @@
+import { InfoTip } from './ui/ui.tsx';
 import { AddSource } from './AddSource.tsx';
 import { PrepInput } from "./PrepInput.tsx";
 import { confirmUser } from './Ask.tsx';
@@ -100,7 +101,7 @@ export function Storyboard({ selectedAssets, target, notify, focus, storyId, goS
 
   return (
     <>
-      <div className="note">Your pictures in shot order. Add notes if you like, build the story, read it, then write the prompts.</div>
+      <div className="note">Your pictures in shot order <InfoTip>Add notes if you like, build the story, read it, then write the prompts.</InfoTip></div>
       <div className="row" style={{ margin: '8px 0', flexWrap: 'wrap' }}>
         <AddSource kinds={['image', 'video']} selected={selectedAssets} className="primary-sm" what="Add pictures or clips to the storyboard." title="Add pictures or clips: from the canvas, the Library or your computer" onPick={addAssets}>+ Add</AddSource>
         <button onClick={async () => { const a = await api.importAssets(); if (a.length) addAssets(a.map((x) => x.id)); }}>+ From file…</button>
@@ -167,8 +168,7 @@ export function Storyboard({ selectedAssets, target, notify, focus, storyId, goS
       {!sb.frames.length && <div className="empty">Select pictures on the canvas and press “+ Selected on canvas”, or add files.</div>}
       {keys.length > 0 && <div className="row" style={{ margin: '8px 0' }}><button className="btn pri" onClick={() => void toStory()}><Icon name="scene" size="s" />Make {keys.length} shot{keys.length === 1 ? '' : 's'} in this story</button></div>}
 
-      <h3 className="h3" style={{ marginTop: 14 }}>Prompts you already have</h3>
-      <div className="note">Paste prompts, one per shot (blank line between them, or numbered). They are used exactly as written.</div>
+      <h3 className="h3" style={{ marginTop: 14 }}>Prompts you already have <InfoTip>Paste prompts, one per shot (blank line between them, or numbered). They are used exactly as written.</InfoTip></h3>
       <textarea style={{ minHeight: 100 }} value={pasted} onChange={(e) => setPasted(e.target.value)} placeholder={'1. A girl opens a letter…\n\n2. She walks along the cliff…'} />
       <div className="row" style={{ margin: '6px 0', flexWrap: 'wrap' }}>
         <button disabled={!pasted.trim()} onClick={() => void importPrompts()}>Make shots in this story</button>

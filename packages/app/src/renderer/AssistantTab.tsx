@@ -3,7 +3,7 @@ import { PrepInput } from './PrepInput.tsx';
 import { MentionBox, resolveMentions } from './MentionBox.tsx';
 import { assetName } from './Canvas.tsx';
 import { confirmUser } from './Ask.tsx';
-import { Button, Chip, Empty, Notice, Progress, Seg, Spinner, Tile } from './ui/ui.tsx';
+import { Button, Chip, Empty, Notice, Progress, Seg, Spinner, Tile, InfoTip } from './ui/ui.tsx';
 import { PromptText } from './Inspector.tsx';
 import { useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { activity } from './shared.tsx';
@@ -100,9 +100,8 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
   const KIND: Record<Proposal['kind'], { icon: 'video' | 'image' | 'wand'; label: string }> = { video: { icon: 'video', label: 'Video' }, image: { icon: 'image', label: 'Picture' }, edit: { icon: 'wand', label: 'Edit' } };
   return (
     <div className="chatP">
-      <div className="ph"><h2>Assistant</h2><span className="sp" /><Button size="sm" kind="quiet" disabled={!msgs.length || busy} onClick={async () => { if (await confirmUser('Clear the conversation?', 'Every message here is removed. Pictures and notes made from it stay.', 'Clear', true)) { await api.chatClear(); setMsgs([]); } }}>Clear</Button></div>
+      <div className="ph"><h2>Assistant <InfoTip>Knows your story bible and scenes. Ask it to make a picture or a video and it offers the prompt with a Generate button. Attach pictures to talk about them or edit them.</InfoTip></h2><span className="sp" /><Button size="sm" kind="quiet" disabled={!msgs.length || busy} onClick={async () => { if (await confirmUser('Clear the conversation?', 'Every message here is removed. Pictures and notes made from it stay.', 'Clear', true)) { await api.chatClear(); setMsgs([]); } }}>Clear</Button></div>
       <div className="pb chatLog" data-area="assistant">
-        <span className="small dim">Knows your story bible and scenes. Ask it to make a picture or a video and it offers the prompt with a Generate button. Attach pictures to talk about them or edit them.</span>
         {!msgs.length && <Empty icon="assistant" title="Ask for anything">Ideas, a shot list, a rewrite, a character look… or “make a picture of …”. Pick “Script from idea” to get a script you can paste in Story › Script.</Empty>}
         {msgs.map((m, i) => (
           <div key={i} className={'msg' + (m.role === 'user' ? ' me' : '')}>
@@ -140,7 +139,7 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
           </div>
         ))}
         {busy && <div className="row"><Spinner /><span className="small dim">Thinking…</span></div>}
-        {cleaning && <div className="working"><div className="row"><Spinner /><b className="small">Cleaning up the prompt…</b></div><Progress label="Cleaning up the prompt" /><span className="xs dim">The LLM keeps only the part a generator needs; Create opens when it is done.</span></div>}
+        {cleaning && <div className="working"><div className="row"><Spinner /><b className="small">Cleaning up the prompt…</b><InfoTip>The LLM keeps only the part a generator needs; Create opens when it is done.</InfoTip></div><Progress label="Cleaning up the prompt" /></div>}
         <div ref={end} />
       </div>
       <div className="pf">

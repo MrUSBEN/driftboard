@@ -5,7 +5,7 @@ import { ClearedView, openHistory } from './History.tsx';
 import { assetName } from './Canvas.tsx';
 import { sendToStory } from './sendToStory.ts';
 import { openEdit } from './sketch/docs.ts';
-import { showToast, Button, Dialog, Empty, Field as FieldBox, IconButton, Notice, Seg, Tile } from './ui/ui.tsx';
+import { showToast, Button, Dialog, Empty, Field as FieldBox, IconButton, Notice, Seg, Tile, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { ViewBar, useView } from './View.tsx';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -194,7 +194,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
           <IconButton size="sm" icon="trash" kind="danger" label="Delete… (to the Trash)" onClick={askDelete} />
         </>}
         <IconButton size="sm" icon="x" label="Clear the selection" onClick={() => setSel([])} />
-      </div> : <div className="row"><span className="xs faint" style={{ flex: 1 }}>{list.length} shown · click to select, Ctrl or Shift to add, right-click for more, drag onto the canvas</span>{list.length > 0 && <Button size="sm" kind="quiet" onClick={() => setSel(shown.map((x) => x.id))}>Select all</Button>}</div>}
+      </div> : <div className="row"><span className="xs faint" style={{ flex: 1 }}>{list.length} shown <InfoTip>Click to select, Ctrl or Shift to add, right-click for more, drag onto the canvas.</InfoTip></span>{list.length > 0 && <Button size="sm" kind="quiet" onClick={() => setSel(shown.map((x) => x.id))}>Select all</Button>}</div>}
       {!clearedView && !list.length && !(subfolders.length && !trashView && !searching) && <Empty icon={trashView ? 'trash' : 'library'} title={trashView ? 'The Trash is empty' : folder && !searching ? 'This folder is empty' : 'Nothing here'}>{trashView ? undefined : folder && !searching ? 'Select items in the Library and use Move to folder, or drag them onto a folder.' : 'Import files, or generate something in Create.'}</Empty>}
       <div className="lib" style={{ ['--libW' as string]: `${size}px` }}>
         {!trashView && !clearedView && !searching && subfolders.map((f) => { const first = live.find((a) => { const x = story.meta[a.id]?.folder ?? ''; return x === f || x.startsWith(f + '/'); }); const n = inside(f); const subs = allFolders.filter((x) => parentOf(x) === f).length;
@@ -227,7 +227,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
       {del && <Dialog title={`Move ${del.length} ${del.length === 1 ? 'item' : 'items'} to the Trash?`} icon="trash" onClose={() => setDel(null)} footer={<><Button onClick={() => setDel(null)}>Cancel</Button><Button kind="danger-solid" icon="trash" onClick={() => void doDelete(del)}>Move to Trash</Button></>}>
         <div className="row wrap">{del.slice(0, 6).map((id) => <Tile key={id} src={thumbUrl(id)} kind={assets.get(id)?.kind === 'audio' ? 'audio' : 'image'} />)}{del.length > 6 && <span className="xs faint">+{del.length - 6} more</span>}</div>
         <Notice tone={usageText(del).startsWith('None') ? 'info' : 'warn'}>{usageText(del)}</Notice>
-        <span className="small dim">They come off the canvas and wait in the Trash. The files are kept, so the timeline and story takes still play. Undo (Ctrl+Z or the button in the message) brings them back, or restore them from the Trash.</span>
+        <span className="small dim">They go to the Trash. <InfoTip>They come off the canvas and wait in the Trash. The files are kept, so the timeline and story takes still play. Undo (Ctrl+Z or the button in the message) brings them back, or restore them from the Trash.</InfoTip></span>
       </Dialog>}
     </div>
   );

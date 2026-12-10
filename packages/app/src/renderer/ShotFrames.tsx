@@ -1,7 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { C, api, assetUrl, thumbUrl, autoAssign, elementsOfShot, imageSlots, valuesOfDraft, type Draft, type Manifest, type Shot } from './shared.tsx';
 import { SizeChooser, resolveSize, sizeInfo, useSizeChoice, withSize } from './size.tsx';
-import { Button, Chip, IconButton, Notice, Tile } from './ui/ui.tsx';
+import { Button, Chip, IconButton, Notice, Tile, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { AddSource } from './AddSource.tsx';
 import { ViewBar, useView } from './View.tsx';
@@ -93,8 +93,7 @@ export function ShotFrames({ storyId, selectedAssets, notify, openDraft, goShots
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="dcard" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <b className="small">Storyboard frames</b>
-        <span className="xs dim">One picture per cut, made from the bible's reference pictures and the frame of the shot before, so the look holds across cuts. Each frame becomes its shot's first frame: the video starts from it. Parts that continue a shot need none (they start from the last frames of the part before).</span>
+        <b className="small">Storyboard frames <InfoTip>One picture per cut, made from the bible's reference pictures and the frame of the shot before, so the look holds across cuts. Each frame becomes its shot's first frame: the video starts from it. Parts that continue a shot need none (they start from the last frames of the part before).</InfoTip></b>
         {missingPics > 0 && <Notice tone="warn">{missingPics} bible {missingPics === 1 ? 'entry has' : 'entries have'} no reference picture yet: frames are more consistent with them (Bible › Make the missing pictures).</Notice>}
         {makers.length > 1 && <label className="row" style={{ margin: 0 }}><span className="lbl">Image model</span><select className="selc" value={maker?.id ?? ''} onChange={(e) => { setMakerId(e.target.value); try { localStorage.setItem('driftboard.frameMaker', e.target.value); } catch { /* ignore */ } }}>{makers.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}</select></label>}
         {maker && sizeInfo(maker).ok && <details><summary className="xs dim" style={{ cursor: 'pointer' }}>Frame size · {(() => { try { const r = resolveSize(size, film, null, sizeInfo(maker).step); return `${r.w}×${r.h}`; } catch { return ''; } })()}</summary>

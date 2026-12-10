@@ -4,7 +4,7 @@ import { useContext, useState } from 'react';
 import { C } from './shared.tsx';
 import { FilmForm, QUALITY, SizeChooser, resolveSize, sizeInfo, useSizeChoice, type SizeChoice } from './size.tsx';
 import { loadDefaults, saveDefaults, useDefaults } from './defaults.ts';
-import { Button, Popover } from './ui/ui.tsx';
+import { Button, Popover, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 
 function ProjectDefaults() {
@@ -50,8 +50,7 @@ function ProjectDefaults() {
 export function DefaultsPane() {
   return (
     <>
-      <h2>Defaults</h2>
-      <div className="note">The project's size and length, and a size for pictures, for clips and for single models. The same panel opens from the film chip in the top bar.</div>
+      <h2>Defaults <InfoTip>The project's size and length, and a size for pictures, for clips and for single models. The same panel opens from the film chip in the top bar.</InfoTip></h2>
       <div className="card"><ProjectDefaults /></div>
     </>
   );

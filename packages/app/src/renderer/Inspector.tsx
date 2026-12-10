@@ -6,7 +6,7 @@ import { C, api, thumbUrl, type Asset } from './shared.tsx';
 import { EditorCtx, useEditorState } from './editorBridge.tsx';
 import { selectClips, timelineEnd } from '@driftboard/editor';
 import { Icon, type IconName } from './ui/Icon.tsx';
-import { Button, Empty, Notice, Tile } from './ui/ui.tsx';
+import { Button, Empty, Notice, Tile, InfoTip } from './ui/ui.tsx';
 import { assetName } from './Canvas.tsx';
 import { requestExport } from './Timeline.tsx';
 import { useProfileTitle } from './Shell.tsx';
@@ -109,14 +109,13 @@ function FilmFacts() {
   const first = vids.map((c) => (c.assetId ? assets.get(c.assetId) : undefined)).find((a) => a?.width);
   return (
     <div className="insp">
-      <div className="ilabel"><Icon name="film" size="s" />Film</div>
+      <div className="ilabel"><Icon name="film" size="s" />Film <InfoTip>The film plays from preview copies made for smooth seeking; the export uses the full files. Space plays, P is full screen.</InfoTip></div>
       <dl className="facts">
         <dt>Length</dt><dd>{secs(end)}</dd>
         {first && <><dt>Size</dt><dd>{first.width}×{first.height}{first.fps ? ` · ${first.fps} fps` : ''} (first clip)</dd></>}
         <dt>Clips</dt><dd>{vids.length} video · {sounds.length} sound</dd>
         <dt>At playhead</dt><dd>{atAsset ? assetName(atAsset, story.meta, takeOf.get(atAsset.id)?.shot.name) : '—'}</dd>
       </dl>
-      <Notice>The film plays from preview copies made for smooth seeking; the export uses the full files. Space plays, P is full screen.</Notice>
       <Button kind="primary" icon="export" onClick={requestExport}>Export the film…</Button>
     </div>
   );

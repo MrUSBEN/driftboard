@@ -4,7 +4,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { C, api, draftFromJob, thumbUrl, type Draft, type JobView } from './shared.tsx';
 import { confirmUser, tellUser } from './Ask.tsx';
 import { Icon } from './ui/Icon.tsx';
-import { Button, IconButton, Progress, Seg, StatusPill, Tile, Empty, Menu, type MenuItem } from './ui/ui.tsx';
+import { Button, IconButton, Progress, Seg, StatusPill, Tile, Empty, Menu, type MenuItem, InfoTip } from './ui/ui.tsx';
 import { useProfileTitle } from './Shell.tsx';
 import type { ExportRec, LlmTask } from '../main/api.ts';
 import type { LogEntry } from '../main/logger.ts';
@@ -216,8 +216,8 @@ function LogView({ notify }: { notify: (m: string) => void }) {
   const errors = rows.filter((r) => r.level === 'error').length;
   return (
     <div className="pb logTab" data-area="activity">
-      <span className="small dim">Every action and error, with times. Also saved to a file you can send with a bug report.</span>
       <div className="row" style={{ flexWrap: 'wrap' }}>
+        <InfoTip>Every action and error, with times. Also saved to a file you can send with a bug report.</InfoTip>
         <Seg label="Level" value={level} onChange={setLevel} options={[{ value: 'all', label: 'All' }, { value: 'warn', label: 'Warnings+' }, { value: 'error', label: 'Errors', count: errors || undefined }]} />
         <select className="selc" style={{ width: 130 }} aria-label="Source" value={source} onChange={(e) => setSource(e.target.value)}><option value="">all sources</option>{sources.map((s) => <option key={s}>{s}</option>)}</select>
         <span className="sp" />

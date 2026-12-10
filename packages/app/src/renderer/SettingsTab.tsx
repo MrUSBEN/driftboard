@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Button, IconButton, Sheet, Toggle } from './ui/ui.tsx';
+import { Button, IconButton, Sheet, Toggle, InfoTip } from './ui/ui.tsx';
 import { useTheme } from './theme/theme.ts';
 import { DefaultsPane } from './DefaultsPane.tsx';
 import { Icon } from './ui/Icon.tsx';
@@ -48,14 +48,14 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
         </div>
         <label>Server address (OpenAI-compatible, ends in /v1)</label>
         <input type="text" defaultValue={s.url} key={s.url} onBlur={(e) => e.target.value !== s.url && set({ url: e.target.value }).then(refresh)} />
-        <label>API key <span className="note">(only if the server asks for one{s.hasKey ? '; a key is saved for this address' : ''})</span></label>
+        <label>API key <InfoTip>Only if the server asks for one.{s.hasKey ? ' A key is saved for this address.' : ''}</InfoTip></label>
         <div className="row">
           <input type="password" style={{ flex: 1 }} key={`${s.url}|${s.hasKey}`} placeholder={s.hasKey ? 'Saved. Paste a new key to replace it' : 'Paste the key'} autoComplete="off"
             onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
             onBlur={async (e) => { const v = e.target.value.trim(); if (!v) return; e.target.value = ''; await api.llmSetKey(v); await load(); }} />
           {s.hasKey && <Button size="sm" onClick={async () => { await api.llmSetKey(''); await load(); }}>Remove key</Button>}
         </div>
-        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}. {st.caps.loadUnload && !st.keyProblem ? 'The app loads the model with the context below and frees the GPU before ComfyUI runs.' : ''}</div>}
+        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}{st.caps.loadUnload && !st.keyProblem && <InfoTip>The app loads the model with the context below and frees the GPU before ComfyUI runs.</InfoTip>}</div>}
         {st?.ok && st.caps && !st.caps.loadUnload && <div className="warn">This server cannot load or unload models on request, so the app cannot free the GPU before a generation. Unload the model yourself (or give ComfyUI and the LLM enough memory together), and set its context size in the server itself.</div>}
         {st?.ok && st.keyProblem && <div className="warn">{st.keyProblem} Until then the app cannot free the GPU before a generation.</div>}
         <label>Model</label>
@@ -63,7 +63,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
           <option value="">(first available)</option>
           {st?.models.filter((m) => !m.embedding).map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? ` • loaded${m.context ? ` (${Math.round(m.context / 1024)}k)` : ''}` : ''}</option>)}
         </select>
-        <label>Context length {cur?.maxContext ? <span className="note">(this model allows up to {Math.round(cur.maxContext / 1024)}k)</span> : null}</label>
+        <label>Context length <InfoTip>Default context: the app loads the model with this before LLM work (a model you loaded yourself is used as is if it has at least 8k). A project call uses about 2–4k tokens, so 16k leaves plenty of room.</InfoTip> {cur?.maxContext ? <span className="note">(this model allows up to {Math.round(cur.maxContext / 1024)}k)</span> : null}</label>
         <div className="row">
           <select value={CTX.includes(s.contextLength) ? s.contextLength : 'custom'} onChange={(e) => e.target.value !== 'custom' && set({ contextLength: Number(e.target.value) })}>
             {CTX.map((n) => <option key={n} value={n}>{n / 1024}k tokens{n === 16384 ? ' (default)' : ''}</option>)}
@@ -71,16 +71,14 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
           </select>
           <input type="number" style={{ width: 110 }} value={s.contextLength} min={2048} step={1024} onChange={(e) => set({ contextLength: Math.max(2048, Number(e.target.value) || 16384) })} />
         </div>
-        <div className="note">Default context: the app loads the model with this before LLM work (a model you loaded yourself is used as is if it has at least 8k). A project call uses about 2–4k tokens, so 16k leaves plenty of room.</div>
-        <label>Maximum context (fail-safe)</label>
+        <label>Maximum context (fail-safe) <InfoTip>If a prompt does not fit, the model is reloaded with a bigger context, doubling up to this limit, and the call is retried. Uses more GPU memory while it is bigger.</InfoTip></label>
         <div className="row">
           <input type="number" style={{ width: 110 }} value={s.maxContext} min={s.contextLength} step={1024} onChange={(e) => set({ maxContext: Math.max(s.contextLength, Number(e.target.value) || 81920) })} />
           <span className="note">tokens · 80k = 81920</span>
         </div>
-        <div className="note">If a prompt does not fit, the model is reloaded with a bigger context, doubling up to this limit, and the call is retried. Uses more GPU memory while it is bigger.</div>
       </div>
 
-      <h2 style={{ marginTop: 12 }}>Thinking</h2>
+      <h2 style={{ marginTop: 12 }}>Thinking <InfoTip>More thinking gives better creative decisions but takes longer. Models that only have thinking on/off treat low, medium and high the same. The app allows extra tokens for thinking so answers are not cut off.</InfoTip></h2>
       <div className="card">
         {(['director', 'enhance', 'chat'] as const).map((t) => (
           <div className="row" key={t} style={{ margin: '4px 0' }}>
@@ -90,17 +88,15 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
               : <select value={s.thinking[t]} onChange={(e) => set({ thinking: { [t]: e.target.value } as never })}>{LEVELS.map((l) => <option key={l}>{l}</option>)}</select>}
           </div>
         ))}
-        <div className="note">More thinking gives better creative decisions but takes longer. Models that only have thinking on/off treat low, medium and high the same. The app allows extra tokens for thinking so answers are not cut off.</div>
       </div>
 
-      <h2 style={{ marginTop: 12 }}>Freeing the GPU</h2>
+      <h2 style={{ marginTop: 12 }}>Freeing the GPU <InfoTip>Tip: write all prompts first ("Write prompts" / Run all in the Story tab), then generate. The model is loaded once, used for everything, and unloaded before the first video starts.</InfoTip></h2>
       <div className="card">
         {check('unloadAfterBatch', 'Unload when a batch of LLM work ends', 'After a director step or "Write all prompts", free the GPU straight away')}
         {check('freeComfyBeforeLlm', 'Free ComfyUI memory before LLM work', 'ComfyUI keeps its models in VRAM after a job; this empties them so the LLM loads fast and runs at full speed')}
         {check('unloadBeforeJob', 'Unload before each ComfyUI job', 'Safety net: the model is always gone when image/video jobs start')}
         <div className="row" style={{ margin: '6px 0' }}>Unload after <input type="number" style={{ width: 64 }} min={0} value={s.idleMinutes} onChange={(e) => set({ idleMinutes: Math.max(0, Number(e.target.value) || 0) })} /> idle minutes <span className="note">(0 = never; for single Enhance and chat)</span></div>
         {check('allowDuringJobs', 'Allow LLM work while ComfyUI is generating', 'Needs memory for both models at once')}
-        <div className="note">Tip: write all prompts first ("Write prompts" / Run all in the Story tab), then generate. The model is loaded once, used for everything, and unloaded before the first video starts.</div>
       </div>
 
     </>
@@ -116,8 +112,7 @@ function GuidesPane({ notify }: { notify: (m: string) => void }) {
   const g = guides.find((x) => x.id === edit);
   return (
     <>
-      <h2>Guides</h2>
-      <div className="note">Each LLM task follows a guide: a plain text file you can edit. Edits are saved in your user folder and override the built-in one.</div>
+      <h2>Guides <InfoTip>Each LLM task follows a guide: a plain text file you can edit. Edits are saved in your user folder and override the built-in one.</InfoTip></h2>
       {guides.map((x) => (
         <div className="card" key={x.id}>
           <div className="row"><b style={{ flex: 1 }}>{x.title}</b>{x.custom && <span className="chip coral">your version</span>}
@@ -154,8 +149,7 @@ function KeysPane({ notify }: { notify: (m: string) => void }) {
   const groups = [...new Set(KEY_ACTIONS.map((a) => a.group))];
   return (
     <>
-      <h2>Keyboard</h2>
-      <div className="note">Click a shortcut, then press the new keys (Esc cancels). Changes apply when you press Save.</div>
+      <h2>Keyboard <InfoTip><span>Click a shortcut, then press the new keys (Esc cancels). Changes apply when you press Save.</span><span>Mouse: middle button or left-drag on empty canvas pans; Shift-drag selects; right-click opens menus.</span></InfoTip></h2>
       <div className="row" style={{ margin: '8px 0' }}>
         <Button size="sm" kind="primary" disabled={!dirty} onClick={() => { saveBinds(b); setSaved(b); notify('Shortcuts saved'); }}>Save</Button>
         <Button size="sm" disabled={!dirty} onClick={() => setB(saved)}>Undo changes</Button>
@@ -177,7 +171,6 @@ function KeysPane({ notify }: { notify: (m: string) => void }) {
           })}
         </div>
       ))}
-      <div className="note">Mouse: middle button or left-drag on empty canvas pans; Shift-drag selects; right-click opens menus.</div>
     </>
   );
 }
@@ -189,8 +182,7 @@ function AppearancePane() {
   const swatch = (dark: boolean) => <div style={{ flex: 1, background: dark ? '#171512' : '#EDE6DA', padding: 10, display: 'flex', gap: 6, alignItems: 'flex-end' }}><i style={{ width: 34, height: 40, borderRadius: 6, background: dark ? '#1C1916' : '#FCFAF6', border: `1px solid ${dark ? '#2F2A24' : '#E0D7C7'}` }} /><i style={{ width: 26, height: 8, borderRadius: 3, background: '#FF6B4A' }} /></div>;
   return (
     <>
-      <h2>Appearance</h2>
-      <span className="small dim">Sand Atelier in light or dark. The same switch sits in the top-right corner of the app. Pictures and video are always shown on a neutral dark background, so you judge colour the same in both.</span>
+      <h2>Appearance <InfoTip><span>Sand Atelier in light or dark. The same switch sits in the top-right corner of the app. Pictures and video are always shown on a neutral dark background, so you judge colour the same in both.</span><span>System follows Windows (Settings › Personalisation › Colours) and changes along with it.</span></InfoTip></h2>
       <div role="radiogroup" aria-label="Theme" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 12, maxWidth: 760 }}>
         {cards.map((c) => (
           <button key={c.id} type="button" role="radio" aria-checked={choice === c.id} className={'dcard hover' + (choice === c.id ? ' sel' : '')} style={{ textAlign: 'left', color: 'var(--text)', font: 'inherit', padding: 11 }} onClick={() => set(c.id)}>
@@ -199,8 +191,7 @@ function AppearancePane() {
           </button>
         ))}
       </div>
-      <div className="row"><Toggle on={auto} label="Show the old Auto panel" onChange={setAutoOn} /><div><b className="small">Show the old Auto panel</b><div className="xs faint">The automatic story system from before. Nothing of it was removed; planning from a script is now in Story › Script.</div></div></div>
-      <span className="note">System follows Windows (Settings › Personalisation › Colours) and changes along with it.</span>
+      <div className="row"><Toggle on={auto} label="Show the old Auto panel" onChange={setAutoOn} /><div><b className="small">Show the old Auto panel</b> <InfoTip>The automatic story system from before. Nothing of it was removed; planning from a script is now in Story › Script.</InfoTip></div></div>
     </>
   );
 }

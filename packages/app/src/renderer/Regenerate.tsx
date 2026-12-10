@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Dialog, Stepper, Tile } from './ui/ui.tsx';
+import { Button, Dialog, Stepper, Tile, InfoTip } from './ui/ui.tsx';
 import { thumbUrl } from './shared.tsx';
 import { api, draftFromJob, type Draft, type JobView } from './shared.tsx';
 import type { Manifest } from './shared.tsx';
@@ -26,8 +26,7 @@ export function RegenerateDialog({ job, profiles, origin, openDraft, notify, onC
       <div className="row" style={{ alignItems: 'flex-start', gap: 12 }}>
         {job.outputs[0] && <Tile big src={thumbUrl(job.outputs[0].assetId)} />}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="row"><span className="lbl">New results</span><Stepper value={n} onChange={setN} label="Results" /></div>
-          <span className="small dim">Same prompt, size and inputs, a new random seed each. Results land on the canvas next to the original.</span>
+          <div className="row"><span className="lbl">New results</span> <InfoTip>Same prompt, size and inputs, a new random seed each. Results land on the canvas next to the original.</InfoTip><Stepper value={n} onChange={setN} label="Results" /></div>
         </div>
       </div>
     </Dialog>

@@ -5,7 +5,7 @@ import { api, type Manifest, type Slot } from './shared.tsx';
 import { SlotField } from './SlotField.tsx';
 import { LoraCard } from './LoraCard.tsx';
 import { SizeChooser, sizeInfo, type SizeChoice } from './size.tsx';
-import { Button, Section } from './ui/ui.tsx';
+import { Button, Section, InfoTip } from './ui/ui.tsx';
 
 const IO = new Set(['image', 'image_list', 'video', 'video_list', 'audio_list', 'lora_list']);
 
@@ -51,7 +51,7 @@ export function StepSettings({ profile, values, onChange, onReset, size, onSize,
         <span className="xs faint">Advanced</span>
         {adv.map(field)}
       </>}
-      <span className="xs faint">{profile.title}. Your defaults live in Settings › ComfyUI; a change here is {note ?? 'for this shot only'}.</span>
+      <span className="xs faint">{profile.title} <InfoTip>Your defaults live in Settings › ComfyUI; a change here is {note ?? 'for this shot only'}.</InfoTip></span>
     </Section>
   );
 }
