@@ -10,19 +10,20 @@ import {
 import { C, api, thumbUrl, VolumeSlider, heldFrames, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, trimmedCopies } from './shared.tsx';
 import { useEditorState, useStore, joinForTimeline, syncEditorAssets } from './editorBridge.tsx';
 import { openContinuity } from './Continuity.tsx';
-import { confirmUser } from './Ask.tsx';
+import { askText, confirmUser } from './Ask.tsx';
 import { ContextMenu, ParamDialog, type Field, type MenuItem } from './CanvasMenu.tsx';
 import { registerUndo, undoChanged } from './undoRouter.ts';
 import { RegenerateDialog, jobOfAsset } from './Regenerate.tsx';
 import type { Draft, JobView } from './shared.tsx';
 import type { ExportRec } from '../main/api.ts';
 import { Icon } from './ui/Icon.tsx';
-import { Button, Field as FieldBox, IconButton, Menu, Notice, Popover, Progress, Seg, Spinner, type MenuItem as UiMenuItem } from './ui/ui.tsx';
+import { Button, Field as FieldBox, IconButton, Menu, Notice, Popover, Progress, Seg, Spinner, showToast, type MenuItem as UiMenuItem } from './ui/ui.tsx';
 import { assetName } from './Canvas.tsx';
 import { SizeRow } from './PrepInput.tsx';
 import { UpscaleMethods, defaultUpSize, useUpscalers } from './UpscaleDialog.tsx';
 import { scaleOf, upscaleTo, type UpSize } from './upscaleCalc.ts';
 import { showOnCanvas } from './MediaPeek.tsx';
+import { openHistory } from './History.tsx';
 
 const ROW = 46, LABEL = 76;
 /** Chain on a clip: closed = linked to its audio/video, broken = on its own. */
@@ -319,7 +320,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   const selectAll = () => store.getState().setStateWithoutHistory((x) => A.selectClipsById(x, clips.map((c) => c.id), { mode: 'replace' }));
   const clearAll = async () => {
     if (!clips.length) return;
-    if (await confirmUser(`Clear the whole timeline?`, `All ${clips.length} clips are removed from the timeline. The media stays in the Library, and Undo brings the clips back.`, 'Clear timeline', true)) edit(store, (x) => A.deleteClips(x, clips.map((c) => c.id)));
+    if (await confirmUser(`Clear the whole timeline?`, `All ${clips.length} clips are removed from this film. The media stays in the Library, and Undo brings the clips back. To start another video and keep this one, use Films › New film instead.`, 'Clear timeline', true)) edit(store, (x) => A.deleteClips(x, clips.map((c) => c.id)));
   };
 
   /* ---------- right-click menu: what can be done to the selected clips ---------- */
@@ -533,7 +534,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       const off = api.onExportProgress((f) => setExporting(f));
       const r = await api.exportTimeline(full, { name: xs.name || undefined, ask: xs.ask, upscale: u ? { ...upChoice(), w: u.all[0]!.to.w, h: u.all[0]!.to.h } : undefined });
       off(); setExporting(null);
-      if (r.ok) setMsg(`Exported to ${r.path}`); else if (!r.cancelled) setMsg(`Export failed: ${r.error}`); else if (r.film) setMsg(`Upscale cancelled. ${r.error}`);
+      if (r.ok) { setMsg(`Exported to ${r.path}`); offerCleanup(); } else if (!r.cancelled) setMsg(`Export failed: ${r.error}`); else if (r.film) setMsg(`Upscale cancelled. ${r.error}`);
       if (r.ok) setLast(r.path);
     } catch (e) { setExporting(null); setMsg((e as Error).message); }
   };
@@ -549,6 +550,8 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
     if (r.ok) { setMsg(`Exported ${r.count} file${r.count === 1 ? '' : 's'} to ${r.path}`); setLast(r.path); } else if (!r.cancelled) setMsg(`Export failed: ${r.error}`);
   };
   const [last, setLast] = useState('');
+  /** After a film is out: one short offer to look at what nothing uses (only when there is something worth it). */
+  const offerCleanup = () => void api.historyClearable().then((c) => { if (c.bytes >= 500e6) showToast(`Film exported. ${(c.bytes / 1e9).toFixed(1)} GB in ${c.count} files is not used by anything.`, { action: { label: 'Review…', run: () => openHistory('clean') }, ms: 12000 }); }).catch(() => {});
   useEffect(() => { const pick = (l: ExportRec[]) => setLast(l.find((x) => x.status === 'done' && !x.missing)?.path ?? ''); void api.exportsList().then(pick).catch(() => {}); return api.onExports(pick); }, []);
   const showExport = () => void (last ? api.reveal(last) : api.exportsDir().then((d) => api.reveal(d)));
 
@@ -582,6 +585,28 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
     { label: 'Select all', icon: 'grid', hint: 'Ctrl+A', disabled: !clips.length, onClick: selectAll },
     { label: 'Clear all…', icon: 'trash', danger: true, disabled: !clips.length, sub: 'Undo brings the clips back', onClick: () => void clearAll() },
   ];
+  /* ---------- films: each video of the project is its own timeline; what any film uses is never cleaned up ---------- */
+  const [filmsAt, setFilmsAt] = useState<{ x: number; y: number } | null>(null);
+  const films = state.editorModel.timelines;
+  const newFilm = async () => {
+    const name = await askText('New film', 'Name', { value: `Film ${films.length + 1}`, ok: 'Create', message: 'The current film is kept as it is. Switch back to it from this menu any time.' });
+    if (name?.trim()) edit(store, (x) => A.createTimeline(x, name.trim()));
+  };
+  const renameFilm = async () => { if (!tl) return; const name = await askText('Rename film', 'Name', { value: tl.name, ok: 'Rename' }); if (name?.trim()) edit(store, (x) => A.renameTimeline(x, tl.id, name.trim())); };
+  const deleteFilm = async () => {
+    if (!tl) return;
+    if (await confirmUser(`Delete the film "${tl.name}"?`, `Its ${clips.length} ${clips.length === 1 ? 'clip leaves' : 'clips leave'} the timeline; the files stay in the Library (but a later clean-up no longer keeps them for this film). Undo brings the film back.`, 'Delete film', true))
+      edit(store, (x) => { const y = A.deleteTimeline(x, tl.id); return y.editorModel.timelines.length ? y : A.createTimeline(y, 'Film 1'); });
+  };
+  const filmItems: UiMenuItem[] = [
+    { header: 'Films in this project' },
+    ...films.map((f) => ({ label: f.name, icon: (f.id === tl?.id ? 'check' : 'film') as 'check' | 'film', sub: `${f.clips.filter((c) => c.type !== 'audio').length} clips`, disabled: f.id === tl?.id, onClick: () => edit(store, (x) => A.switchActiveTimeline(x, f.id)) })),
+    { sep: true },
+    { label: 'New film…', icon: 'plus', sub: 'Starts an empty timeline; this one is kept', onClick: () => void newFilm() },
+    { label: 'Duplicate this film', icon: 'copy', disabled: !tl, onClick: () => tl && edit(store, (x) => A.duplicateTimeline(x, tl.id)) },
+    { label: 'Rename…', icon: 'pencil', disabled: !tl, onClick: () => void renameFilm() },
+    { label: 'Delete this film…', icon: 'trash', danger: true, disabled: !tl, onClick: () => void deleteFilm() },
+  ];
   const clipName = (c: TimelineClip, asset?: ReturnType<typeof assets.get>) => (asset ? assetName(asset, story.meta, takeOf.get(asset.id)?.shot.name) : c.type);
   return (
     <div className="tlWrap" onPointerDown={onFocus}>
@@ -590,6 +615,9 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
           <IconButton size="sm" kind="secondary" icon={playing ? 'pause' : 'play'} label={`${playing ? 'Pause' : 'Play'} the film (${bindOf('timeline.play')})`} onClick={() => store.getState().setStateWithoutHistory((x) => A.togglePlayPause(x))} />
           <span className="tc mono" title={`${tl?.name ?? 'Timeline'} · ${clips.length} clips`}><b>{fmt(t)}</b> <span>/ {fmt(end)}</span></span>
         </div>
+        <span className="vsep" />
+        <Button size="sm" kind="quiet" icon="film" className="filmBtn" title="Films: each video of this project has its own timeline. New film starts an empty one and keeps this one." onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setFilmsAt({ x: r.left, y: r.top - 8 - (films.length + 6) * 34 }); }}><span className="t2 filmName">{tl?.name ?? 'Film'}</span><Icon name="chev" size="s" /></Button>
+        {filmsAt && <Menu x={filmsAt.x} y={filmsAt.y} items={filmItems} label="Films" onClose={() => setFilmsAt(null)} />}
         <span className="vsep" />
         <div className="grp">
           <Button size="sm" kind="quiet" icon="split" title={`Split at the playhead (${bindOf('timeline.split')})`} onClick={split}><span className="t">Split</span></Button>

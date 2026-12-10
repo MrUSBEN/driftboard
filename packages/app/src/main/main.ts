@@ -16,6 +16,7 @@ import { totalmem } from 'node:os';
 import { bgMask, bgModels, samMask, samModels } from './bgRemove.ts';
 import { Workflows, type WorkflowDraft } from './workflows.ts';
 import { registerLlm } from './llmApi.ts';
+import { historyView, clearFiles, clearedList, clearable, loadKeep, saveKeep } from './history.ts';
 import { ScriptPlans, type ElCat, type ScriptPlanOpts } from './script.ts';
 import { DirectorService, lintPrompt, type TargetProfile, type Bible } from '@driftboard/director';
 import type { JobView, ExportRec } from './api.ts';
@@ -675,6 +676,31 @@ function register() {
       for (const j of p.jobs.list()) if (p.jobs.outputs(j.id).some((o) => set.has(o.assetId))) send('job', jobView(j));
     }
     send('board'); return { deleted: gone.length, kept };
+  });
+  /* ---------- project history and clean-up (main/history.ts) ---------- */
+  type XHold = { assetId: string; why: string };
+  h('historyGet', (extra: XHold[] = []) => (project ? historyView(project, extra) : null));
+  h('historyClearable', () => (project ? clearable(project) : { bytes: 0, count: 0 }));
+  h('historyKeep', (ids: string[], on: boolean) => { if (!project) return; const k = loadKeep(project); for (const id of ids) on ? k.add(id) : k.delete(id); saveKeep(project, k); });
+  h('historyClear', async (ids: string[], extra: XHold[] = []) => {
+    if (!project) return { cleared: 0, bytes: 0, skipped: ids.length };
+    const p = project;
+    const r = await clearFiles(p, ids, extra, { poster: (id) => posterFor(p, id), changed: () => send('board'), warn: (m) => log.warn('app', m) });
+    for (const j of p.jobs.list()) send('job', jobView(j));
+    log.info('app', `clean-up: ${r.cleared} files cleared (${(r.bytes / 1e9).toFixed(2)} GB)${r.skipped ? `, ${r.skipped} kept because they are in use` : ''}`);
+    return r;
+  });
+  h('historyCleared', () => (project ? clearedList(project, (id) => profiles.some((x) => x.manifest.id === id)) : []));
+  /** Make cleared files again from their recipe (same settings and seed); results land on the canvas like any generation. */
+  h('historyMakeAgain', async (ids: string[]) => {
+    if (!project || !runner) return { ok: false, queued: 0, error: 'Open a project first.' };
+    const list = clearedList(project, (id) => profiles.some((x) => x.manifest.id === id)); let queued = 0; const errors: string[] = [];
+    for (const id of ids) {
+      const c = list.find((x) => x.id === id); const j = c?.jobId ? project.jobs.get(c.jobId) : undefined;
+      if (!c || !j?.profile_id || !c.canMake) { errors.push(c?.why ?? 'No recipe'); continue; }
+      try { await runner.enqueue({ profileId: j.profile_id, values: keepKnown(j.profile_id, JSON.parse(j.params) as Record<string, unknown>) }); queued++; } catch (e) { errors.push((e as Error).message); }
+    }
+    return { ok: queued > 0 || !errors.length, queued, error: errors[0] };
   });
   h('boardConnect', (f: string, t: string, slot?: string) => changed(() => B().connect(f, t, slot)));
   h('boardDisconnect', (id: string) => changed(() => B().disconnect(id)));

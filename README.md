@@ -94,6 +94,9 @@ Driftboard does not include or download any AI models.
 
 - A large canvas where every result lands.
 - A library with folders, tags and a Trash.
+- **Films:** each video of a project has its own timeline. Start a new one from the Films menu on the timeline; the old one stays.
+- **Project history:** everything you made, as it happened, as one flow from left (oldest) to right (newest). Click a file to see what it was made from and what was made from it.
+- **Clean up:** the app finds the files nothing uses (tries you did not pick, working copies) and you clear them in one go. Files in a film, and everything they were made from, always stay. A cleared file keeps its recipe, so you can make it again from Library › Cleared.
 - Undo, project backups and a search for everything (**Ctrl+K**).
 - Light and dark themes.
 
@@ -199,6 +202,22 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
+<summary><b>0.3.6</b> (10 Dec 2026): Films, project history and clean-up</summary>
+
+- **Films:** a Films menu on the timeline (next to the time) holds several timelines per project: New film (starts empty, keeps the current one), switch, Duplicate, Rename, Delete (Undo brings it back). Clear all now points to New film. Everything any film uses counts as used by the clean-up.
+- **Project history** (clock button in the top bar, logo menu, Library, Ctrl+K, canvas right-click › Show in project history): every generation, edit and import of the project from the job records, also for projects made before this version. Time runs left to right with day marks; arrows show what was made from what; each chain of work gets its own row, and chains that do not overlap in time share rows. One recipe tried several times in a row (a batch) is one stack. Drag to move, wheel to zoom, Fit and Newest buttons; it opens on the newest work and only draws what is on screen, so big projects stay quick. Click a file: its whole trail lights up and the side panel says why it stays or goes, with its prompt, the rest of its generation, what it was made from and what was made from it. Right-click: Show on the canvas, Show in Explorer, Show its trail.
+- **What each file is for**, worked out with no tagging and no tab-specific rules: *In a film* (on any film's timeline), *In use* (a waiting or running job, an open Create form, or any part of the project that names it, such as a Story pick or an Edit document; lists of takes do not count), *Needed* (something that stays was made from it, any number of steps back), *Kept* (you chose it in the clean-up), *New* (the last 24 hours), *Probably used* (signs such as files made from it, a name or tags you gave it, being the newest of its generation; folders and canvas groups count a little), *Leftover*, *Working copy* (held-frame cuts, join copies, cut-outs the app makes again by itself) and *Your file* (imports and sketches: no recipe).
+- **Clean up** (the same window in Clean up mode, or the status bar chip that appears when 2 GB or more could go): leftovers and working copies start ticked; probably-used files and your own files never start ticked; files in a film, in use or new cannot be ticked at all. Smart filters: Leftovers, Probably used, Working copies, Your files, Staying; Pictures, Clips, Sounds; Older tries, Dead ends, Not on the canvas, In the Library trash, Big; age; folder or canvas group. Tick shown, Untick shown, Keep shown. A Flow or List view (one row per generation, biggest first, with a tick for the whole generation). Right-click a file: Keep it, Tick, Keep it and tick the rest of its generation, Tick everything made from it, Untick what it was made from.
+- **Before clearing**, a summary says what stays and why, and names the files that were used to make something that stays (left out unless you tick Clear these too); your own files are flagged because they cannot be made again.
+- **Clearing** deletes the files from the disk and removes them from the canvas; a canvas group left empty goes too. The recipe (model, prompt, settings, seed, inputs) and a small picture stay. The window then reminds you that ComfyUI keeps its own copies in its `input` and `output` folders, which you can empty yourself when no job is running.
+- **Library › Cleared:** cleared files with their recipe and when they were cleared. Make again (one or several) runs the same recipe and seed; the result lands on the canvas. Files whose inputs were cleared too, or whose model setup is gone, say so.
+- **Window layout:** the flow chart fills the whole window in both modes (History mode used to squeeze it into a thin strip, because it has no filter bar). It opens on the newest work, at the right and centred on its row; Newest jumps back there.
+- After a film export, a short message offers Review… when 500 MB or more is not used by anything.
+- Toasts can carry an action button.
+
+</details>
+
+<details>
 <summary><b>0.3.5</b> (8 Dec 2026): Upscale when you export</summary>
 
 - **Upscale on export:** tick the AI upscale box in the Export window, for the film or for the zip of clips. Same three methods (RTX Video Super Resolution, SeedVR2, ESRGAN models) and size choices as the Upscale dialog; a method that is not installed says what is missing.

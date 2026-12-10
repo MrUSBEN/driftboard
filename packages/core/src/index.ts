@@ -9,3 +9,4 @@ export * from './board.ts';
 export * from './layout.ts';
 export * from './story.ts';
 export * from './manual.ts';
+export * from './history.ts';

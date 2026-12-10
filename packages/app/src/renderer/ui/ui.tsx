@@ -225,10 +225,10 @@ export function Sheet<T extends string>({ title, nav, current, onNav, onClose, c
 }
 
 /* ---------- toasts with Undo ---------- */
-interface ToastReq { id: number; msg: string; tone?: 'ok' | 'bad'; undo?: () => void; ms: number }
+interface ToastReq { id: number; msg: string; tone?: 'ok' | 'bad'; undo?: () => void; action?: { label: string; run: () => void }; ms: number }
 let toastN = 0;
 /** Show a short message at the bottom right; with undo it gets an Undo button. Messages are also kept in Activity › Messages by the app. */
-export const showToast = (msg: string, o: { tone?: 'ok' | 'bad'; undo?: () => void; ms?: number } = {}) => window.dispatchEvent(new CustomEvent('driftboard-toast', { detail: { id: ++toastN, msg, tone: o.tone, undo: o.undo, ms: o.ms ?? (o.undo ? 7000 : 4000) } satisfies ToastReq }));
+export const showToast = (msg: string, o: { tone?: 'ok' | 'bad'; undo?: () => void; action?: { label: string; run: () => void }; ms?: number } = {}) => window.dispatchEvent(new CustomEvent('driftboard-toast', { detail: { id: ++toastN, msg, tone: o.tone, undo: o.undo, action: o.action, ms: o.ms ?? (o.undo || o.action ? 7000 : 4000) } satisfies ToastReq }));
 export function ToastHost() {
   const [list, setList] = useState<ToastReq[]>([]);
   useEffect(() => {
@@ -238,6 +238,7 @@ export function ToastHost() {
   if (!list.length) return null;
   return createPortal(<div className="dtoasts" role="status" aria-live="polite">{list.map((t) => <div key={t.id} className={cx('dtoast', t.tone === 'bad' && 'bad')}>
     <Icon name={t.tone === 'bad' ? 'warn' : 'check'} /><span className="tm">{t.msg}</span>
+    {t.action && <button type="button" className="btn sm" onClick={() => { t.action!.run(); setList((l) => l.filter((x) => x.id !== t.id)); }}>{t.action.label}</button>}
     {t.undo && <button type="button" className="btn sm" onClick={() => { t.undo!(); setList((l) => l.filter((x) => x.id !== t.id)); }}><Icon name="undo" size="s" />Undo</button>}
     <button type="button" className="btn sm icon" aria-label="Dismiss" title="Dismiss" onClick={() => setList((l) => l.filter((x) => x.id !== t.id))}><Icon name="x" size="s" /></button>
   </div>)}</div>, document.body);

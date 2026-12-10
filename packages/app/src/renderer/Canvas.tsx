@@ -1,3 +1,4 @@
+import { openHistory } from './History.tsx';
 import { sendToStory } from './sendToStory.ts';
 import { deleteForever } from './purge.ts';
 import { openEdit } from './sketch/docs.ts';
@@ -456,6 +457,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     ...arrangeItems,
     { sep: true },
     { label: `Delete${sel.length > 1 ? ` ${sel.length}` : ''}`, icon: 'trash', danger: true, hint: 'Del', sub: 'From the canvas; the file stays in the Library', title: 'Ctrl+Z undoes.', onClick: removeSel },
+    ...(selAssets.length === 1 ? [{ label: 'Show in project history', icon: 'clock' as IconName, sub: 'Its trail: what it was made from and what was made from it', onClick: () => openHistory('view', selAssets[0]!.asset.id) }] : []),
     ...(selAssets.length ? [{ label: `Delete forever${selAssets.length > 1 ? ` (${selAssets.length})` : ''}…`, icon: 'trash' as IconName, danger: true, sub: 'From the disk; cannot be undone', onClick: () => void deleteForever([...new Set(selAssets.map((x) => x.asset.id))], usage, act.notify) }] : []),
   ];
   const paneItems: MenuItem[] = [

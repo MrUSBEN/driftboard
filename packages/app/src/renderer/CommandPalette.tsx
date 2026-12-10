@@ -1,5 +1,6 @@
 /* The command palette (Ctrl+K): one search box over actions that already exist elsewhere in the app,
    the stories, their shots, the library's files and the settings pages. It runs nothing of its own. */
+import { openHistory } from './History.tsx';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { C } from './shared.tsx';
@@ -80,6 +81,9 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     add('Actions', 'Ask the Assistant', 'assistant', () => host.setPanel('assistant'), 'chat llm');
     add('Actions', 'Open the Library', 'library', () => host.setPanel('library'), 'files assets');
     add('Actions', 'Open the Trash', 'trash', () => { requestLibraryView('trash'); host.setPanel('library'); }, 'deleted restore');
+    add('Actions', 'Project history', 'clock', () => openHistory('view'), 'history flow lineage timeline of work generations');
+    add('Actions', 'Clean up the project', 'trash', () => openHistory('clean'), 'cleanup clear space disk leftovers delete unused free');
+    add('Actions', 'Cleared files (make again)', 'regen', () => { requestLibraryView('cleared'); host.setPanel('library'); }, 'cleared recipes regenerate');
     add('Actions', 'Show running jobs', 'activity', () => host.openActivity('jobs'), 'queue activity');
     add('Actions', 'Show messages', 'bell', () => host.openActivity('messages'), 'notifications');
     add('Actions', 'Show the log', 'list', () => host.openActivity('log'), 'errors');

@@ -1,6 +1,7 @@
 import { hit } from './keys.ts';
 import { deleteForever } from './purge.ts';
 import { takeLibraryView } from './goto.ts';
+import { ClearedView, openHistory } from './History.tsx';
 import { assetName } from './Canvas.tsx';
 import { sendToStory } from './sendToStory.ts';
 import { openEdit } from './sketch/docs.ts';
@@ -17,10 +18,11 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
   const { story, assets, jobs, usage, takeOf, board } = useContext(C);
   const [look, setLook] = useView('library');
   const [q, setQ] = useState('');
-  const [view, setView] = useState<'all' | 'image' | 'video' | 'audio' | 'trash'>(() => takeLibraryView() ?? 'all');   // one set of tabs: Trash is a view like the others
+  const [view, setView] = useState<'all' | 'image' | 'video' | 'audio' | 'trash' | 'cleared'>(() => takeLibraryView() ?? 'all');   // one set of tabs: Trash is a view like the others
   useEffect(() => { const f = () => { const v = takeLibraryView(); if (v) setView(v); }; window.addEventListener('driftboard-library-view', f); return () => window.removeEventListener('driftboard-library-view', f); }, []);
   const trashView = view === 'trash';
-  const type = view === 'trash' ? 'all' : view;
+  const clearedView = view === 'cleared';
+  const type = view === 'trash' || view === 'cleared' ? 'all' : view;
   const [tag, setTag] = useState('');
   const [folder, setFolder] = useState('');   // the open folder ('' = the top level)
   const [fmenu, setFmenu] = useState<{ x: number; y: number; path: string } | null>(null);
@@ -45,7 +47,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
   // a search or tag looks in every folder; otherwise the open folder shows what is filed directly in it
   const searching = !!q.trim() || !!tag;
   const inFolder = (a: { id: string }) => trashView || searching || (story.meta[a.id]?.folder ?? '') === folder;
-  const list = pool.filter((a) => !!story.meta[a.id]?.trashed === trashView && (type === 'all' || a.kind === type) && inFolder(a));
+  const list = clearedView ? [] : pool.filter((a) => !!story.meta[a.id]?.trashed === trashView && (type === 'all' || a.kind === type) && inFolder(a));
   const allFolders = story.folders ?? [];
   const parentOf = (f: string) => f.split('/').slice(0, -1).join('/');
   const subfolders = allFolders.filter((f) => parentOf(f) === folder);
@@ -168,7 +170,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
       <div className="row"><h2 style={{ flex: 1, margin: 0 }}>Library</h2><ViewBar value={look} onChange={setLook} noGrid /><Button size="sm" icon="import" onClick={() => void importFiles()}>Import…</Button></div>
       <div className="row"><Icon name="search" size="s" style={{ color: 'var(--faint)' }} /><input className="inp" placeholder="Search names, tags, notes, prompts" aria-label="Search the Library" value={q} onChange={(e) => setQ(e.target.value)} /></div>
       {story.tags.length > 0 && !trashView && <div className="tags">{story.tags.map(({ tag: t, count }) => <button type="button" key={t} className={'chip' + (tag === t ? ' on' : '')} aria-pressed={tag === t} onClick={() => setTag(tag === t ? '' : t)}><Icon name="tag" size={11} />{t} <span className="faint">{count}</span></button>)}</div>}
-      {!trashView && <div className="folderBar" aria-label="Folders">
+      {!trashView && !clearedView && <div className="folderBar" aria-label="Folders">
         <div className="row crumbs">
           {folder && <IconButton size="sm" icon="back" label={`Back to ${parentOf(folder) || 'the Library'}`} onClick={() => setFolder(parentOf(folder))} />}
           <button type="button" className={'crumb' + (dropOn === '' ? ' drop' : '')} aria-current={!folder} onClick={() => setFolder('')} {...dropTarget('')}><Icon name="library" size={12} />Library</button>
@@ -177,9 +179,11 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
         </div>
         {searching && <span className="xs faint">Searching every folder.</span>}
       </div>}
-      <Seg label="Show" value={view} onChange={setView} options={([['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Sound'], ['trash', 'Trash']] as const).map(([k, label]) => ({ value: k, label, count: counts[k], icon: k === 'trash' ? 'trash' as const : undefined }))} />
+      <Seg label="Show" value={view} onChange={setView} options={([['all', 'All'], ['image', 'Images'], ['video', 'Videos'], ['audio', 'Sound'], ['trash', 'Trash'], ['cleared', 'Cleared']] as const).map(([k, label]) => ({ value: k, label, count: k === 'cleared' ? undefined : counts[k], icon: k === 'trash' ? 'trash' as const : k === 'cleared' ? 'clock' as const : undefined }))} />
+      <div className="row"><span className="sp" style={{ flex: 1 }} /><Button size="sm" kind="quiet" icon="clock" title="Project history: everything made, as it happened" onClick={() => openHistory('view')}>History</Button><Button size="sm" kind="quiet" icon="trash" title="Clean up: clear files nothing uses (their recipe stays here under Cleared)" onClick={() => openHistory('clean')}>Clean up…</Button></div>
+      {clearedView && <ClearedView notify={notify} />}
       {trashView && <Notice><span>Deleted items wait here. Restore them, or delete them forever.</span><div className="row"><Button size="sm" kind="quiet" icon="back" onClick={() => setView('all')}>Back to the Library</Button>{list.length > 0 && <Button size="sm" kind="danger" onClick={() => askPurge(sel.length ? [...sel] : list.map((a) => a.id))}>{sel.length ? 'Delete selected forever…' : 'Empty the Trash…'}</Button>}</div></Notice>}
-      {sel.length > 0 ? <div className="selBarP">
+      {clearedView ? null : sel.length > 0 ? <div className="selBarP">
         <span className="small"><b>{sel.length}</b> selected</span><span className="sp" />
         {trashView ? <Button size="sm" icon="restore" onClick={() => void restore([...sel])}>Restore</Button> : <>
           <IconButton size="sm" icon="views" label={sel.length === 1 ? 'Show on canvas' : 'Add to canvas'} onClick={() => void api.boardAddAssets([...sel], 0, 0).then(() => { if (sel.length === 1) focus(sel[0]!); })} />
@@ -191,9 +195,9 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
         </>}
         <IconButton size="sm" icon="x" label="Clear the selection" onClick={() => setSel([])} />
       </div> : <div className="row"><span className="xs faint" style={{ flex: 1 }}>{list.length} shown · click to select, Ctrl or Shift to add, right-click for more, drag onto the canvas</span>{list.length > 0 && <Button size="sm" kind="quiet" onClick={() => setSel(shown.map((x) => x.id))}>Select all</Button>}</div>}
-      {!list.length && !(subfolders.length && !trashView && !searching) && <Empty icon={trashView ? 'trash' : 'library'} title={trashView ? 'The Trash is empty' : folder && !searching ? 'This folder is empty' : 'Nothing here'}>{trashView ? undefined : folder && !searching ? 'Select items in the Library and use Move to folder, or drag them onto a folder.' : 'Import files, or generate something in Create.'}</Empty>}
+      {!clearedView && !list.length && !(subfolders.length && !trashView && !searching) && <Empty icon={trashView ? 'trash' : 'library'} title={trashView ? 'The Trash is empty' : folder && !searching ? 'This folder is empty' : 'Nothing here'}>{trashView ? undefined : folder && !searching ? 'Select items in the Library and use Move to folder, or drag them onto a folder.' : 'Import files, or generate something in Create.'}</Empty>}
       <div className="lib" style={{ ['--libW' as string]: `${size}px` }}>
-        {!trashView && !searching && subfolders.map((f) => { const first = live.find((a) => { const x = story.meta[a.id]?.folder ?? ''; return x === f || x.startsWith(f + '/'); }); const n = inside(f); const subs = allFolders.filter((x) => parentOf(x) === f).length;
+        {!trashView && !clearedView && !searching && subfolders.map((f) => { const first = live.find((a) => { const x = story.meta[a.id]?.folder ?? ''; return x === f || x.startsWith(f + '/'); }); const n = inside(f); const subs = allFolders.filter((x) => parentOf(x) === f).length;
           return <div key={'f:' + f} className={'libItem libFolder' + (dropOn === f ? ' drop' : '')} role="button" tabIndex={0} aria-label={`Folder ${leaf(f)}, ${n} items`} onClick={() => setFolder(f)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setFolder(f); } }} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setFmenu({ x: e.clientX, y: e.clientY, path: f }); }} title="Open (right-click: rename, delete). Drop items here to file them." {...dropTarget(f)}>
             <div className="th folderTh">{first && <img src={thumbUrl(first.id)} loading="lazy" alt="" />}<Icon name="folder" size={34} /></div>
             <div className="bd"><b>{leaf(f)}</b><span className="mono xs faint">{n} item{n === 1 ? '' : 's'}{subs ? ` · ${subs} folder${subs === 1 ? '' : 's'}` : ''}</span></div>

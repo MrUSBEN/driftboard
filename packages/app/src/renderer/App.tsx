@@ -24,6 +24,8 @@ import { DEFAULT_FILM, type Film } from './size.tsx';
 import { Button, IconButton, Seg, ToastHost, showToast } from './ui/ui.tsx';
 import { EditHost } from './sketch/docs.ts';
 import { UpscaleHost } from './UpscaleDialog.tsx';
+import { HistoryHost } from './History.tsx';
+import { setFormHold } from './formHolds.ts';
 import { WorkflowImportHost } from './WorkflowImport.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
@@ -58,6 +60,7 @@ export function App() {
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<string[]>([]);
   const [draft, setDraft] = useState<Draft | null>(null);
+  useEffect(() => { setFormHold('create', draft, 'Open in the Create form'); }, [draft]);
   const [panel, setPanelState] = useState<PanelId | null>(loadPanel);
   const showAuto = useAutoOn();
   useEffect(() => { if (!showAuto) setPanelState((p) => (p === 'auto' ? 'story' : p)); }, [showAuto]);
@@ -259,6 +262,7 @@ export function App() {
       <AskHost />
       {project && <EditHost projectDir={project.dir} />}
       <UpscaleHost />
+      <HistoryHost />
       <ContinuityHost />
       {project && <MediaPeek showInLibrary={(id) => { focusAsset(id); setPanel('library'); }} />}
       {project && <CommandPaletteHost {...paletteHost} />}

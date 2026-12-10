@@ -45,6 +45,14 @@ export interface AppApi {
   boardRemove(ids: string[]): Promise<void>;
   libraryTrash(ids: string[], on: boolean): Promise<void>;
   libraryPurge(ids: string[]): Promise<{ deleted: number; kept: number }>;
+  /** Project history: every generation as a flow, with what each file is for now; `extra` = files an open form holds. */
+  historyGet(extra?: { assetId: string; why: string }[]): Promise<import('./history.ts').HistoryView | null>;
+  historyClearable(): Promise<{ bytes: number; count: number }>;
+  historyKeep(ids: string[], on: boolean): Promise<void>;
+  /** Clear files for good (recipe and small picture kept); files in use are skipped. */
+  historyClear(ids: string[], extra?: { assetId: string; why: string }[]): Promise<{ cleared: number; bytes: number; skipped: number }>;
+  historyCleared(): Promise<import('./history.ts').ClearedItem[]>;
+  historyMakeAgain(ids: string[]): Promise<{ ok: boolean; queued: number; error?: string }>;
   boardConnect(from: string, to: string, slot?: string): Promise<void>;
   boardDisconnect(edgeId: string): Promise<void>;
   boardUpdate(id: string, patch: Record<string, unknown>): Promise<void>;

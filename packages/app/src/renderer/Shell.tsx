@@ -1,5 +1,6 @@
 /* The app shell of the Sand Atelier design: top bar, floating rail, status bar, connection pills, the one Undo/Redo.
    Panels themselves live in their own files; App.tsx puts it all together. */
+import { openHistory } from './History.tsx';
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { C, api } from './shared.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
@@ -29,6 +30,9 @@ export function TopBar({ project, comfy, refreshComfy, openProjects, openSetting
   const about = () => void askUser({ title: 'About Driftboard', message: 'A local-first desktop app for making short AI films. ComfyUI makes the pictures and clips, an LLM server (LM Studio, Unsloth, Ollama or similar) writes; everything stays on this computer.\n\nFree software under the GPL-3.0 licence. The name and logo are not covered by the GPL (see BRAND.md).', buttons: [{ id: 'ok', label: 'Close', kind: 'primary' }] });
   const items: MenuItem[] = [
     { label: 'Projects…', icon: 'folder', onClick: openProjects },
+    { label: 'Project history…', icon: 'clock', disabled: !project, sub: 'Everything made, as it happened', onClick: () => openHistory('view') },
+    { label: 'Clean up the project…', icon: 'trash', disabled: !project, sub: 'Clear files nothing uses', onClick: () => openHistory('clean') },
+    { sep: true },
     { label: 'Settings', icon: 'settings', onClick: () => openSettings() },
     { label: 'Keyboard shortcuts', icon: 'keyboard', onClick: () => openSettings('keys') },
     { label: 'Command palette', icon: 'command', hint: bindOf('app.palette'), onClick: openPalette },
@@ -41,6 +45,7 @@ export function TopBar({ project, comfy, refreshComfy, openProjects, openSetting
       {menu && <Menu x={menu.x} y={menu.y} items={items} onClose={() => setMenu(null)} label="Driftboard menu" />}
       <span className="vsep" />
       <button type="button" className="topBtn" title="Projects: switch, open, new" onClick={openProjects}><Icon name="folder" /><b>{project ? project.name : 'Projects'}</b><Icon name="chev" size="s" /></button>
+      {project && <IconButton size="sm" icon="clock" label="Project history and clean-up" onClick={() => openHistory('view')} />}
       {project && <FilmChip />}
       <span className="sp" />
       {project && <button type="button" className="palette" title={`Command palette (${bindOf('app.palette')})`} onClick={openPalette}><Icon name="search" size="s" /><span>Search actions, shots, files</span><span className="sp" /><span className="kbd">{bindOf('app.palette')}</span></button>}
@@ -235,6 +240,12 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
   useEffect(() => api.onExportProgress((f) => setExp(f >= 1 ? null : f)), []);
   useEffect(() => api.onExports((l) => { if (!l.some((x) => x.status === 'running')) setExp(null); }), []);
   useEffect(() => api.onLog((e) => { if (e.level === 'error') setAlert(e); }), []);
+  // how much the clean-up could clear: shown from 2 GB, read again a few seconds after things change
+  const { board } = useContext(C);
+  const [space, setSpace] = useState<{ bytes: number; count: number } | null>(null);
+  const hideBelow = useRef(2e9);
+  useEffect(() => { const t = setTimeout(() => void api.historyClearable().then((r) => setSpace(r.bytes >= Math.max(2e9, hideBelow.current) ? r : null)).catch(() => {}), 4000); return () => clearTimeout(t); }, [board, jobs.length]);
+  const gbs = (b: number) => `${(b / 1e9).toFixed(1)} GB`;
   const running = jobs.find((j) => j.status === 'running');
   const queued = jobs.filter((j) => j.status === 'queued').length;
   const f = running ? progress[running.id] ?? running.progress ?? 0 : 0;
@@ -261,6 +272,7 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
       {alert && item('err', <><Icon name="warn" size="s" /><span className="lbl">{alert.source}: {alert.msg.slice(0, 160)}</span></>, () => openActivity('log'), { label: 'Dismiss', run: () => setAlert(null) }, 'it err', `${alert.msg}
 
 Click to open the log`)}
+      {space && item('space', <><Icon name="trash" size="s" />{gbs(space.bytes)} can be cleared</>, () => openHistory('clean'), { label: 'Hide until it grows', run: () => { hideBelow.current = space.bytes * 1.5; setSpace(null); } }, 'it', `${space.count} files nothing uses (leftovers and working copies). Click to review them in Clean up.`)}
       {item('msg', <><Icon name="bell" size="s" />{unread ? `${unread > 99 ? '99+' : unread} new` : 'Messages'}</>, () => openActivity('messages'), undefined, 'it', 'Messages: everything that popped up')}
       <span className="hints" aria-label="Keyboard hints">{hints.map(([k, l]) => <span key={k + l}><b>{k}</b> {l}</span>)}</span>
     </footer>
