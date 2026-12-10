@@ -34,7 +34,7 @@ export function TopBar({ project, comfy, refreshComfy, openProjects, openSetting
     { label: 'Clean up the project…', icon: 'trash', disabled: !project, sub: 'Clear files nothing uses', onClick: () => openHistory('clean') },
     { sep: true },
     { label: 'Settings', icon: 'settings', onClick: () => openSettings() },
-    { label: 'Keyboard shortcuts', icon: 'keyboard', onClick: () => openSettings('keys') },
+    { label: 'Controls and shortcuts', icon: 'keyboard', onClick: () => openSettings('keys') },
     { label: 'Command palette', icon: 'command', hint: bindOf('app.palette'), onClick: openPalette },
     { sep: true },
     { label: 'About Driftboard', icon: 'info', onClick: about },

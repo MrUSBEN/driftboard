@@ -103,7 +103,7 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     const icon = (a: Asset): IconName => (a.kind === 'video' ? 'video' : a.kind === 'audio' ? 'sound' : 'image');
     for (const a of files) add('Files', assetName(a, story.meta), icon(a), () => host.focusAsset(a.id), `${a.original_name ?? ''} ${(story.meta[a.id]?.tags ?? []).join(' ')} ${a.kind === 'audio' ? 'sound' : a.kind}`, undefined, a.width ? `${a.width}×${a.height}` : undefined);
     // settings pages and the app
-    const pages: [SettingsPane, string, IconName, string][] = [['comfy', 'ComfyUI', 'chip', 'server models profiles'], ['llm', 'LLM', 'llm', 'lm studio ollama model'], ['guides', 'Guides', 'story', 'prompt guide'], ['keys', 'Keyboard', 'keyboard', 'shortcuts keys'], ['look', 'Appearance', 'sun', 'theme dark light']];
+    const pages: [SettingsPane, string, IconName, string][] = [['comfy', 'ComfyUI', 'chip', 'server models profiles'], ['llm', 'LLM', 'llm', 'lm studio ollama model'], ['guides', 'Guides', 'story', 'prompt guide'], ['keys', 'Controls', 'keyboard', 'shortcuts keys keyboard mouse controls alt'], ['look', 'Appearance', 'sun', 'theme dark light']];
     for (const [p, l, i, k] of pages) add('Settings', `Settings › ${l}`, i, () => host.openSettings(p), k);
     add('App', 'Projects…', 'folder', host.openProjects, 'open switch new project');
     add('App', 'Theme: light', 'sun', () => setTheme('light'));

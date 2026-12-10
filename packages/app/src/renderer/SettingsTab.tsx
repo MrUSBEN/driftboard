@@ -8,6 +8,7 @@ import { confirmUser } from './Ask.tsx';
 import { api } from './shared.tsx';
 import { ComfyPane } from './ComfyPane.tsx';
 import { KEY_ACTIONS, allBinds, combo, saveBinds, resetBinds } from './keys.ts';
+import { FIXED_CONTROLS } from './controls.ts';
 import type { GuideInfo, LlmSettings, LlmStatus } from '../main/api.ts';
 
 const LEVELS = ['off', 'low', 'medium', 'high'] as const;
@@ -147,18 +148,23 @@ function KeysPane({ notify }: { notify: (m: string) => void }) {
   const dirty = KEY_ACTIONS.some((a) => b[a.id] !== saved[a.id]);
   const clash = (id: string) => { const a = KEY_ACTIONS.find((x) => x.id === id)!; return KEY_ACTIONS.filter((x) => x.id !== id && x.group === a.group && b[x.id] === b[id]).map((x) => x.label); };
   const groups = [...new Set(KEY_ACTIONS.map((a) => a.group))];
+  const [q, setQ] = useState('');
+  const match = (...t: string[]) => !q.trim() || t.join(' ').toLowerCase().includes(q.trim().toLowerCase());
+  const fixed = FIXED_CONTROLS.map((g) => ({ ...g, items: g.items.filter((c) => match(g.group, c.keys, c.what)) })).filter((g) => g.items.length);
   return (
     <>
-      <h2>Keyboard <InfoTip><span>Click a shortcut, then press the new keys (Esc cancels). Changes apply when you press Save.</span><span>Mouse: middle button or left-drag on empty canvas pans; Shift-drag selects; right-click opens menus.</span></InfoTip></h2>
+      <div className="row"><h2 style={{ margin: 0, flex: 1 }}>Controls <InfoTip><span>Every key, mouse action and combination in the app. The shortcuts at the top can be changed: click one, then press the new keys (Esc cancels). Changes apply when you press Save.</span></InfoTip></h2>
+        <input type="search" className="inp" style={{ width: 220 }} placeholder="Find a control" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a control" /></div>
+      <h3>Shortcuts you can change</h3>
       <div className="row" style={{ margin: '8px 0' }}>
         <Button size="sm" kind="primary" disabled={!dirty} onClick={() => { saveBinds(b); setSaved(b); notify('Shortcuts saved'); }}>Save</Button>
         <Button size="sm" disabled={!dirty} onClick={() => setB(saved)}>Undo changes</Button>
         <Button size="sm" kind="quiet" title="Put every shortcut back to the built-in one" onClick={async () => { if (await confirmUser('Set every shortcut back to its default?', 'Shortcuts you changed go back to the built-in ones.', 'Set defaults')) { resetBinds(); const d = allBinds(); setB(d); setSaved(d); notify('Shortcuts reset to defaults'); } }}>Set all to default…</Button>
       </div>
-      {groups.map((g) => (
+      {groups.filter((g) => KEY_ACTIONS.some((a) => a.group === g && match(a.label, b[a.id] ?? ''))).map((g) => (
         <div className="card" key={g}>
           <b>{g}</b>
-          {KEY_ACTIONS.filter((a) => a.group === g).map((a) => {
+          {KEY_ACTIONS.filter((a) => a.group === g && match(a.label, b[a.id] ?? '')).map((a) => {
             const c = clash(a.id);
             return (
               <div className="row keyRow" key={a.id}>
@@ -171,6 +177,14 @@ function KeysPane({ notify }: { notify: (m: string) => void }) {
           })}
         </div>
       ))}
+      <h3>Mouse, modifiers and fixed keys</h3>
+      {fixed.map((g) => (
+        <div className="card" key={g.group}>
+          <b>{g.group}</b>
+          {g.items.map((c) => <div className="row keyRow" key={c.keys + c.what}><span style={{ flex: 1 }}>{c.what}</span><kbd className="kbdChip">{c.keys}</kbd></div>)}
+        </div>
+      ))}
+      {!fixed.length && !groups.some((g) => KEY_ACTIONS.some((a) => a.group === g && match(a.label, b[a.id] ?? ''))) && <span className="small dim">Nothing matches “{q}”.</span>}
     </>
   );
 }
@@ -196,7 +210,7 @@ function AppearancePane() {
   );
 }
 
-const NAV: { id: SettingsPane; label: string; icon: 'chip' | 'llm' | 'story' | 'keyboard' | 'sun' | 'settings' }[] = [{ id: 'comfy', label: 'ComfyUI', icon: 'chip' }, { id: 'llm', label: 'LLM', icon: 'llm' }, { id: 'defaults', label: 'Defaults', icon: 'settings' }, { id: 'guides', label: 'Guides', icon: 'story' }, { id: 'keys', label: 'Keyboard', icon: 'keyboard' }, { id: 'look', label: 'Appearance', icon: 'sun' }];
+const NAV: { id: SettingsPane; label: string; icon: 'chip' | 'llm' | 'story' | 'keyboard' | 'sun' | 'settings' }[] = [{ id: 'comfy', label: 'ComfyUI', icon: 'chip' }, { id: 'llm', label: 'LLM', icon: 'llm' }, { id: 'defaults', label: 'Defaults', icon: 'settings' }, { id: 'guides', label: 'Guides', icon: 'story' }, { id: 'keys', label: 'Controls', icon: 'keyboard' }, { id: 'look', label: 'Appearance', icon: 'sun' }];
 export const loadSettingsPane = (): SettingsPane => { try { const v = localStorage.getItem('driftboard.settingsPane'); return NAV.some((n) => n.id === v) ? v as SettingsPane : 'comfy'; } catch { return 'comfy'; } };
 export const saveSettingsPane = (p: SettingsPane) => { try { localStorage.setItem('driftboard.settingsPane', p); } catch { /* ignore */ } };
 /** Settings as a full sheet over the app, with its own navigation. Everything is saved as you change it (shortcuts on Save). */

@@ -278,3 +278,4 @@ b.sub { display:block; margin-top:8px; }
 .nodeGroup .groupFold:hover { opacity:1; background:var(--select-soft); }
 .nodeGroup.folded { height:100%; overflow:hidden; }
 .nodeGroup.folded input.groupTitle { font-size:20px; top:10px; }
+.kbdChip { font-family:var(--font-mono); font-size:11.5px; padding:2px 8px; border-radius:6px; background:var(--s2); border:1px solid var(--line); color:var(--text); white-space:nowrap; }
