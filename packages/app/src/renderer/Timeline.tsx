@@ -81,7 +81,10 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   const playing = selectIsPlaying(state);
   const snap = selectSnapEnabled(state);
   const end = timelineEnd(state);
-  const width = Math.max((end + 20) * pps, 800);
+  // the tracks always fill the visible width, and reach half a view past the end of the film (room to drop and drag)
+  const [viewW, setViewW] = useState(1200);
+  useLayoutEffect(() => { const el = scroller.current; if (!el) return; const ro = new ResizeObserver(() => setViewW(el.clientWidth)); ro.observe(el); setViewW(el.clientWidth); return () => ro.disconnect(); }, []);
+  const width = Math.max(end * pps + Math.max(20 * pps, (viewW - LABEL) / 2), viewW - LABEL);
   /** Where the new part of a clip made with held frames starts (and, for a bridge, ends): source seconds. Drawn on the clip, snapped to, never cut by itself. */
   const marksOf = useMemo(() => { const m = new Map<string, number[]>(); for (const id of new Set(clips.map((c) => c.assetId).filter((x): x is string => !!x))) { const h = heldFrames(id, jobs), a = assets.get(id), fps = a?.fps ?? 24; if (!h.start && !h.end) continue; const total = Math.round(((a?.duration_ms ?? 0) / 1000) * fps); m.set(id, [...(h.start ? [h.start / fps] : []), ...(h.end ? [(total - h.end) / fps] : [])]); } return m; }, [clips, jobs, assets]);
   /** A clip's marks as timeline times, only those inside what is shown of it. */
@@ -555,7 +558,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
   useEffect(() => { const pick = (l: ExportRec[]) => setLast(l.find((x) => x.status === 'done' && !x.missing)?.path ?? ''); void api.exportsList().then(pick).catch(() => {}); return api.onExports(pick); }, []);
   const showExport = () => void (last ? api.reveal(last) : api.exportsDir().then((d) => api.reveal(d)));
 
-  const ticks = useMemo(() => { const step = pps >= 80 ? 1 : pps >= 30 ? 5 : pps >= 12 ? 10 : 30; return Array.from({ length: Math.ceil(width / pps / step) + 1 }, (_, i) => i * step); }, [pps, width]);
+  const ticks = useMemo(() => { const step = pps >= 80 ? 1 : pps >= 30 ? 5 : pps >= 12 ? 10 : 30; return Array.from({ length: Math.floor((width - 60) / pps / step) + 1 }, (_, i) => i * step); }, [pps, width]);   // a label never sticks out past the tracks (it would add empty scroll room)
   const canUndo = state.history.undoStack.length > 0, canRedo = state.history.redoStack.length > 0;
   useEffect(() => { undoChanged(); }, [state.history.undoStack.length, state.history.redoStack.length]);
   const tl = selectActiveTimeline(state);
