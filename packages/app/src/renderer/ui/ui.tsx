@@ -177,6 +177,24 @@ export function Menu({ x, y, items, onClose, label = 'Menu' }: { x: number; y: n
   </div>, document.body);
 }
 
+/* ---------- help icon ---------- */
+/**
+ * A small (i) next to a thing, or (!) for a warning: extra help stays out of the way. Hover shows it, a click keeps it open.
+ * Use this (or a hover title, or a fold) instead of paragraphs of text in the UI.
+ */
+export function InfoTip({ children, tone = 'info', label = 'More information', width = 300 }: { children: ReactNode; tone?: 'info' | 'warn'; label?: string; width?: number }) {
+  const [open, setOpen] = useState<'hover' | 'pin' | null>(null);
+  const btn = useRef<HTMLButtonElement>(null); const t = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const enter = () => { clearTimeout(t.current); if (!open) setOpen('hover'); };
+  const leave = () => { if (open === 'hover') t.current = setTimeout(() => setOpen((o) => (o === 'hover' ? null : o)), 150); };
+  return <>
+    <button ref={btn} type="button" className={cx('infoTip', tone)} aria-label={label} aria-expanded={!!open} onMouseEnter={enter} onMouseLeave={leave} onFocus={enter} onBlur={leave} onClick={() => setOpen(open === 'pin' ? null : 'pin')}>
+      <Icon name={tone === 'warn' ? 'alert' : 'info'} size="s" />
+    </button>
+    {open && <Popover anchor={btn.current} onClose={() => setOpen(null)} width={width}><div className="infoTipBody" onMouseEnter={enter} onMouseLeave={leave}>{children}</div></Popover>}
+  </>;
+}
+
 /* ---------- popover ---------- */
 /** A floating card under (or beside) an anchor element. Closes on Esc or a click outside. */
 export function Popover({ anchor, onClose, children, width = 340, title, align = 'start', style }: { anchor: HTMLElement | null; onClose: () => void; children: ReactNode; width?: number; title?: string; align?: 'start' | 'end'; style?: CSSProperties }) {

@@ -67,6 +67,7 @@ const ICONS = {
   bell: "<path d=\"M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 2h-15z\"/><path d=\"M10 21a2 2 0 0 0 4 0\"/>",
   warn: "<path d=\"M12 3.5l9.5 17h-19z\"/><path d=\"M12 10v4.5M12 17.5v.01\"/>",
   info: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v6M12 7.5v.01\"/>",
+  alert: "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 7v6.5M12 16.5v.01\"/>",
   trash: "<path d=\"M4 7h16M9.5 7V4.5h5V7M6 7l1 13h10l1-13M10 11v6M14 11v6\"/>",
   ext: "<path d=\"M14 4h6v6M20 4l-9 9M18 14v6H4V6h6\"/>",
   tag: "<path d=\"M3.5 12V3.5H12l8.5 8.5-8.5 8.5z\"/><circle cx=\"8\" cy=\"8\" r=\"1.3\"/>",

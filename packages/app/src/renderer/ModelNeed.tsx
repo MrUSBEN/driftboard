@@ -2,7 +2,7 @@
    when one is missing it says which file, where it goes, and opens the page to get it from. */
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { api } from './shared.tsx';
-import { Button, Dialog } from './ui/ui.tsx';
+import { Button, Dialog, IconButton, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 
 export type ToolModel = 'sam3' | 'birefnet';
@@ -25,26 +25,29 @@ export function useToolModels(): State {
 }
 export const modelReady = (k: ToolModel) => state[k].ok === true;
 
-/** Where to get a missing model: file, folder, size, the page to download it from, and Check again. */
+/** What to do to get a missing model: file, size, folder (shown in the help icon in Settings, in full in the dialog). */
+function HowTo({ which }: { which: ToolModel }) {
+  const m = TOOL_MODELS[which], st = useToolModels()[which];
+  return <>
+    <span>Download <span className="mono">{m.file}</span> ({m.size}) from its page and put it in <span className="mono">{m.folder}</span>. Driftboard never downloads models.</span>
+    {st.error && <span className="dim">{st.error}</span>}
+  </>;
+}
+/** One optional model as one line: state, name, what it is for (hover), and icon buttons; the details sit behind (!) when it is missing. */
 export function ModelInfo({ which }: { which: ToolModel }) {
   const m = TOOL_MODELS[which], st = useToolModels()[which]; const [busy, setBusy] = useState(false); const [copied, setCopied] = useState(false);
-  return <div className="col" style={{ gap: 8 }}>
-    <div className="row" style={{ gap: 8, alignItems: 'center' }}>
-      <Icon name={st.ok ? 'check' : 'warn'} size={16} style={{ color: st.ok ? 'var(--ok)' : 'var(--warn)' }} />
-      <b>{m.name}</b><span className="xs faint">{m.does}</span>
-    </div>
-    {st.ok ? <span className="xs">Installed: <span className="mono">{st.model}</span></span> : <>
-      <span className="xs">Download <span className="mono">{m.file}</span> ({m.size}) yourself and put it in <span className="mono">{m.folder}</span>. Driftboard never downloads models.</span>
-      {st.error && <span className="xs faint">{st.error}</span>}
-    </>}
-    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-      {!st.ok && <Button size="sm" icon="ext" onClick={() => void api.openModelPage(m.page)}>Open download page</Button>}
-      {!st.ok && <Button size="sm" icon="copy" onClick={() => { void navigator.clipboard.writeText(m.file).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); }}>{copied ? 'Copied' : 'Copy file name'}</Button>}
-      <Button size="sm" kind="quiet" icon="regen" disabled={busy} onClick={() => { setBusy(true); void checkModel(which).finally(() => setBusy(false)); }}>{busy ? 'Checking…' : 'Check again'}</Button>
-    </div>
+  return <div className="modelRow">
+    <Icon name={st.ok ? 'check' : st.ok === null ? 'clock' : 'warn'} size={16} style={{ color: st.ok ? 'var(--ok)' : 'var(--warn)' }} />
+    <b title={m.does}>{m.name}</b>
+    <span className="xs faint" title={st.ok ? st.model : undefined}>{st.ok ? 'Installed' : st.ok === null ? 'Checking…' : 'Not installed'}</span>
+    {!st.ok && st.ok !== null && <InfoTip tone="warn" label={`How to get ${m.name}`}><b>{m.does}</b><HowTo which={which} /></InfoTip>}
+    <span className="sp" />
+    {!st.ok && <IconButton size="sm" icon="ext" label="Open the download page" onClick={() => void api.openModelPage(m.page)} />}
+    {!st.ok && <IconButton size="sm" icon={copied ? 'check' : 'copy'} label={copied ? 'Copied' : `Copy the file name (${m.file})`} onClick={() => { void navigator.clipboard.writeText(m.file).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); }} />}
+    <IconButton size="sm" icon="regen" label={busy ? 'Checking…' : 'Check again'} disabled={busy} onClick={() => { setBusy(true); void checkModel(which).finally(() => setBusy(false)); }} />
   </div>;
 }
 /** The same as a small dialog, opened from a greyed-out button. */
 export function ModelNeedDialog({ which, onClose }: { which: ToolModel; onClose: () => void }) {
-  return <Dialog title={`${TOOL_MODELS[which].name} is needed`} icon="warn" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}><ModelInfo which={which} /></Dialog>;
+  return <Dialog title={`${TOOL_MODELS[which].name} is needed`} icon="warn" onClose={onClose} footer={<Button onClick={onClose}>Close</Button>}><div className="col small" style={{ gap: 10 }}><span className="dim">{TOOL_MODELS[which].does}</span><HowTo which={which} /><ModelInfo which={which} /></div></Dialog>;
 }

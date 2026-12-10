@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { confirmUser } from './Ask.tsx';
 import { ModelInfo } from './ModelNeed.tsx';
-import { Button } from './ui/ui.tsx';
+import { Button, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
 import { api, type Slot } from './shared.tsx';
 import { SlotField } from './SlotField.tsx';
@@ -60,17 +60,14 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
       <div className="card">
         <div className="row"><span className={'dot' + (status?.ok ? ' ok' : '')} /><span className="note">{status ? (status.ok ? `Connected · ComfyUI ${status.version}` : status.error ?? 'Not reachable') : 'Checking…'}</span><span className="sp" />
           <Button size="sm" icon="regen" disabled={checking} onClick={check}>{checking ? 'Checking…' : 'Check again'}</Button></div>
-        <label>Server address</label>
+        <label>Server address <InfoTip>The built-in workflows run on a plain ComfyUI install: no custom node packs are needed. Optional speed-ups appear only when ComfyUI has them.</InfoTip></label>
         <input type="text" defaultValue={prefs.url} key={prefs.url} onBlur={async (e) => { if (e.target.value && e.target.value !== prefs.url) { await api.setComfyUrl(e.target.value); await loadPrefs(); await check(); } }} />
-        <div className="note">The built-in workflows run on a plain ComfyUI install: no custom node packs are needed. Optional speed-ups appear only when ComfyUI has them.</div>
       </div>
 
-      <h3>Optional tools</h3>
-      <div className="note">Edit's cut-out tools run these models on your ComfyUI. Driftboard never downloads models: get the file from its page and put it in the folder shown.</div>
-      <div className="card col" style={{ gap: 14 }}>{(['sam3', 'birefnet'] as const).map((k) => <ModelInfo key={k} which={k} />)}</div>
+      <h3>Optional tools <InfoTip>Edit's cut-out tools run these models on your ComfyUI. Driftboard never downloads models: get the file from its page and put it in the folder named under (!).</InfoTip></h3>
+      <div className="card col" style={{ gap: 4 }}>{(['sam3', 'birefnet'] as const).map((k) => <ModelInfo key={k} which={k} />)}</div>
 
-      <div className="row"><h3 style={{ margin: 0 }}>Workflows</h3><span className="sp" /><Button icon="plus" kind="primary" onClick={() => openWorkflowImport()}>Add a ComfyUI workflow…</Button></div>
-      <div className="note">A workflow profile is one ComfyUI workflow plus what Driftboard may change in it. Defaults set here apply to every generation; Create shows them under Advanced and can change them for one run.</div>
+      <div className="row"><h3 style={{ margin: 0 }}>Workflows <InfoTip>A workflow profile is one ComfyUI workflow plus what Driftboard may change in it. Defaults set here apply to every generation; Create shows them under Advanced and can change them for one run.</InfoTip></h3><span className="sp" /><Button icon="plus" kind="primary" onClick={() => openWorkflowImport()}>Add a ComfyUI workflow…</Button></div>
       {list.map((p) => {
         const h = health[p.id]; const on = p.enabled; const mine = prefs.profiles[p.id]?.defaults ?? {};
         const slots = (p.slots as Slot[]).filter((s) => !isInput(s) && !isPerShot(s) && !(s.type === 'boolean' && s.needsNodes?.some((n) => !has[n])));
@@ -84,16 +81,13 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
               {p.source === 'user' && <span className="chip coral">your workflow</span>}
               {changed > 0 && <span className="chip" title={Object.keys(mine).join(', ')}>{changed} default{changed === 1 ? '' : 's'} set</span>}
               <span className="sp" />
-              {h && (h.ok ? <span className="chip ok"><Icon name="check" size={12} />ready</span> : <span className="chip bad" title={h.error ?? ''}><Icon name="warn" size={12} />{h.error ? 'cannot check' : 'missing parts'}</span>)}
+              {h && (h.ok ? <span className="chip ok"><Icon name="check" size={12} />ready</span> : <><span className="chip bad" title={h.error ?? ''}><Icon name="warn" size={12} />{h.error ? 'cannot check' : 'missing parts'}</span>{(h.missingNodes.length > 0 || h.missingModels.length > 0) && <InfoTip tone="warn" label="What is missing">{h.missingNodes.length > 0 && <span>Nodes not in ComfyUI: {h.missingNodes.join(', ')}</span>}{h.missingModels.length > 0 && <span>Model files not in ComfyUI: {h.missingModels.map((m) => `${m.name} (${m.kind})`).join(', ')}</span>}</InfoTip>}</>)}
               {p.source === 'user' ? <><Button size="sm" kind="quiet" icon="pencil" onClick={() => openWorkflowImport({ profileId: p.id })}>Change…</Button><Button size="sm" kind="quiet" icon="trash" title="Moves its folder to the Recycle Bin" onClick={async () => { if (!(await confirmUser(`Delete “${p.title}”?`, 'The workflow leaves every model list. Pictures and clips made with it stay. Its folder goes to the Recycle Bin.', 'Delete', true))) return; const r = await api.workflowDelete(p.id); notify(r.ok ? `“${p.title}” was deleted` : r.error); announce(); await check(); }}>Delete</Button></> : <Button size="sm" kind="quiet" icon="copy" title="Make your own copy of this workflow and change what its form shows" onClick={() => openWorkflowImport({ profileId: p.id, copy: true })}>Copy and change…</Button>}
               <Button size="sm" onClick={() => setOpen(open === p.id ? null : p.id)}>{open === p.id ? 'Close' : 'Settings'}</Button>
             </div>
-            {h && !h.ok && (h.missingNodes.length > 0 || h.missingModels.length > 0) && (
-              <div className="note">{h.missingNodes.length > 0 && <>Nodes not in ComfyUI: {h.missingNodes.join(', ')}. </>}{h.missingModels.length > 0 && <>Model files not in ComfyUI: {h.missingModels.map((m) => `${m.name} (${m.kind})`).join(', ')}.</>}</div>
-            )}
             {open === p.id && (
               <div style={{ marginTop: 6 }}>
-                {models.length > 0 && <><b className="sub">Models</b><div className="note">Files come from ComfyUI's own folders. The stock file is marked; files that look like this model are listed first, any other file (a fine-tune) under "Other files".</div></>}
+                {models.length > 0 && <><b className="sub">Models <InfoTip>Files come from ComfyUI's own folders. The stock file is marked; files that look like this model are listed first, any other file (a fine-tune) under "Other files".</InfoTip></b></>}
                 {models.map((s) => <div key={s.id}><SlotField slot={{ ...s, wfDefault: s.wfDefault ?? (s.type === 'enum' ? s.default : undefined) } as Slot} value={mine[s.id]} onChange={(v) => setDefault(p.id, s, v)} options={options[p.id]?.[s.id]} />{mine[s.id] !== undefined && <Button size="sm" kind="quiet" icon="restore" onClick={() => setDefault(p.id, s, undefined)}>Back to stock</Button>}</div>)}
                 {(p.slots as Slot[]).filter((s) => s.type === 'lora_list').map((s) => <LoraCard key={s.id} profileId={p.id} slot={s} value={mine[s.id]} saved={mine[s.id]} files={options[p.id]?.[s.id]} onChange={(v) => void setDefault(p.id, s, v.length ? v : undefined)} onSaved={() => void loadPrefs()} />)}
                 {rest.length > 0 && <b className="sub">Defaults</b>}
@@ -109,10 +103,9 @@ export function ComfyPane({ notify }: { notify: (m: string) => void }) {
         );
       })}
 
-      <h3>Your workflows</h3>
+      <h3>Your workflows <InfoTip>Put a folder with a <code>manifest.json</code> and a <code>workflow.json</code> (ComfyUI "Export (API)") here to add a workflow. A folder with the same id as a built-in one replaces it.</InfoTip></h3>
       <div className="card">
-        <div className="note">Put a folder with a <code>manifest.json</code> and a <code>workflow.json</code> (ComfyUI "Export (API)") here to add a workflow. A folder with the same id as a built-in one replaces it.</div>
-        <div className="row" style={{ marginTop: 6 }}><code style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{prefs.userDir}</code>
+        <div className="row"><code style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis' }}>{prefs.userDir}</code>
           <Button size="sm" onClick={() => void api.openProfilesFolder()}>Open folder</Button>
           <Button size="sm" icon="regen" onClick={async () => { const r = await api.reloadProfiles(); await loadPrefs(); announce(); await check(); notify(`${r.count} workflow${r.count === 1 ? '' : 's'} loaded${r.errors.length ? `, ${r.errors.length} with problems` : ''}`); }}>Reload</Button></div>
         {prefs.errors.map((e, i) => <div key={i} className="err">{e}</div>)}
