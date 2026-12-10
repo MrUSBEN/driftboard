@@ -38,6 +38,12 @@ function serveFile(file: string, req: Request): Response {
   return new Response(Readable.toWeb(createReadStream(file, { start, end })) as unknown as ReadableStream, { status: 206, headers: { ...base, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) } });
 }
 
+/** A project name as a Windows folder name: characters Windows refuses become spaces, no dots or spaces at the end. */
+function folderName(name: string): string {
+  const s = name.replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '');
+  return /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(s) || !s ? `Project ${s}`.trim() : s.slice(0, 120);
+}
+
 const priv = { standard: true, secure: true, stream: true, supportFetchAPI: true, bypassCSP: true };
 protocol.registerSchemesAsPrivileged([{ scheme: 'driftboard-asset', privileges: priv }, { scheme: 'driftboard-thumb', privileges: priv }, { scheme: 'driftboard-proxy', privileges: priv }]);
 
@@ -259,11 +265,29 @@ function register() {
   });
   h('reloadProfiles', async () => { await reloadProfiles(); optionCache.clear(); runner?.setProfiles(profiles); return { count: profiles.length, errors: profileErrors }; });
   h('projectCurrent', () => (project ? { dir: project.dir, name: project.info.name } : null));
-  h('projectNew', async () => {
-    const r = await dialog.showOpenDialog(win!, { title: 'Choose an empty folder for the new project', properties: ['openDirectory', 'createDirectory'] });
+  /**
+   * New project: the user names it, then picks WHERE it goes; the app makes the project's own folder there, named like
+   * the project (a number is added when that name is taken). Picking an empty folder that already has the project's
+   * name (made by hand before) uses that folder as it is.
+   */
+  h('projectNew', async (name?: string) => {
+    const fs = await import('node:fs/promises');
+    const title = (name ?? '').trim() || 'New project';
+    const lastFile = path.join(app.getPath('userData'), 'last-project-parent.txt');
+    const last = await fs.readFile(lastFile, 'utf8').then((t) => t.trim(), () => '');
+    const r = await dialog.showOpenDialog(win!, { title: `Where should the folder "${title}" go?`, buttonLabel: 'Create the project here', defaultPath: last || app.getPath('documents'), properties: ['openDirectory', 'createDirectory'] });
     if (r.canceled || !r.filePaths[0]) return null;
-    const dir = r.filePaths[0];
-    return attach(await Project.create(dir, path.basename(dir)));
+    const picked = r.filePaths[0];
+    const safe = folderName(title);
+    const isEmpty = async (d: string) => (await fs.readdir(d).catch(() => ['x'])).length === 0;
+    let dir: string;
+    if (path.basename(picked).toLowerCase() === safe.toLowerCase() && await isEmpty(picked)) dir = picked;
+    else {
+      dir = path.join(picked, safe);
+      for (let n = 2; await fs.access(dir).then(() => true, () => false); n++) dir = path.join(picked, `${safe} ${n}`);
+    }
+    await fs.writeFile(lastFile, path.dirname(dir)).catch(() => {});
+    return attach(await Project.create(dir, title));
   });
   h('projectList', async () => {
     const fs = await import('node:fs/promises');

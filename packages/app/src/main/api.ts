@@ -233,7 +233,8 @@ export interface AppApi {
   openProfilesFolder(): Promise<string>;
   reloadProfiles(): Promise<{ count: number; errors: string[] }>;
   projectCurrent(): Promise<ProjectView | null>;
-  projectNew(): Promise<ProjectView | null>;
+  /** Ask where, then make a folder named like the project there. */
+  projectNew(name?: string): Promise<ProjectView | null>;
   projectOpen(): Promise<ProjectView | null>;
   projectList(): Promise<{ dir: string; name: string; opened: number; missing: boolean; current: boolean }[]>;
   projectSwitch(dir: string): Promise<{ ok: true; project: ProjectView } | { ok: false; error: string }>;

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
-import { AskHost, confirmUser } from './Ask.tsx';
+import { AskHost, askText, confirmUser } from './Ask.tsx';
 import { ContinuityHost } from './Continuity.tsx';
 import { ProjectsScreen } from './ProjectsScreen.tsx';
 import { C, api, inheritFrom, EMPTY_STORY, type Asset, type BoardView, type Ctx, type Draft, type JobView, type Manifest, type StoryView } from './shared.tsx';
@@ -59,6 +59,11 @@ export function App() {
   const [focus, setFocus] = useState<{ assetId: string; n: number } | null>(null);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [selected, setSelected] = useState<string[]>([]);
+  /** New project: name first, then where; the app makes the project's own folder there. */
+  const newProject = async () => {
+    const name = await askText('New project', 'Name', { value: 'My film', ok: 'Next: choose where', message: 'Driftboard makes a folder with this name in the place you choose next, and keeps everything of the project inside it.' });
+    return name?.trim() ? api.projectNew(name.trim()) : null;
+  };
   const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => { setFormHold('create', draft, 'Open in the Create form'); }, [draft]);
   const [panel, setPanelState] = useState<PanelId | null>(loadPanel);
@@ -215,7 +220,7 @@ export function App() {
       <PickBanner selected={selAssetIds} />
       <div className={'app' + (panel === 'sketch' ? ' sketchMode' : '')}>
         <TopBar project={project} comfy={comfy} refreshComfy={() => void refreshComfy()} openProjects={() => setShowProjects(true)} openSettings={openSettings} notify={notify} />
-        {!project ? <ProjectsScreen hasProject={false} comfy={comfy} notify={notify} onClose={() => {}} onNew={() => void choose(api.projectNew)} onOpenFolder={() => void choose(api.projectOpen)} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } return r.project; }); }} /> : <>
+        {!project ? <ProjectsScreen hasProject={false} comfy={comfy} notify={notify} onClose={() => {}} onNew={() => void choose(newProject)} onOpenFolder={() => void choose(api.projectOpen)} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } return r.project; }); }} /> : <>
           <div className="body" style={{ ['--panelW' as string]: panelW + 'px', ['--rightW' as string]: layout.rightW + 'px', ['--insetL' as string]: insetL + 'px', ['--insetR' as string]: insetR + 'px' }}>
             <div className="cvLayer" data-undo="project" data-area="canvas"><ReactFlowProvider><Canvas act={act} selected={selected} focus={focus} /></ReactFlowProvider></div>
             <Rail panel={panel} onPanel={clickPanel} openSettings={() => openSettings()} />
@@ -256,7 +261,7 @@ export function App() {
         </>}
         <StatusBar openActivity={openActivity} unread={unread} />
       </div>
-      {showProjects && project && <ProjectsScreen hasProject comfy={comfy} notify={notify} onClose={() => setShowProjects(false)} onNew={() => void choose(api.projectNew).then(() => setShowProjects(false))} onOpenFolder={() => void choose(api.projectOpen).then(() => setShowProjects(false))} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } notify(`Switched to ${r.project.name} (the previous project was saved)`); return r.project; }); }} />}
+      {showProjects && project && <ProjectsScreen hasProject comfy={comfy} notify={notify} onClose={() => setShowProjects(false)} onNew={() => void choose(newProject).then(() => setShowProjects(false))} onOpenFolder={() => void choose(api.projectOpen).then(() => setShowProjects(false))} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } notify(`Switched to ${r.project.name} (the previous project was saved)`); return r.project; }); }} />}
       {settings && <SettingsSheet pane={settings} setPane={setSettings} onClose={() => setSettings(null)} notify={notify} />}
       <WorkflowImportHost notify={notify} />
       <AskHost />

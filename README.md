@@ -153,7 +153,7 @@ Start **ComfyUI** and your **writing assistant**. Their usual addresses are:
 
 ### 3. Connect them
 
-1. In Driftboard, make a new project in an empty folder.
+1. In Driftboard, make a new project: give it a name, then pick where it goes. Driftboard makes the project's own folder there.
 2. Open **Settings → ComfyUI**. Each model should say *ready*.
 3. Open **Settings → LLM** and choose your server and model.
 
@@ -211,6 +211,7 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 - **Before clearing**, a summary says what stays and why, and names the files that were used to make something that stays (left out unless you tick Clear these too); your own files are flagged because they cannot be made again.
 - **Clearing** deletes the files from the disk and removes them from the canvas; a canvas group left empty goes too. The recipe (model, prompt, settings, seed, inputs) and a small picture stay. The window then reminds you that ComfyUI keeps its own copies in its `input` and `output` folders, which you can empty yourself when no job is running.
 - **Library › Cleared:** cleared files with their recipe and when they were cleared. Make again (one or several) runs the same recipe and seed; the result lands on the canvas. Files whose inputs were cleared too, or whose model setup is gone, say so.
+- **New project** asks for the name first, then where to put it, and makes a folder with that name there ("My film 2" when the name is taken), so files never land loose in the folder you picked. Characters Windows does not allow in folder names become spaces. Picking an empty folder that already has the project's name uses it as it is. The next New project starts in the same place.
 - **Window layout:** the flow chart fills the whole window in both modes (History mode used to squeeze it into a thin strip, because it has no filter bar). It opens on the newest work, at the right and centred on its row; Newest jumps back there.
 - After a film export, a short message offers Review… when 500 MB or more is not used by anything.
 - Toasts can carry an action button.
