@@ -39,7 +39,7 @@ function ProjectDefaults() {
   return (
     <>
       <div className="dfCard"><div className="dfHead"><Icon name="film" size="s" /><b>Project</b><span className="sp" /><span className="xs faint">preselects every size and length</span></div><FilmForm /></div>
-      <span className="dfSub">A step takes its size from: the shot → its model → Pictures or Clips → the project. Set only what you need.</span>
+      <span className="dfSub">A generation takes its size from: the form → its model → Pictures or Clips → the project. Set only what you need.</span>
       {row('image', 'Pictures and frames')}
       {row('video', 'Clips')}
     </>

@@ -55,14 +55,6 @@ export function Inspector({ item, asset, showInLibrary, notify }: { item: BoardI
         <dt>Made</dt><dd>{new Date(asset.created_at).toLocaleString()}</dd>
         <dt>File</dt><dd title={asset.original_name ?? undefined}>{asset.original_name ?? `${asset.id}.${asset.ext}`}</dd>
       </dl>
-      {tk && <>
-        <div className="ilabel"><Icon name="story" size="s" />Take of “{tk.shot.name}”</div>
-        <div className="row">
-          <Button size="sm" icon="star" on={tk.picked} title="The pick goes to the timeline (Picks → timeline)" onClick={() => void api.storyOp('setPick', tk.shot.id, tk.picked ? undefined : asset.id)}>Pick</Button>
-          <Button size="sm" icon="check" on={tk.status === 'approved'} onClick={() => void api.storyOp('setTakeStatus', tk.shot.id, asset.id, tk.status === 'approved' ? 'draft' : 'approved')}>Approve</Button>
-          <Button size="sm" icon="x" on={tk.status === 'rejected'} onClick={() => void api.storyOp('setTakeStatus', tk.shot.id, asset.id, tk.status === 'rejected' ? 'draft' : 'rejected')}>Reject</Button>
-        </div>
-      </>}
       {prompt && <>
         <div className="ilabel">Prompt<span className="sp" /><Button size="sm" kind="quiet" icon="copy" onClick={() => { void navigator.clipboard.writeText(prompt); notify('Prompt copied'); }}>Copy</Button></div>
         <div className="prompt full"><PromptText text={prompt} /></div>

@@ -12,7 +12,7 @@ import { buildHistory, historyFacts, isPurged, HELPER_OPS, type BoardItem, type 
 const NOT_A_HOLD = new Set(['board_item', 'board_edge', 'board_view', 'asset_meta', 'library_folders', 'timeline_model', 'drift_measures', 'exports', 'history_keep', 'history_cleared', 'sketch_thumbs']);
 /** Friendly names for where a file is held. */
 const WHERE: [RegExp, string][] = [
-  [/^(ms_|manual|scene|shot|story|bible|film_blocks|characters)/, 'Story'], [/^(director|storyboard|chains)/, 'Story (Auto)'],
+  [/^(ms_|manual|scene|shot|story|bible|film_blocks|characters)/, 'Old Story data'], [/^(director|storyboard|chains)/, 'Old Story data'],
   [/^(sketch|edit|area)/, 'An Edit document'], [/^chat/, 'Assistant chat'],
 ];
 const whereOf = (key: string) => WHERE.find(([re]) => re.test(key))?.[1] ?? `Project data (${key})`;
@@ -42,6 +42,7 @@ export function holdsOf(p: Project, extra: Hold[] = []): Hold[] {
     const m = JSON.parse(p.loadTimeline() ?? '{}') as { timelines?: { name?: string; clips?: { assetId?: string }[] }[] };
     for (const t of m.timelines ?? []) for (const c of t.clips ?? []) if (c.assetId && live.has(c.assetId)) out.push({ assetId: c.assetId, why: `Film "${t.name ?? 'Main'}"`, hard: true });
   } catch { /* no timeline yet */ }
+  for (let i = out.length - 1; i > 0; i--) if (out.findIndex((h) => h.assetId === out[i]!.assetId && h.why === out[i]!.why) < i) out.splice(i, 1);
   // jobs that still wait or run
   for (const r of p.db.all<{ asset_id: string }>("SELECT i.asset_id FROM job_inputs i JOIN jobs j ON j.id = i.job_id WHERE j.status IN ('queued','running')")) out.push({ assetId: r.asset_id, why: 'A waiting or running job needs it', hard: true });
   // anything else the project keeps that names a file

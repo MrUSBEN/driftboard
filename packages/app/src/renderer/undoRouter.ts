@@ -60,7 +60,7 @@ export function installUndoRouter(notify: (m: string) => void): () => void {
     e.preventDefault(); e.stopImmediatePropagation();
     const scope = (document.elementFromPoint(x, y) as HTMLElement | null)?.closest<HTMLElement>('[data-undo]')?.dataset.undo;
     const h = scope ? reg.get(scope) : undefined;
-    if (!h) { notify('Undo works on the area under the mouse pointer: move it over the timeline, canvas, story or director first.'); return; }
+    if (!h) { notify('Undo works on the area under the mouse pointer: move it over the timeline, canvas, batch or Edit first.'); return; }
     if (redo) h.redo(); else h.undo();
   };
   window.addEventListener('pointermove', track, true); window.addEventListener('pointerdown', track, true); window.addEventListener('keydown', key, true);

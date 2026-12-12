@@ -81,9 +81,9 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
 
       <h2 style={{ marginTop: 12 }}>Thinking <InfoTip>More thinking gives better creative decisions but takes longer. Models that only have thinking on/off treat low, medium and high the same. The app allows extra tokens for thinking so answers are not cut off.</InfoTip></h2>
       <div className="card">
-        {(['director', 'enhance', 'chat'] as const).map((t) => (
+        {(['enhance', 'chat'] as const).map((t) => (
           <div className="row" key={t} style={{ margin: '4px 0' }}>
-            <span style={{ width: 110 }}>{t === 'director' ? 'Director' : t === 'enhance' ? 'Enhance / prompts' : 'Chat'}</span>
+            <span style={{ width: 110 }}>{t === 'enhance' ? 'Enhance / prompts' : 'Chat'}</span>
             {onOffOnly
               ? <select value={s.thinking[t] === 'off' ? 'off' : 'on'} onChange={(e) => set({ thinking: { [t]: e.target.value === 'on' ? 'medium' : 'off' } as never })}><option value="off">off</option><option value="on">on</option></select>
               : <select value={s.thinking[t]} onChange={(e) => set({ thinking: { [t]: e.target.value } as never })}>{LEVELS.map((l) => <option key={l}>{l}</option>)}</select>}
@@ -93,7 +93,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
 
       <h2 style={{ marginTop: 12 }}>Freeing the GPU <InfoTip>Tip: write all prompts first ("Write prompts" / Run all in the Story tab), then generate. The model is loaded once, used for everything, and unloaded before the first video starts.</InfoTip></h2>
       <div className="card">
-        {check('unloadAfterBatch', 'Unload when a batch of LLM work ends', 'After a director step or "Write all prompts", free the GPU straight away')}
+        {check('unloadAfterBatch', 'Unload when a batch of LLM work ends', 'After a batch of prompts, free the GPU straight away')}
         {check('freeComfyBeforeLlm', 'Free ComfyUI memory before LLM work', 'ComfyUI keeps its models in VRAM after a job; this empties them so the LLM loads fast and runs at full speed')}
         {check('unloadBeforeJob', 'Unload before each ComfyUI job', 'Safety net: the model is always gone when image/video jobs start')}
         <div className="row" style={{ margin: '6px 0' }}>Unload after <input type="number" style={{ width: 64 }} min={0} value={s.idleMinutes} onChange={(e) => set({ idleMinutes: Math.max(0, Number(e.target.value) || 0) })} /> idle minutes <span className="note">(0 = never; for single Enhance and chat)</span></div>

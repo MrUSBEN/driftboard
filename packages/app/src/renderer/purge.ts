@@ -7,7 +7,7 @@ export async function deleteForever(ids: string[], usage: Map<string, number>, n
   const files = (n: number) => `${n} ${n === 1 ? 'file' : 'files'}`;
   if (!free.length) { notify(`${used.length === 1 ? 'This file is' : 'These files are'} on the timeline. Remove ${used.length === 1 ? 'it' : 'them'} there first.`); return false; }
   const ok = await confirmUser(`Delete ${files(free.length)} forever?`,
-    `This removes ${free.length === 1 ? 'the file' : 'the files'} from the disk and cannot be undone. ${free.length === 1 ? 'It also leaves' : 'They also leave'} the canvas, story takes and shot inputs.${used.length ? ` ${files(used.length)} on the timeline will be kept.` : ''}`,
+    `This removes ${free.length === 1 ? 'the file' : 'the files'} from the disk and cannot be undone. ${free.length === 1 ? 'It also leaves' : 'They also leave'} the canvas and anything else that uses them.${used.length ? ` ${files(used.length)} on the timeline will be kept.` : ''}`,
     'Delete forever', true);
   if (!ok) return false;
   const r = await api.libraryPurge(free);

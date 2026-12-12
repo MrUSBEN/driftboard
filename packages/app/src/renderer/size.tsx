@@ -123,7 +123,7 @@ export function FilmForm() {
         </div>
         <div className="mono" style={{ color: 'var(--text)' }}>= {r.w} × {r.h} px ({r.mp.toFixed(2)} MP)</div>
         <div className="row" style={{ alignItems: 'flex-end' }}>
-          <Field label="Default shot length (s)" style={{ flex: 1 }}><input type="number" className="inp mono" min={1} max={30} value={film.seconds} onChange={(e) => setFilm({ ...film, seconds: Math.max(1, Number(e.target.value) || 5) })} /></Field>
+          <Field label="Default clip length (s)" style={{ flex: 1 }}><input type="number" className="inp mono" min={1} max={30} value={film.seconds} onChange={(e) => setFilm({ ...film, seconds: Math.max(1, Number(e.target.value) || 5) })} /></Field>
           <Field label="Round to" hint="Multiples of this many pixels, for models without a rounding of their own" style={{ flex: 1 }}><select className="selc" value={film.step ?? 8} onChange={(e) => setFilm({ ...film, step: Number(e.target.value) })}>{STEPS.map((x) => <option key={x} value={x}>{x} px</option>)}</select></Field>
           <Field label="Target film length (s, optional)" style={{ flex: 1 }}><input type="number" className="inp mono" min={0} value={film.target ?? ''} onChange={(e) => setFilm({ ...film, target: e.target.value ? Number(e.target.value) : undefined })} /></Field>
         </div>

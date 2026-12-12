@@ -86,7 +86,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
   /* ------------------------------------------------ actions */
   const usageText = (ids: string[]) => {
     const tl = ids.filter((id) => (usage.get(id) ?? 0) > 0).length, shots = ids.filter((id) => takeOf.has(id)).length, cv = ids.filter((id) => onCanvas.has(id)).length;
-    const parts = [cv && `${cv} on the canvas`, tl && `${tl} on the timeline`, shots && `${shots} used as story takes`].filter(Boolean);
+    const parts = [cv && `${cv} on the canvas`, tl && `${tl} on the timeline`, shots && `${shots} kept as takes`].filter(Boolean);
     return parts.length ? `${parts.join(', ')}.` : 'None of them is used anywhere.';
   };
   const askDelete = () => { if (sel.length) setDel([...sel]); };
@@ -210,7 +210,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
               <span className="flag">
                 {a.kind === 'video' && <i><Icon name="video" size={10} />{a.duration_ms ? (a.duration_ms / 1000).toFixed(1) + ' s' : ''}</i>}
                 {a.kind === 'audio' && <i><Icon name="sound" size={10} />{a.duration_ms ? (a.duration_ms / 1000).toFixed(1) + ' s' : ''}</i>}
-                {shotOf.has(a.id) && <i title={`Take of ${shotOf.get(a.id)}`}><Icon name="story" size={10} /></i>}
+
                 {!trashView && !onCanvas.has(a.id) && <i title="Not on the canvas (right-click › Add to canvas, or drag it in)">not on canvas</i>}
               </span>
               <span className="ck" aria-hidden="true">{selSet.has(a.id) && <Icon name="check" size={12} />}</span>

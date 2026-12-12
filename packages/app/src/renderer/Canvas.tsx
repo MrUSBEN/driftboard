@@ -419,13 +419,11 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     const missing = want.filter((id) => !board.items.some((i) => i.kind === 'asset' && i.ref === id)); if (missing.length) await api.boardAddAssets(missing, 0, 0);
     setTimeout(() => { const ns = rf.getNodes().filter((n) => n.type === 'asset' && want.includes((n.data as unknown as BoardItem).ref ?? '') && !n.hidden); if (ns.length) void rf.fitView({ nodes: ns.map((n) => ({ id: n.id })), duration: 400, maxZoom: 1, padding: fitPad(0.5) }); else act.notify('The latest results are inside a folded group.'); }, missing.length ? 300 : 0);
   };
-  const arrangeByScene = async () => { const r = await api.boardArrange(); act.notify(`Arranged ${r.scenes} scene${r.scenes === 1 ? '' : 's'}, moved ${r.moved} item${r.moved === 1 ? '' : 's'}`); if (r.moved) setTimeout(fitAll, 200); };
   const arrangeItems: MenuItem[] = [
     { label: 'Arrange as grid', icon: 'arrange', onClick: () => void arrangeSel('grid'), disabled: sel.length < 2, title: sel.length < 2 ? 'Select two or more items first' : undefined },
     { label: 'Arrange in a row', icon: 'arrange', onClick: () => void arrangeSel('row'), disabled: sel.length < 2, title: sel.length < 2 ? 'Select two or more items first' : undefined },
     { label: 'Arrange in a column', icon: 'arrange', onClick: () => void arrangeSel('column'), disabled: sel.length < 2, title: sel.length < 2 ? 'Select two or more items first' : undefined },
     { label: sel.length >= 2 ? 'Arrange selected by lineage' : 'Arrange all by lineage', icon: 'lineage', onClick: () => void arrangeByLineage(), sub: 'Left to right in the order things were made from each other' },
-    { label: 'Arrange canvas by scene', icon: 'scene', onClick: () => void arrangeByScene(), sub: 'Lays the canvas out by scene and shot; groups you made stay' },
   ];
   const replaceTl = () => { const ids = tlSel().map((c) => c.id); void joinForTimeline(act.editor!, [one!.asset.id]).then(([jid]) => { for (const id of ids) replaceClip(act.editor!, id, jid!, true); act.notify('Replaced on the timeline; the old clip stays on the canvas'); }); };
   const regenJob = one ? jobOf(one.asset.id) : undefined;
@@ -635,7 +633,6 @@ function AssetNode({ data, selected }: NodeProps) {
   const tk = a ? takeOf.get(a.id) : undefined;
   const glow = useLatest().has(a?.id ?? ''), sketches = useSketches();
   if (!a) return <div className="dnode"><div className="cap"><b>Missing file</b></div><Handle type="source" position={Position.Right} id="out" /></div>;
-  const status = tk ? (tk.picked ? 'pick' : tk.status) : null;
   return (
     <div className={`dnode k-${sketches.has(a.id) ? 'sketch' : a.kind}` + (a.kind === 'audio' ? ' audio' : '') + (selected ? ' sel' : '') + (glow ? ' latest' : '')}>
       <Handle type="target" position={Position.Left} id="in" className="lin" isConnectable={false} />
@@ -644,8 +641,6 @@ function AssetNode({ data, selected }: NodeProps) {
         <span className="kind"><Icon name={sketches.has(a.id) ? 'sketch' : KIND_IC[a.kind] ?? 'image'} size={12} />{sketches.has(a.id) ? 'Sketch' : a.kind === 'image' ? 'Picture' : secs(a.duration_ms)}</span>
         <button type="button" className="more nodrag" title="Options (or right-click)" aria-label="Options" onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('driftboard-node-menu', { detail: { id: it.id, x: e.clientX, y: e.clientY } })); }}><Icon name="more" size={14} /></button>
         {(a.kind === 'video' || a.kind === 'audio') && <button type="button" className="playb nodrag" title="Play in the viewer" aria-label="Play in the viewer" onClick={(e) => { e.stopPropagation(); window.dispatchEvent(new CustomEvent('driftboard-node-select', { detail: it.id })); requestPlay(a.id); }}><Icon name="play" /></button>}
-        {tk && <span className={'take ' + (status === 'pick' ? '' : status === 'approved' ? 'ok' : status === 'rejected' ? 'no' : 'dr')} title={`Take of shot “${tk.shot.name}”: ${status === 'pick' ? 'Pick' : status === 'approved' ? 'Approved' : status === 'rejected' ? 'Rejected' : 'Draft'}`}>
-          {status === 'pick' ? <Icon name="starf" size={11} /> : status === 'approved' ? <Icon name="check" size={11} /> : status === 'rejected' ? <Icon name="x" size={11} /> : null}<span className="tn">{tk.shot.name}</span></span>}
         {used > 0 && <span className="used" title={`Used on the timeline ${used}×`}><Icon name="film" size={11} />{used}</span>}
       </div>
       <div className="cap"><b>{assetName(a, story.meta, tk?.shot.name)}</b><span className="m">{a.width ? `${a.width}×${a.height}` : ''}{a.has_audio && a.kind === 'video' ? <Icon name="sound" size={11} /> : null}</span></div>

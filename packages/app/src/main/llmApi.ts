@@ -59,7 +59,7 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   h('llmSetKey', (key: string) => hub.setKey(key));
   h('llmSet', (patch: object) => hub.set(patch));
   h('llmUnload', () => hub.client.unloadAll());
-  h('guides', () => [...hub.guides.values()].map((g) => ({ id: g.id, title: g.title, custom: !!g.custom, body: g.body, durationLine: g.durationLine })));
+  h('guides', () => [...hub.guides.values()].filter((g) => !/^(director|storyboard)-/.test(g.id)).map((g) => ({ id: g.id, title: g.title, custom: !!g.custom, body: g.body, durationLine: g.durationLine })));
   h('guideSave', (id: string, body: string) => hub.saveGuide(id, body));
   h('guideReset', (id: string) => hub.resetGuide(id));
 
@@ -170,6 +170,7 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   const projectContext = () => {
     const p = P(), b = p.story.bible(), tree = p.story.tree();
     const lines: string[] = [];
+    for (const x of p.story.blocks().blocks) if (x.text.trim()) lines.push(`${x.name}: ${x.text.trim()}`);
     if (b) { lines.push(`Style: ${b.style}`); for (const c of b.characters) lines.push(`Character ${c.name}: ${c.look}`); for (const x of b.places) lines.push(`Place ${x.name}: ${x.look}`); }
     for (const { scene, shots } of tree.slice(0, 40)) lines.push(`Scene "${scene.name}": ${shots.length} shots${shots.length ? ' — ' + shots.slice(0, 8).map((s) => s.brief?.action ?? s.name).join(' | ').slice(0, 400) : ''}`);
     return lines.join('\n');

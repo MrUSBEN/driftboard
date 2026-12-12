@@ -218,6 +218,15 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
+<summary><b>0.4.1</b> (in testing): clean-up after the Batch tab</summary>
+
+- Leftovers of the removed Story and Auto screens are gone: the take badges and Pick / Approve / Reject, **Arrange canvas by scene**, the Director and Storyboard guides, the Director thinking setting and old wording in menus, hints and dialogs.
+- The Assistant is told the film blocks.
+- Project history names a film once per file, however many clips of it the film holds.
+
+</details>
+
+<details>
 <summary><b>0.4.0</b> (12 Dec 2026): the Batch tab</summary>
 
 **Batch replaces Story and Auto**
@@ -395,7 +404,7 @@ Tests: `npm test` inside any package.
 | `packages/adapter-llm` | LLM client and guides |
 | `packages/media` | ffmpeg operations and continuity analysis |
 | `packages/editor` | timeline editor (adapted from LTX-Desktop) |
-| `packages/director` | script → shots → prompts |
+| `packages/director` | prompt writing: Enhance, film blocks |
 | `packages/app` | the Electron app |
 | `profiles/`, `guides/` | the bundled profiles and LLM guides |
 

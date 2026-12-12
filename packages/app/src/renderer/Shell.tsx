@@ -48,7 +48,7 @@ export function TopBar({ project, comfy, refreshComfy, openProjects, openSetting
       {project && <IconButton size="sm" icon="clock" label="Project history and clean-up" onClick={() => openHistory('view')} />}
       {project && <FilmChip />}
       <span className="sp" />
-      {project && <button type="button" className="palette" title={`Command palette (${bindOf('app.palette')})`} onClick={openPalette}><Icon name="search" size="s" /><span>Search actions, shots, files</span><span className="sp" /><span className="kbd">{bindOf('app.palette')}</span></button>}
+      {project && <button type="button" className="palette" title={`Command palette (${bindOf('app.palette')})`} onClick={openPalette}><Icon name="search" size="s" /><span>Search actions and files</span><span className="sp" /><span className="kbd">{bindOf('app.palette')}</span></button>}
       {project && <UndoButton notify={notify} />}
       <span className="vsep" />
       <ComfyPill comfy={comfy} refresh={refreshComfy} openSettings={openSettings} />
