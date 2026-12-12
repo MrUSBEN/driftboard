@@ -1,5 +1,6 @@
 /* Two things every picture, clip and sound in the app has, wherever it is shown (mounted once, in the app):
    hold Alt over it to see it large (always silent), and right-click it for Show on canvas (where it has no menu of its own). */
+import './inputs.css';
 import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { C, api, assetUrl, proxyUrl, thumbUrl, type Asset } from './shared.tsx';

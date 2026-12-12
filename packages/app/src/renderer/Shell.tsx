@@ -11,10 +11,10 @@ import { undoInLast, undoInfo, useUndoTarget } from './undoRouter.ts';
 import { bindOf } from './keys.ts';
 import { openPalette } from './CommandPalette.tsx';
 import { askUser } from './Ask.tsx';
-import type { DirectorProgress, LlmProgress, LlmStatus, ProjectView } from '../main/api.ts';
+import type { LlmProgress, LlmStatus, ProjectView } from '../main/api.ts';
 import type { LogEntry } from '../main/logger.ts';
 
-export type PanelId = 'create' | 'story' | 'sketch' | 'auto' | 'assistant' | 'library' | 'activity';
+export type PanelId = 'create' | 'batch' | 'sketch' | 'assistant' | 'library' | 'activity';
 export type SettingsPane = 'comfy' | 'llm' | 'defaults' | 'guides' | 'keys' | 'look';
 export type ComfyState = { ok: boolean; version?: string; error?: string; url: string } | null;
 
@@ -115,13 +115,11 @@ function LlmPill({ openSettings, notify }: { openSettings: (p?: SettingsPane) =>
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const [st, setSt] = useState<LlmStatus | null>(null);
   const [prog, setProg] = useState<LlmProgress | null>(null);
-  const [dir, setDir] = useState<DirectorProgress | null>(null);
   const load = useCallback(async () => { try { setSt(await api.llmStatus()); } catch { /* keep the last state */ } }, []);
   useEffect(() => { void load(); const t = setInterval(load, 20000); return () => clearInterval(t); }, [load]);
   useEffect(() => { if (anchor) void load(); }, [anchor, load]);
   useEffect(() => api.onLlmProgress((p) => setProg(p.running ? p : null)), []);
-  useEffect(() => api.onDirectorProgress((p) => setDir(p.running ? p : null)), []);
-  const busy = prog ?? (dir ? { label: dir.label, done: dir.done, total: dir.total, running: true } : null);
+  const busy = prog;
   const loaded = st?.models.find((m) => m.loaded && !m.embedding);
   const kind = st?.caps?.kind === 'lmstudio' ? 'LM Studio' : st?.caps?.kind === 'ollama' ? 'Ollama' : st?.caps?.kind === 'unsloth' ? 'Unsloth' : st?.caps ? 'OpenAI-compatible server' : 'LLM server';
   return (
@@ -136,7 +134,7 @@ function LlmPill({ openSettings, notify }: { openSettings: (p?: SettingsPane) =>
           <dt>Model</dt><dd>{loaded ? `${loaded.id} · loaded${loaded.context ? ` (${Math.round(loaded.context / 1024)}k)` : ''}` : st?.model ? `${st.model} · not loaded` : 'first available · not loaded'}</dd>
           <dt>GPU</dt><dd>{loaded ? 'in use by the LLM' : 'free for ComfyUI'}</dd>
         </dl>
-        {busy && <div className="working"><div className="row"><Spinner /><b className="small" style={{ flex: 1 }}>{busy.label}{busy.total > 0 ? ` · ${busy.done} of ${busy.total}` : ''}</b><Button size="sm" onClick={() => void (prog ? api.llmCancel() : api.directorCancel())}>Cancel</Button></div><Progress value={busy.total > 0 ? busy.done / busy.total : undefined} label={busy.label} /></div>}
+        {busy && <div className="working"><div className="row"><Spinner /><b className="small" style={{ flex: 1 }}>{busy.label}{busy.total > 0 ? ` · ${busy.done} of ${busy.total}` : ''}</b><Button size="sm" onClick={() => void api.llmCancel()}>Cancel</Button></div><Progress value={busy.total > 0 ? busy.done / busy.total : undefined} label={busy.label} /></div>}
         <div className="row">
           <Button size="sm" icon="chip" title="Unload every loaded model to free GPU memory" onClick={async () => { const n = await api.llmUnload(); notify(`Unloaded ${n} model${n === 1 ? '' : 's'}`); void load(); }}>Free GPU</Button>
           <span className="sp" /><Button size="sm" onClick={() => { setAnchor(null); openSettings('llm'); }}>Open settings</Button>
@@ -148,23 +146,18 @@ function LlmPill({ openSettings, notify }: { openSettings: (p?: SettingsPane) =>
 
 /* ---------- rail ---------- */
 const RAIL: { id: PanelId; icon: IconName; label: string; sub?: string }[] = [
-  { id: 'create', icon: 'create', label: 'Create' }, { id: 'story', icon: 'story', label: 'Story' }, { id: 'sketch', icon: 'sketch', label: 'Edit' },
-  { id: 'auto', icon: 'auto', label: 'Auto' },
+  { id: 'create', icon: 'create', label: 'Create' }, { id: 'batch', icon: 'layout', label: 'Batch' }, { id: 'sketch', icon: 'sketch', label: 'Edit' },
   { id: 'assistant', icon: 'assistant', label: 'Assistant' }, { id: 'library', icon: 'library', label: 'Library' },
 ];
-/** The old automatic story: off unless switched on in Settings › Appearance. */
-export const autoOn = () => { try { return localStorage.getItem('driftboard.showAuto') === '1'; } catch { return false; } };
-export const setAutoOn = (on: boolean) => { try { localStorage.setItem('driftboard.showAuto', on ? '1' : '0'); } catch { /* ignore */ } window.dispatchEvent(new Event('driftboard-auto')); };
-export function useAutoOn() { const [on, set] = useState(autoOn); useEffect(() => { const f = () => set(autoOn()); window.addEventListener('driftboard-auto', f); return () => window.removeEventListener('driftboard-auto', f); }, []); return on; }
 export function Rail({ panel, onPanel, openSettings }: { panel: PanelId | null; onPanel: (p: PanelId) => void; openSettings: () => void }) {
   const { jobs } = useContext(C);
-  const active = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length, auto = useAutoOn();
+  const active = jobs.filter((j) => j.status === 'running' || j.status === 'queued').length;
   const item = (id: PanelId, icon: IconName, label: string, extra?: ReactNode, sub?: string) => (
     <button key={id} type="button" className={panel === id ? 'on' : ''} aria-pressed={panel === id} title={panel === id ? `Close ${label}` : label} onClick={() => onPanel(id)}><Icon name={icon} size={19} /><span>{label}</span>{sub && <em className="railSub">{sub}</em>}{extra}</button>
   );
   return (
     <nav className="rail" aria-label="Panels">
-      {RAIL.filter((r) => r.id !== 'auto' || auto).map((r) => item(r.id, r.icon, r.label, undefined, r.sub))}
+      {RAIL.map((r) => item(r.id, r.icon, r.label, undefined, r.sub))}
       <span className="sp" />
       {item('activity', 'activity', 'Activity', active > 0 ? <i className="badge run" aria-label={`${active} running or queued`}>{active}</i> : undefined)}
       <button type="button" title="Settings" onClick={openSettings}><Icon name="settings" size={19} /><span>Settings</span></button>
@@ -173,7 +166,7 @@ export function Rail({ panel, onPanel, openSettings }: { panel: PanelId | null; 
 }
 
 /* ---------- panel frame: a floating panel with fold / top buttons in its corner ---------- */
-/** Fold every card, open every card, back to the top: for long lists (Story, Activity). Replaces the old floating FoldBar. */
+/** Fold every card, open every card, back to the top: for long lists (Library, Activity). Replaces the old floating FoldBar. */
 export function PanelTools({ folds, scroller }: { folds: boolean; scroller: () => HTMLElement | null }) {
   const [top, setTop] = useState(true);
   useEffect(() => {
@@ -200,7 +193,7 @@ export function PanelTools({ folds, scroller }: { folds: boolean; scroller: () =
 }
 
 /* ---------- status bar ---------- */
-type Area = 'canvas' | 'sketch' | 'timeline' | 'story' | 'library' | 'create' | 'assistant' | 'activity' | 'viewer';
+type Area = 'canvas' | 'sketch' | 'timeline' | 'batch' | 'library' | 'create' | 'assistant' | 'activity' | 'viewer';
 function useAreaUnderPointer(): Area {
   const [area, setArea] = useState<Area>('canvas');
   useEffect(() => {
@@ -212,7 +205,7 @@ function useAreaUnderPointer(): Area {
 function hintsFor(area: Area): [string, string][] {
   switch (area) {
     case 'timeline': return [[bindOf('timeline.split'), 'split'], [bindOf('timeline.delete'), 'delete'], [bindOf('timeline.rippleDelete'), 'ripple delete'], [bindOf('timeline.play'), 'play'], ['Alt+click', 'one clip'], ['Ctrl+wheel', 'zoom']];
-    case 'story': return [[bindOf('canvas.undo'), 'undo in Story'], ['Double-click', 'rename']];
+    case 'batch': return [['Ctrl+click', 'add to selection'], ['Shift+click', 'a run'], ['Ctrl+A', 'all'], ['Delete', 'remove'], ['Drag', 'reorder']];
     case 'sketch': return [[bindOf('canvas.undo'), 'undo in Edit'], ['Shift+drag', 'brush size'], ['Space+drag', 'pan'], ['Wheel', 'zoom'], ['[ ]', 'brush size']];
     case 'library': return [[bindOf('library.selectAll'), 'select all'], [bindOf('library.delete'), 'to Trash'], ['Drag', 'onto the canvas']];
     case 'viewer': return [[bindOf('preview.play'), 'play'], [bindOf('preview.prevFrame') + ' / ' + bindOf('preview.nextFrame'), 'frame'], [bindOf('preview.fullscreen'), 'full screen']];
@@ -225,7 +218,6 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
   const title = useProfileTitle();
   const area = useAreaUnderPointer();
   const [llm, setLlm] = useState<LlmProgress | null>(null);
-  const [dir, setDir] = useState<DirectorProgress | null>(null);
   const [exp, setExp] = useState<number | null>(null);
   const [alert, setAlert] = useState<LogEntry | null>(null);
   const [misc, setMisc] = useState<Record<string, string>>({});
@@ -236,7 +228,6 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
   useEffect(() => { const pick = (l: { status: string; label: string; started: number }[]) => setLlmTask(l.filter((t) => t.status === 'running').at(-1) ?? null); void api.llmTasks().then(pick).catch(() => {}); return api.onLlmTasks(pick); }, []);
   const [, tick] = useState(0);
   useEffect(() => { if (!llmTask) return; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [llmTask]);
-  useEffect(() => api.onDirectorProgress((p) => setDir(p.running ? p : null)), []);
   useEffect(() => api.onExportProgress((f) => setExp(f >= 1 ? null : f)), []);
   useEffect(() => api.onExports((l) => { if (!l.some((x) => x.status === 'running')) setExp(null); }), []);
   useEffect(() => api.onLog((e) => { if (e.level === 'error') setAlert(e); }), []);
@@ -251,7 +242,7 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
   const f = running ? progress[running.id] ?? running.progress ?? 0 : 0;
   const pct = (x: number) => `${Math.round(Math.max(0, Math.min(1, x)) * 100)}%`;
   const hints = hintsFor(area);
-  const idle = !running && !queued && !llm && !llmTask && !dir && exp === null && !Object.keys(misc).length;
+  const idle = !running && !queued && !llm && !llmTask && exp === null && !Object.keys(misc).length;
   const since = (t: number) => { const sec = Math.max(0, Math.round((Date.now() - t) / 1000)); return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
   const item = (key: string, body: ReactNode, open?: () => void, cancel?: { label: string; run: () => void }, cls = 'it', title?: string) => (
     <span key={key} className={cls}>
@@ -264,9 +255,8 @@ export function StatusBar({ openActivity, unread }: { openActivity: (tab: 'jobs'
       {running && item('job', <><Spinner /><span className="lbl">Running · {title(running.profile_id)}</span><Progress value={f} label="Progress" style={{ width: 70 }} /><span className="mono">{pct(f)}</span></>, () => openActivity('jobs'), { label: 'Cancel this generation', run: () => void api.cancel(running.id) }, 'it', 'Open Activity › Jobs')}
       {queued > 0 && item('q', <>{queued} queued</>, () => openActivity('jobs'))}
       {llm && item('llm', <><Spinner /><span className="lbl">LLM · {llm.label}{llm.total > 0 ? ` ${llm.done}/${llm.total}` : ''}</span></>, () => openActivity('jobs'), { label: 'Cancel the LLM work', run: () => void api.llmCancel() })}
-      {!llm && !dir && llmTask && item('llmt', <><Spinner /><span className="lbl">LLM · {llmTask.label}</span><Progress label="LLM working" style={{ width: 50 }} /><span className="mono">{since(llmTask.started)}</span></>, () => openActivity('jobs'), { label: 'Cancel the LLM work', run: () => void api.llmCancel() })}
-      {dir && item('dir', <><Spinner /><span className="lbl">Story plan · {dir.label}{dir.total > 0 ? ` ${dir.done}/${dir.total}` : ''}</span></>, () => openActivity('jobs'), { label: 'Cancel', run: () => void api.directorCancel() })}
-      {Object.entries(misc).filter(([id]) => !(id.startsWith('director-') && dir)).map(([id, label]) => item(id, <><Spinner /><span className="lbl">{label}</span></>))}
+      {!llm && llmTask && item('llmt', <><Spinner /><span className="lbl">LLM · {llmTask.label}</span><Progress label="LLM working" style={{ width: 50 }} /><span className="mono">{since(llmTask.started)}</span></>, () => openActivity('jobs'), { label: 'Cancel the LLM work', run: () => void api.llmCancel() })}
+      {Object.entries(misc).map(([id, label]) => item(id, <><Spinner /><span className="lbl">{label}</span></>))}
       {exp !== null && item('exp', <><Spinner /><span className="lbl">Exporting</span><span className="mono">{pct(exp)}</span></>, () => openActivity('jobs'), { label: 'Cancel the export', run: () => void api.exportCancel() })}
       {idle && !alert && <span className="it faint"><span className="itMain">Idle</span></span>}
       {alert && item('err', <><Icon name="warn" size="s" /><span className="lbl">{alert.source}: {alert.msg.slice(0, 160)}</span></>, () => openActivity('log'), { label: 'Dismiss', run: () => setAlert(null) }, 'it err', `${alert.msg}

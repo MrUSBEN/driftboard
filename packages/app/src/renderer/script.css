@@ -1,7 +1,0 @@
-.spPanel { border:1px solid var(--line); border-radius:var(--r-lg, 12px); background:var(--s2); padding:10px 12px; display:flex; flex-direction:column; gap:8px; margin-bottom:10px; } .spPanel .sp { flex:1; }
-.spHead { display:flex; align-items:center; gap:7px; }
-.spEls { display:grid; grid-template-columns:repeat(auto-fill, minmax(250px, 1fr)); gap:8px; max-height:380px; overflow:auto; }
-.spEl { display:flex; gap:8px; border:1px solid var(--line); border-radius:var(--r); background:var(--s1); padding:7px; min-width:0; } .spEl .pic { width:72px; height:72px; flex:none; border-radius:6px; background:var(--s3); display:grid; place-items:center; overflow:hidden; color:var(--faint); } .spEl .pic img { width:100%; height:100%; object-fit:cover; }
-.spEl .tx, .spShot .tx { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; } .spPanel .ta { font-size:12px; }
-.spShots { display:flex; flex-direction:column; gap:6px; max-height:460px; overflow:auto; } .spScene { display:flex; gap:7px; align-items:center; font-size:12.5px; padding:4px 0; position:sticky; top:0; background:var(--s2); z-index:1; color:var(--text); margin:0; cursor:pointer; }
-.spShot { display:flex; gap:8px; border:1px solid var(--line); border-radius:var(--r); background:var(--s1); padding:6px 8px; margin-bottom:5px; } .spShot.done { opacity:.62; } .spShot .dlg { display:block; font-size:12px; color:var(--dim); font-style:italic; }

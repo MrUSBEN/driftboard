@@ -207,6 +207,10 @@ export class StoryStore {
     if (own) return { blocks: own, source: 'story' };
     const proj = this.docs.get<PromptBlock[]>(BLOCKS, PROJECT_BLOCKS);
     if (proj) return { blocks: proj, source: 'project' };
+    if (!storyId) {   // one set per project now: a project that only ever set them on a story keeps that set
+      const any = this.docs.list<PromptBlock[]>(BLOCKS)[0]?.value;
+      if (any) return { blocks: any, source: 'project' };
+    }
     return { blocks: STARTER_BLOCKS.map((b) => ({ ...b })), source: 'starter' };
   }
   /** `scope` is a story id, or 'project' for the default every story without its own set uses. */

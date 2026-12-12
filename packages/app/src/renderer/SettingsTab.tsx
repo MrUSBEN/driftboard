@@ -3,7 +3,7 @@ import { Button, IconButton, Sheet, Toggle, InfoTip } from './ui/ui.tsx';
 import { useTheme } from './theme/theme.ts';
 import { DefaultsPane } from './DefaultsPane.tsx';
 import { Icon } from './ui/Icon.tsx';
-import { setAutoOn, useAutoOn, type SettingsPane } from './Shell.tsx';
+import { type SettingsPane } from './Shell.tsx';
 import { confirmUser } from './Ask.tsx';
 import { api } from './shared.tsx';
 import { ComfyPane } from './ComfyPane.tsx';
@@ -191,7 +191,7 @@ function KeysPane({ notify }: { notify: (m: string) => void }) {
 
 /** Settings › Appearance: the look of the app. The same switch sits at the right end of the top bar. */
 function AppearancePane() {
-  const { choice, set } = useTheme(); const auto = useAutoOn();
+  const { choice, set } = useTheme();
   const cards: { id: 'system' | 'light' | 'dark'; name: string; icon: 'monitor' | 'sun' | 'moon' }[] = [{ id: 'system', name: 'Follow Windows', icon: 'monitor' }, { id: 'light', name: 'Light (default)', icon: 'sun' }, { id: 'dark', name: 'Dark', icon: 'moon' }];
   const swatch = (dark: boolean) => <div style={{ flex: 1, background: dark ? '#171512' : '#EDE6DA', padding: 10, display: 'flex', gap: 6, alignItems: 'flex-end' }}><i style={{ width: 34, height: 40, borderRadius: 6, background: dark ? '#1C1916' : '#FCFAF6', border: `1px solid ${dark ? '#2F2A24' : '#E0D7C7'}` }} /><i style={{ width: 26, height: 8, borderRadius: 3, background: '#FF6B4A' }} /></div>;
   return (
@@ -205,7 +205,6 @@ function AppearancePane() {
           </button>
         ))}
       </div>
-      <div className="row"><Toggle on={auto} label="Show the old Auto panel" onChange={setAutoOn} /><div><b className="small">Show the old Auto panel</b> <InfoTip>The automatic story system from before. Nothing of it was removed; planning from a script is now in Story › Script.</InfoTip></div></div>
     </>
   );
 }

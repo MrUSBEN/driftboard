@@ -732,7 +732,7 @@ function register() {
   h('boardUndo', () => changed(() => project?.docs.undo()));
   h('boardRedo', () => changed(() => project?.docs.redo()));
   h('boardImportPaths', async (paths: string[], x: number, y: number) => {
-    if (!project) return;
+    if (!project) return [];
     const ids: string[] = [];
     for (const f of paths) {
       const info = await probe(f);
@@ -740,6 +740,7 @@ function register() {
       ids.push((await project.assets.importFile(f, { width: info.width, height: info.height, durationMs: info.durationMs, fps: info.fps, hasAudio: info.hasAudio })).id);
     }
     changed(() => project!.docs.batch('Import', () => ids.forEach((id, i) => B().addAsset(id, x + (i % 5) * 200, y + Math.floor(i / 5) * 150))));
+    return ids;
   });
   /** No LoRAs is a choice of its own: an empty list is sent, so the saved default does not come back. */
   const isLoras = (profileId: string, slot: string) => !!profiles.find((x) => x.manifest.id === profileId)?.manifest.slots.some((x) => x.id === slot && x.type === 'lora_list');

@@ -54,6 +54,8 @@ export interface Draft {
   kept?: Record<string, { values: Record<string, unknown>; inputs: Record<string, string[]> }>;
   /** a Continue with held frames: the clip it carries on from, its last frame as a picture, and whether that picture was enhanced (then it is pinned at the last held frame) */
   seam?: { clip: string; /** the frame after the last held one, when the clip is cut there */ at?: number; asset?: string; enhanced?: boolean };
+  /** how many results one Generate makes (1 when not set) */
+  takes?: number;
 }
 
 /**
@@ -193,6 +195,8 @@ export function draftFromJob(job: JobView, profiles: Manifest[], newSeed: boolea
   const known = new Set([...p.slots.map((x) => x.id), 'custom_width', 'custom_height', 'custom_multiple']);   // a recipe from an older profile version may name settings that are gone (e.g. the old upscale switch)
   for (const [k, v] of Object.entries(params)) if (!(k in inputs) && (known.has(k) || k.startsWith('__'))) values[k] = v;
   if (newSeed) delete values.seed;
+  delete values.__batch;   // run again from a result is a form of its own, not the Batch card's
+  delete values.__ms;
   return { profileId: p.id, values, inputs, origin: job.origin ?? undefined, shotId: job.shot_id ?? undefined, title: 'Run again' };
 }
 

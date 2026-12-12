@@ -1,5 +1,5 @@
 /* The command palette (Ctrl+K): one search box over actions that already exist elsewhere in the app,
-   the stories, their shots, the library's files and the settings pages. It runs nothing of its own. */
+   the library's files and the settings pages. It runs nothing of its own. */
 import { openHistory } from './History.tsx';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -10,9 +10,9 @@ import { assetName } from './Canvas.tsx';
 import { setTheme } from './theme/theme.ts';
 import { requestExport } from './Timeline.tsx';
 import { bindOf, hit } from './keys.ts';
-import { autoOn, type PanelId, type SettingsPane } from './Shell.tsx';
+import { type PanelId, type SettingsPane } from './Shell.tsx';
 import type { Asset } from '../main/api.ts';
-import { requestLibraryView, requestStoryGoto } from './goto.ts';
+import { requestLibraryView } from './goto.ts';
 
 export interface PaletteHost {
   setPanel: (p: PanelId | null) => void;
@@ -75,9 +75,8 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     add('Actions', 'Export the film…', 'export', () => requestExport(), 'render mp4 timeline');
     add('Actions', 'Fit the canvas in view', 'fit', () => canvasAct('fitAll'), 'zoom all');
     add('Actions', 'Arrange the canvas by lineage', 'lineage', () => canvasAct('arrangeLineage'), 'tidy');
-    add('Actions', 'Open the Story', 'story', () => host.setPanel('story'), 'script scenes shots');
+    add('Actions', 'Open Batch', 'layout', () => host.setPanel('batch'), 'bulk cards storyboard many enhance generate upscale queue');
     add('Actions', 'Open Edit', 'sketch', () => host.setPanel('sketch'), 'draw sketch paint brush layers cutout ai edit area picture');
-    if (autoOn()) add('Actions', 'Open Auto (experimental: script, bible, board, shots, LLM director)', 'auto', () => host.setPanel('auto'), 'story director script bible board shots automatic');
     add('Actions', 'Ask the Assistant', 'assistant', () => host.setPanel('assistant'), 'chat llm');
     add('Actions', 'Open the Library', 'library', () => host.setPanel('library'), 'files assets');
     add('Actions', 'Open the Trash', 'trash', () => { requestLibraryView('trash'); host.setPanel('library'); }, 'deleted restore');
@@ -87,17 +86,6 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     add('Actions', 'Show running jobs', 'activity', () => host.openActivity('jobs'), 'queue activity');
     add('Actions', 'Show messages', 'bell', () => host.openActivity('messages'), 'notifications');
     add('Actions', 'Show the log', 'list', () => host.openActivity('log'), 'errors');
-    // stories and their shots
-    // the cards of the Story panel
-    const go = (sid: string, shot?: string) => { try { localStorage.setItem('driftboard.msStory', sid); } catch { /* ignore */ } host.setPanel('story'); setTimeout(() => window.dispatchEvent(new CustomEvent('driftboard-ms-goto', { detail: { sid, shot } })), 120); };
-    for (const s of story.ms.stories) add('Stories', s.name, 'story', () => go(s.id), 'story');
-    for (const i of story.ms.items) if (i.kind === 'shot') add('Shots', i.name, 'scene', () => go(i.storyId, i.id), `${i.frame.prompt} ${i.clip.prompt}`.slice(0, 300), undefined, story.ms.stories.find((s) => s.id === i.storyId)?.name);
-    if (autoOn()) for (const s of story.stories) add('Stories', s.name || 'Untitled story', 'story', () => { requestStoryGoto(s.id); host.setPanel('auto'); }, 'story');
-    const storyName = new Map(story.stories.map((s) => [s.id, s.name]));
-    if (autoOn()) for (const t of story.all) for (const sh of t.shots) {
-      const sid = t.scene.storyId;
-      add('Shots', sh.name, 'scene', () => { if (sid) requestStoryGoto(sid, sh.id); host.setPanel('auto'); }, `${t.scene.name} ${sh.prompt ?? ''}`.slice(0, 300), undefined, [sid ? storyName.get(sid) : '', t.scene.name].filter(Boolean).join(' › '));
-    }
     // files that are not in the Trash
     const files = [...assets.values()].filter((a) => !story.meta[a.id]?.trashed && !story.meta[a.id]?.part).sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
     const icon = (a: Asset): IconName => (a.kind === 'video' ? 'video' : a.kind === 'audio' ? 'sound' : 'image');

@@ -1,6 +1,7 @@
 /* One "add" control for the whole app. Press a + / Add button and get the same three ways in, wherever you are:
    the pictures selected on the canvas, picking on the canvas (the app waits while you click), or the Library in a small picker.
    Upload from the computer is the fourth row. Nothing is ever silently ignored when nothing is selected. */
+import './inputs.css';
 import { useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { C, api, thumbUrl, type Asset } from './shared.tsx';
 import { assetName } from './Canvas.tsx';

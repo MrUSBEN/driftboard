@@ -9,7 +9,8 @@ import { Canvas, setCanvasInsets } from './Canvas.tsx';
 import { Preview, type PreviewHandle } from './Preview.tsx';
 import { Inspector, FilmInspector } from './Inspector.tsx';
 import { GenerateTab } from './Generate.tsx';
-import { StoryWorkspace } from './StoryWorkspace.tsx';
+import { BatchTab } from './batch/BatchTab.tsx';
+import { setBatchCtx } from './batch/store.ts';
 import { LibraryTab } from './LibraryTab.tsx';
 import { AssistantTab } from './AssistantTab.tsx';
 import { SettingsSheet, loadSettingsPane } from './SettingsTab.tsx';
@@ -30,18 +31,17 @@ import { WorkflowImportHost } from './WorkflowImport.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
 import { PickBanner } from './AddSource.tsx';
-import { StoryManual } from './StoryManual.tsx';
 import { SketchWorkspace } from './sketch/SketchWorkspace.tsx';
-import { TopBar, Rail, StatusBar, PanelTools, Gutter, useAutoOn, type PanelId, type SettingsPane } from './Shell.tsx';
+import { TopBar, Rail, StatusBar, PanelTools, Gutter, type PanelId, type SettingsPane } from './Shell.tsx';
 import { ActivityPanel, type ActivityTab, type Note } from './Activity.tsx';
 import { CommandPaletteHost, type PaletteHost } from './CommandPalette.tsx';
 
 const EMPTY: BoardView = { items: [], edges: [], lineage: [], views: [], canUndo: false, canRedo: false };
-interface Layout { leftW: number; rightW: number; tlH: number; tlOpen: boolean; rightOpen: boolean }
-const DEFAULT_LAYOUT: Layout = { leftW: 360, rightW: 420, tlH: 260, tlOpen: true, rightOpen: true };
+interface Layout { leftW: number; batchW: number; rightW: number; tlH: number; tlOpen: boolean; rightOpen: boolean }
+const DEFAULT_LAYOUT: Layout = { leftW: 360, batchW: 820, rightW: 420, tlH: 260, tlOpen: true, rightOpen: true };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
-/** Which panel is open and which story view: remembered like the panel sizes. */
-const loadPanel = (): PanelId | null => { try { const v = localStorage.getItem('driftboard.panel'); return v === 'none' ? null : (['create', 'story', 'sketch', 'auto', 'assistant', 'library', 'activity'].includes(v ?? '') ? v as PanelId : 'create'); } catch { return 'create'; } };
+/** Which panel is open: remembered like the panel sizes. */
+const loadPanel = (): PanelId | null => { try { const v = localStorage.getItem('driftboard.panel'); return v === 'none' ? null : v === 'story' || v === 'auto' ? 'batch' : (['create', 'batch', 'sketch', 'assistant', 'library', 'activity'].includes(v ?? '') ? v as PanelId : 'create'); } catch { return 'create'; } };
 const loadLayout = (): Layout => { try { return { ...DEFAULT_LAYOUT, ...JSON.parse(localStorage.getItem('driftboard.layout') ?? '{}') }; } catch { return DEFAULT_LAYOUT; } };
 
 export function App() {
@@ -67,8 +67,9 @@ export function App() {
   const [draft, setDraft] = useState<Draft | null>(null);
   useEffect(() => { setFormHold('create', draft, 'Open in the Create form'); }, [draft]);
   const [panel, setPanelState] = useState<PanelId | null>(loadPanel);
-  const showAuto = useAutoOn();
-  useEffect(() => { if (!showAuto) setPanelState((p) => (p === 'auto' ? 'story' : p)); }, [showAuto]);
+  /** Batch takes the whole window (canvas, viewer and timeline out of the way) */
+  const [batchFull, setBatchFullState] = useState(() => { try { return localStorage.getItem('driftboard.batchFull') !== '0'; } catch { return true; } });
+  const setBatchFull = useCallback((on: boolean) => { setBatchFullState(on); try { localStorage.setItem('driftboard.batchFull', on ? '1' : '0'); } catch { /* ignore */ } }, []);
   const setPanel = useCallback((p: PanelId | null) => { setPanelState(p); try { localStorage.setItem('driftboard.panel', p ?? 'none'); } catch { /* ignore */ } }, []);
   const [activityTab, setActivityTab] = useState<ActivityTab>('jobs');
   const [settings, setSettings] = useState<SettingsPane | null>(null);
@@ -89,7 +90,7 @@ export function App() {
   const notify = useCallback((m: string) => { void api.logAdd('info', 'ui', m); addNote(m); showToast(m); }, [addNote]);
   const openActivity = useCallback((t: ActivityTab) => { setActivityTab(t); setPanel('activity'); if (t === 'messages') setUnread(0); }, [setPanel]);
   useEffect(() => { if (panel === 'activity' && activityTab === 'messages') setUnread(0); }, [panel, activityTab, notes]);
-  useEffect(() => { const f = (e: Event) => setPanel(((e as CustomEvent<PanelId>).detail) ?? 'story'); window.addEventListener('driftboard-open-panel', f); return () => window.removeEventListener('driftboard-open-panel', f); }, [setPanel]);
+  useEffect(() => { const f = (e: Event) => setPanel(((e as CustomEvent<PanelId>).detail) ?? 'batch'); window.addEventListener('driftboard-open-panel', f); return () => window.removeEventListener('driftboard-open-panel', f); }, [setPanel]);
   useEffect(() => { const f = (e: Event) => openActivity(((e as CustomEvent<ActivityTab>).detail) ?? 'jobs'); window.addEventListener('driftboard-open-activity', f); return () => window.removeEventListener('driftboard-open-activity', f); }, [openActivity]);
   // Ctrl+Z / Ctrl+Shift+Z act only on the area under the mouse pointer; the project's history asks first before undoing work the app did by itself
   const boardRef = useRef(board); boardRef.current = board;
@@ -164,6 +165,9 @@ export function App() {
   }, [jobs, notify, allProfiles]);
   const ctx = useMemo<Ctx>(() => ({ assets: new Map(assets.map((a) => [a.id, a])), jobs, jobsById: new Map(jobs.map((j) => [j.id, j])), progress, profiles, allProfiles, board, usage, story, takeOf, film, setFilm }), [assets, jobs, progress, profiles, allProfiles, board, usage, story, takeOf, film, setFilm]);
 
+  // the Batch queue runs outside React: it is told what the app knows, open or not
+  useEffect(() => { setBatchCtx(project ? { project: project.dir, assets: ctx.assets, meta: story.meta, film, profiles } : null); }, [project, ctx.assets, story.meta, film, profiles]);
+
   const items = new Map(board.items.map((i) => [i.id, i]));
   const selAssetIds = selected.map((id) => items.get(id)).filter((i) => i?.kind === 'asset' && i.ref).map((i) => i!.ref!);
   const previewAsset = selAssetIds.length ? ctx.assets.get(selAssetIds[selAssetIds.length - 1]!) ?? null : null;
@@ -194,7 +198,7 @@ export function App() {
   const panelRef = useRef(panel); panelRef.current = panel;
   // Show on canvas, from anywhere: the asset goes on the canvas when it is not there, then the canvas goes to it
   useEffect(() => {
-    const f = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (panelRef.current === 'sketch') setPanel(null); setMode('asset');
+    const f = (e: Event) => { const id = (e as CustomEvent<string>).detail; if (panelRef.current === 'sketch') setPanel(null); if (panelRef.current === 'batch') setBatchFull(false); setMode('asset');
       void (async () => { if (!boardRef.current.items.some((i) => i.kind === 'asset' && i.ref === id)) await api.boardAddAssets([id], 0, 0); focusAsset(id); })(); };
     window.addEventListener('driftboard-show-canvas', f); return () => window.removeEventListener('driftboard-show-canvas', f);
   }, [focusAsset]);   // eslint-disable-line react-hooks/exhaustive-deps
@@ -205,12 +209,13 @@ export function App() {
   const resize = (apply: (d: number, start: Layout) => Partial<Layout>) => (d: number) => setLayout({ ...dragStart.current, ...apply(d, dragStart.current) });
   const beginResize = () => { dragStart.current = layout; };
   const clickPanel = (p: PanelId) => setPanel(panel === p ? null : p);
-  const panelW = panel === 'auto' || panel === 'story' ? Math.max(layout.leftW, 460) : layout.leftW;
+  const full = panel === 'batch' && batchFull;
+  const panelW = panel === 'batch' ? layout.batchW : layout.leftW;
   // the canvas runs under the floating panels: tell it how much of it they cover, so Fit and its tools stay in the free part
   const insetL = 12 + 62 + 12 + (panel && panel !== 'sketch' ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
   useEffect(() => { setCanvasInsets(insetL, insetR); }, [insetL, insetR]);
   const sideRef = useRef<HTMLDivElement>(null);
-  const scroller = useCallback(() => (panel === 'auto' ? document.querySelector<HTMLElement>('.fpanel .stageScroll, .fpanel .storyHome') : sideRef.current), [panel]);
+  const scroller = useCallback(() => sideRef.current, []);
   const panelArea = panel ?? 'canvas';
   const paletteHost = useMemo<PaletteHost>(() => ({ setPanel, openSettings, openProjects: () => setShowProjects(true), openActivity, focusAsset, selectedAssets: selAssetIds }), [setPanel, openSettings, openActivity, focusAsset, selAssetIds.join('|')]);   // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -218,7 +223,7 @@ export function App() {
     <C.Provider value={ctx}>
       <EditorCtx.Provider value={editor}>
       <PickBanner selected={selAssetIds} />
-      <div className={'app' + (panel === 'sketch' ? ' sketchMode' : '')}>
+      <div className={'app' + (panel === 'sketch' ? ' sketchMode' : full ? ' batchFull' : '')}>
         <TopBar project={project} comfy={comfy} refreshComfy={() => void refreshComfy()} openProjects={() => setShowProjects(true)} openSettings={openSettings} notify={notify} />
         {!project ? <ProjectsScreen hasProject={false} comfy={comfy} notify={notify} onClose={() => {}} onNew={() => void choose(newProject)} onOpenFolder={() => void choose(api.projectOpen)} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } return r.project; }); }} /> : <>
           <div className="body" style={{ ['--panelW' as string]: panelW + 'px', ['--rightW' as string]: layout.rightW + 'px', ['--insetL' as string]: insetL + 'px', ['--insetR' as string]: insetR + 'px' }}>
@@ -226,20 +231,18 @@ export function App() {
             <Rail panel={panel} onPanel={clickPanel} openSettings={() => openSettings()} />
             {panel === 'sketch' && project && <SketchWorkspace projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} onLeave={() => setPanel(null)} />}
             {panel && panel !== 'sketch' && <>
-              <section className="fpanel" aria-label={panel} data-area={panel} data-undo="project">
+              <section className={'fpanel' + (full ? ' batchFull' : '')} aria-label={panel} data-area={panel} data-undo="project">
                 {panel === 'activity'
                   ? <ActivityPanel tab={activityTab} setTab={(t) => { setActivityTab(t); if (t === 'messages') setUnread(0); }} notes={notes} clearNotes={() => { setNotes([]); setUnread(0); }} openDraft={openDraft} notify={notify} focus={focusAsset} />
-                  : panel === 'story' ? <StoryManual selectedAssets={selAssetIds} focus={focusAsset} notify={notify} openAuto={showAuto ? () => setPanel('auto') : undefined} />
-                  : panel === 'auto' ? <><div className="ph autoHead"><h2>Auto</h2><span className="capsule" title="The automatic story system. It still works, and may change or go away.">experimental</span></div><StoryWorkspace selectedAssets={selAssetIds} focus={focusAsset} notify={notify} openDraft={openDraft} /></>
+                  : panel === 'batch' ? <BatchTab selectedAssets={selAssetIds} notify={notify} focus={focusAsset} full={full} setFull={setBatchFull} />
                   : panel === 'assistant' ? <AssistantTab notify={notify} openDraft={openDraft} selectedAssets={selAssetIds} />
                   : panel === 'create' ? <GenerateTab draft={draft} setDraft={setDraft} selectedAssets={selAssetIds} stack={draftStack} setStack={setDraftStack} />
                   : <div className="side" ref={sideRef} data-area={panelArea}>
                     {<LibraryTab focusAssetId={selAssetIds.at(-1) ?? focus?.assetId ?? null} focus={focusAsset} notify={notify} />}
                   </div>}
-                {panel === 'auto' && story.activeId && <PanelTools key={story.activeId} folds scroller={scroller} />}
                 {panel === 'library' && <PanelTools key="lib" folds={false} scroller={scroller} />}
               </section>
-              <Gutter axis="x" label="Panel width" onStart={beginResize} onDrag={resize((dx, st) => ({ leftW: clamp(st.leftW + dx, 280, 760) }))} onReset={() => setLayout({ ...layout, leftW: DEFAULT_LAYOUT.leftW })} />
+              {!full && <Gutter axis="x" label="Panel width" onStart={beginResize} onDrag={resize((dx, st) => (panel === 'batch' ? { batchW: clamp(st.batchW + dx, 360, Math.max(360, window.innerWidth - 140)) } : { leftW: clamp(st.leftW + dx, 280, 760) }))} onReset={() => setLayout(panel === 'batch' ? { ...layout, batchW: DEFAULT_LAYOUT.batchW } : { ...layout, leftW: DEFAULT_LAYOUT.leftW })} />}
             </>}
             <span className="bodySp" />
             {layout.rightOpen ? <>

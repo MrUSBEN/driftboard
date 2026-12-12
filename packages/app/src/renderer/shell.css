@@ -52,7 +52,6 @@
 
 .fpanel { position:relative; width:var(--panelW); flex:none; display:flex; flex-direction:column; min-height:0; background:var(--s1); border:1px solid var(--line); border-radius:var(--r-lg); box-shadow:var(--shadow); overflow:hidden; }
 .fpanel > .side { flex:1; min-height:0; overflow:auto; padding:16px 18px; background:transparent; }
-.fpanel .storySwitch { padding:12px 18px 0; flex:none; }
 .ptools { position:absolute; top:10px; right:12px; display:flex; gap:2px; z-index:3; background:var(--s1); border-radius:var(--r-sm); }
 .fpanel .ph { display:flex; align-items:center; gap:8px; padding:12px 18px 10px; min-height:52px; flex:none; }
 .fpanel .ph h2 { margin:0; font-size:17px; }
@@ -311,7 +310,6 @@
 .shotsStage .take .selc { height:26px; font-size:11px; padding-left:6px; }
 .shotsStage .tags { display:flex; flex-wrap:wrap; gap:4px; align-items:center; }
 .tagIn { width:90px !important; height:24px !important; font-size:11px; padding:0 6px !important; }
-.fpanel[aria-label=story] .ptools { top:60px; right:14px; }
 .storyHead h2 { flex:1; }
 
 /* ---------- Library ---------- */

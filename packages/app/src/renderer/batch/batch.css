@@ -1,0 +1,71 @@
+/* The Batch tab: a grid of cards, the selected ones' form beside it, a run bar below. */
+.batch { flex:1; min-height:0; display:flex; flex-direction:column; container-type:inline-size; }
+.batchHead { display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:10px 14px; flex:none; border-bottom:1px solid var(--line); }
+.batchHead h2 { margin:0 4px 0 0; font-size:17px; }
+.batchHead .sp, .batchBar .sp { flex:1; }
+.batchHead .batchPick { width:auto; max-width:200px; }
+.batchHead .batchSearch { width:150px; }
+.batchMain { flex:1; min-height:0; display:flex; }
+.batchGrid { flex:1; min-width:0; overflow:auto; padding:12px; background:var(--canvas); display:grid; grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:10px; align-content:start; grid-auto-rows:max-content; outline:none; }
+.batchGrid.sS { grid-template-columns:repeat(auto-fill, minmax(108px, 1fr)); }
+.batchGrid.sL { grid-template-columns:repeat(auto-fill, minmax(240px, 1fr)); }
+.batchEmpty { grid-column:1 / -1; }
+.batchCard { display:flex; flex-direction:column; gap:3px; background:var(--node); border:2px solid var(--line); border-radius:var(--r); overflow:hidden; cursor:pointer; padding-bottom:8px; min-width:0; user-select:none; }
+.batchCard:hover { border-color:var(--line2); }
+.batchCard.on { border-color:var(--select); box-shadow:0 0 0 3px var(--select-soft); }
+.batchCard .face { position:relative; aspect-ratio:4 / 3; flex:none; background:var(--media); color:var(--on-media); display:flex; align-items:center; justify-content:center; overflow:hidden; }
+.batchCard .face > img { width:100%; height:100%; object-fit:contain; }
+.batchCard .face .words { align-self:stretch; flex:1; display:block; overflow:hidden; padding:30px 10px 8px; background:var(--s2); color:var(--text); font:500 12.5px/1.4 var(--font-display); }
+.batchCard .kind { position:absolute; left:6px; top:6px; background:var(--media-chip); color:var(--on-media); font-size:10.5px; padding:1px 7px; border-radius:9px; }
+.batchCard .mark { position:absolute; right:6px; top:6px; width:22px; height:22px; padding:0; border-radius:11px; border:1.5px solid #fff; background:var(--media-chip); color:var(--on-select); display:flex; align-items:center; justify-content:center; cursor:pointer; }
+.batchCard.on .mark { background:var(--select); }
+.batchCard .made { position:absolute; right:6px; bottom:6px; display:flex; gap:3px; }
+.batchCard .made img { width:32px; height:24px; object-fit:cover; border-radius:4px; border:1px solid var(--on-media); }
+.batchCard .bar { position:absolute; left:0; right:0; bottom:0; height:3px; background:var(--media-chip); }
+.batchCard .bar i { display:block; height:100%; background:var(--primary); }
+.batchCard .nm, .batchCard .ln, .batchCard .ft { padding:0 9px; }
+.batchCard .nm { font-size:12.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:4px; }
+.batchCard .ln { font-size:11.5px; color:var(--dim); line-height:1.35; height:2.7em; overflow:hidden; }
+.batchCard .ft { display:flex; align-items:center; gap:6px; min-width:0; }
+.batchCard .st { font-size:11px; padding:1px 7px; border-radius:9px; background:var(--s3); color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; flex:none; }
+.batchCard .st.ok { color:var(--ok); }
+.batchCard .st.warn { color:var(--warn); }
+.batchCard .st.bad { color:var(--bad); flex:0 1 auto; }
+.batchCard .st.run { color:var(--select); background:var(--select-soft); }
+.batchCard .md { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.batchSide { width:clamp(300px, 40%, 420px); flex:none; display:flex; flex-direction:column; min-height:0; border-left:1px solid var(--line); background:var(--s1); }
+.batchSide > .create { flex:1; min-height:0; display:flex; flex-direction:column; }
+.batchNone { margin:auto; display:flex; flex-direction:column; align-items:center; gap:8px; color:var(--faint); }
+.batchResults { flex:none; max-height:36%; overflow:auto; padding:10px 14px; display:flex; flex-direction:column; gap:8px; border-bottom:1px solid var(--line); }
+.batchResults video, .batchResults > img { width:100%; object-fit:contain; background:var(--media); border-radius:var(--r-sm); flex:none; }
+.batchResults video, .batchResults > img { max-height:min(220px, 18vh); }
+.batchResults audio { width:100%; }
+.batchResults .err { color:var(--bad); font-size:12px; }
+.batchResults .strip { flex-wrap:wrap; gap:5px; }
+.batchResults .res { width:52px; height:40px; padding:0; border:2px solid transparent; border-radius:6px; overflow:hidden; background:var(--media); cursor:pointer; }
+.batchResults .res.on { border-color:var(--select); }
+.batchResults .res img { width:100%; height:100%; object-fit:cover; }
+.batchBar { flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:8px; padding:9px 14px; border-top:1px solid var(--line); }
+.batchSplit { display:inline-flex; }
+.batchSplit > :first-child { border-radius:var(--r-sm) 0 0 var(--r-sm); }
+.batchSplit > :last-child { border-radius:0 var(--r-sm) var(--r-sm) 0; border-left:1px solid rgba(26,10,5,.25); }
+.batchNote { font-size:12px; color:var(--warn); }
+.mixed { display:inline-block; font-size:10.5px; padding:0 7px; border-radius:8px; background:var(--s3); color:var(--warn); }
+.isMixed input, .isMixed select { opacity:.6; }
+/* a short window leaves the form its room */
+@media (max-height: 860px) {
+  .batchResults { max-height:30%; padding:6px 14px; gap:5px; }
+  .batchResults video, .batchResults > img { max-height:110px; }
+}
+/* narrow panel: the form goes under the grid */
+@container (max-width: 640px) {
+  .batchMain { flex-direction:column; }
+  .batchGrid { flex:1 1 45%; min-height:0; }
+  .batchSide { width:auto; flex:1 1 55%; border-left:0; border-top:1px solid var(--line); }
+}
+/* a wide batch panel gives way before the viewer is pushed off the window */
+.body > .fpanel[aria-label=batch] { flex:0 1 var(--panelW); min-width:360px; }
+/* the whole window: the panel takes the room of the canvas, the viewer and the timeline */
+.body > .fpanel.batchFull { flex:1; width:auto; min-width:0; }
+.body > .fpanel.batchFull ~ * { display:none; }
+.app.batchFull > .timelineWrap, .app.batchFull > .gut.y { display:none; }

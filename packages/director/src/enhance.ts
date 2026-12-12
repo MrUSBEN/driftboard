@@ -37,6 +37,8 @@ export interface EnhanceInput {
   blocks?: PromptBlock[];
   /** the prompt of the shot this one continues or bridges from */
   previousPrompt?: string;
+  /** the input pictures themselves (data URLs), in <Picture n> order, for a model that can see */
+  images?: string[];
 }
 
 /** Clean what a model wrote around the prompt: code fences, a leading "Here is..." line, surrounding quotes. */
@@ -79,11 +81,12 @@ export async function enhancePrompt(llm: LlmClient, o: EnhanceInput): Promise<Pr
     o.dialogue?.length ? `Dialogue:\n${o.dialogue.map((d) => `${d.speaker}: ${d.line}`).join('\n')}` : '',
     o.context?.trim() ? `STORY CONTEXT:\n${o.context.trim()}` : '',
     blocksSection(o.blocks ?? [], o.previousPrompt),
+    o.images?.length ? 'The input pictures are attached to this message in the order above. Write the prompt for what is actually in them.' : '',
   ].filter(Boolean).join('\n\n');
 
   let problem = '', text = '', warnings: string[] = [], attempts = 0;
   for (; attempts < 2; attempts++) {
-    const raw = await llm.chat({ system, user: problem ? `${user}\n\nYour previous answer could not be used: ${problem}\nWrite the prompt again.` : user, temperature: 0.7, maxTokens: 2500, thinking: o.thinking });
+    const raw = await llm.chat({ system, ...(o.images?.length ? { images: o.images } : {}), user: problem ? `${user}\n\nYour previous answer could not be used: ${problem}\nWrite the prompt again.` : user, temperature: 0.7, maxTokens: 2500, thinking: o.thinking });
     text = cleanPrompt(raw);
     const l = lintPrompt(text, { dialogue: o.dialogue ?? [] }, inputs);
     warnings = l.warnings;

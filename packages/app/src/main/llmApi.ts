@@ -66,17 +66,20 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   const guideOf = (pr: Profile) => hub.guide(pr.manifest.guide ?? '');
 
   /* ------------------------------------------------------------ Enhance */
-  h('llmEnhance', async (req: { profileId: string; idea: string; seconds?: number; inputs?: RefInfo[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; /** film blocks this shot uses, resolved */ blocks?: PromptBlock[]; /** prompt of the clip this one continues */ previousPrompt?: string }) => {
+  h('llmEnhance', async (req: { profileId: string; idea: string; seconds?: number; inputs?: RefInfo[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; /** film blocks this shot uses, resolved */ blocks?: PromptBlock[]; /** prompt of the clip this one continues */ previousPrompt?: string; see?: string[] }) => {
     try {
       const pr = profiles().find((x) => x.manifest.id === req.profileId);
       if (!pr) throw new Error('Unknown profile');
       if (!req.idea.trim()) throw new Error('Write the idea in the prompt box first.');
       const g = guideOf(pr);
       const addon = req.kind === 'continue-held' ? HELD_ADDON : req.kind === 'bridge-held' ? HELD_BRIDGE_ADDON : req.kind === 'continue' ? hub.guide('continue-shot')?.body : req.kind === 'bridge' ? hub.guide('bridge-shot')?.body : undefined;
-      const r = await hub.use('enhance', () => enhancePrompt(hub.client, {
+      const images = (await Promise.all((req.see ?? []).map((id) => imageData(id).catch(() => null)))).filter((x): x is string => !!x);
+      const ask = (look: string[]) => enhancePrompt(hub.client, {
         idea: req.idea, guide: { body: g?.body ?? pr.guide, durationLine: g?.durationLine }, seconds: req.seconds, inputs: req.inputs, addon, thinking: hub.s.thinking.enhance,
-        blocks: req.blocks, previousPrompt: req.previousPrompt,
-      }), { label: 'Enhance prompt' });
+        blocks: req.blocks, previousPrompt: req.previousPrompt, images: look,
+      });
+      // a model that cannot look at pictures writes from the words alone
+      const r = await hub.use('enhance', () => (images.length ? ask(images).catch((e) => { if (/cancel/i.test((e as Error).message)) throw e; return ask([]); }) : ask([])), { label: 'Enhance prompt' });
       return { ok: true, ...r };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });

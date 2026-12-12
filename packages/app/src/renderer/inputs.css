@@ -1,0 +1,31 @@
+/* Shared by the prompt box (@ mentions), the add-a-file button and the media peek. */
+.mPrompt { width:100%; box-sizing:border-box; font-size:12px; line-height:1.45; resize:vertical; min-height:56px; }
+.mPeek { position:fixed; z-index:9999; background:var(--media); border:1px solid rgba(244,239,230,.22); border-radius:10px; overflow:hidden; box-shadow:0 10px 30px rgba(15,27,45,.45); pointer-events:none; }
+.mPeek img, .mPeek video { display:block; width:100%; height:100%; object-fit:contain; }
+.mAddIn { width:96px; min-height:56px; border:1px dashed var(--line2); border-radius:7px; background:transparent; color:var(--faint); font:inherit; font-size:11px; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px; padding:4px; text-align:center; }
+.mAddIn:hover { color:var(--text); border-color:var(--select); }
+.mAddIn.small { width:auto; min-height:0; flex-direction:row; padding:4px 8px; height:48px; }
+.mMention-wrap { position:relative; }
+.mEdit { width:100%; box-sizing:border-box; white-space:pre-wrap; overflow-wrap:anywhere; outline:none; cursor:text; font-size:12.5px; line-height:1.55; padding:6px 8px; }
+.mEdit.empty::before { content:attr(data-ph); color:var(--faint); pointer-events:none; }
+.mEdit:focus { border-color:var(--select); }
+.mMention { display:inline-flex; align-items:center; gap:4px; vertical-align:baseline; margin:0 1px; padding:0 7px 0 2px; border-radius:6px; background:var(--select-soft); color:var(--text); border:1px solid var(--select); font-size:11.5px; line-height:18px; user-select:all; }
+.mMention img { width:16px; height:16px; border-radius:3px; object-fit:cover; }
+.mMention.gone { border-style:dashed; color:var(--bad); background:transparent; border-color:var(--bad); }
+.mPicker { position:absolute; left:6px; top:calc(100% + 4px); z-index:30; width:min(330px, calc(100% - 12px)); max-height:300px; overflow:auto; background:var(--s3, var(--bg)); border:1px solid var(--line2); border-radius:10px; box-shadow:0 10px 28px rgba(0,0,0,.4); padding:4px; }
+.mPicker .sec { font-size:11px; color:var(--faint); padding:6px 8px 3px; }
+.mPicker .foot { display:flex; gap:10px; flex-wrap:wrap; padding:5px 8px 3px; font-size:10.5px; color:var(--faint); border-top:1px solid var(--line2); margin-top:4px; }
+.mOpt { display:flex; align-items:center; gap:8px; width:100%; padding:4px 8px; border:0; border-radius:6px; background:transparent; color:var(--text); font:inherit; font-size:12px; cursor:pointer; text-align:left; }
+.mOpt.hi, .mOpt:hover { background:var(--select-soft); }
+.mOpt img { width:36px; height:24px; object-fit:cover; border-radius:4px; flex:none; }
+.mOpt .tx { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.mOpt .tx small { display:block; color:var(--faint); font-size:10.5px; }
+.mOpt .nu { color:var(--dim); font-size:11px; }
+.mMention-wrap .mEdit { max-height:55vh; overflow:auto; resize:vertical; padding-right:26px; }
+.mMention-wrap.folded .mEdit { max-height:3.6em; overflow:hidden; resize:none; min-height:0 !important; -webkit-mask-image:linear-gradient(#000 60%, transparent); mask-image:linear-gradient(#000 60%, transparent); }
+.mFoldB { position:absolute; right:5px; top:5px; z-index:4; width:20px; height:20px; border-radius:6px; border:0; background:var(--s3); color:var(--dim); display:grid; place-items:center; cursor:pointer; padding:0; }
+.mFoldB:hover { color:var(--text); background:var(--s4); }
+.mFoldB svg { transition:transform .12s; }
+.mMention-wrap.folded .mFoldB svg { transform:rotate(-90deg); }
+.mMention-wrap:not(.folded) .mFoldB svg { transform:rotate(90deg); }
+.mMention .mn { background:var(--select); color:#fff; border-radius:4px; font-size:10px; font-weight:700; padding:0 5px; line-height:15px; }

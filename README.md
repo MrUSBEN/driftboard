@@ -54,8 +54,9 @@ Driftboard does not include or download any AI models.
 
 - Make video from text, from a first and last frame, or from reference pictures, video and sound.
 - Make and edit pictures.
+- Chat with the assistant and attach pictures for it to look at.
 - Write a short idea and press **Enhance** to turn it into a full prompt. You can always go back to your own words.
-- Set the film's look, characters, camera and sound once, and every shot follows them.
+- Set the film's look, characters, camera and sound once, and every shot follows them. Type **@** in a prompt to point at one of its pictures.
 
 <p align="center"><img src=".github/readme/generate.png" alt="The Create panel with a model, its inputs and the size" width="80%" /></p>
 <p align="center"><img src=".github/readme/prompt-versions.png" alt="The prompt after Enhance, with Back, Forward and Original" width="40%" /></p>
@@ -68,12 +69,25 @@ Driftboard does not include or download any AI models.
 
 <p align="center"><img src=".github/readme/continuity.png" alt="Continuity of the timeline: the clips, what was measured, and a before and after view" width="80%" /></p>
 
-### Plan your story
+### Make many at once
 
-- Build your film shot by shot, and keep the best take of each.
-- Paste a script and let the assistant suggest the shots.
-- Keep pictures of your characters and places on a shelf, and type **@** in a prompt to use one.
-- Chat with the assistant and attach pictures for it to look at.
+The **Batch** tab holds a card for every picture, clip or idea you want to work on.
+
+- Drop in pictures and clips, type ideas one per line, or right-click anything and choose **Send to the Batch**.
+- Click one card to open its full form. Select several to set the model, length, size and a shared line for all of them.
+- Press **Enhance**, **Generate**, or **Enhance + Generate**. Prompts are written first, one after the other, then everything is queued.
+- Upscale many results together, or send them to the timeline in card order.
+
+<details>
+<summary>More</summary>
+
+- Save several batches in one project.
+- Each card shows its state: waiting, writing, running, done or failed. Cancel stops the selected ones.
+- **Use as input** turns results into new cards, for example pictures into clips.
+- Clips are upscaled with the AI upscalers. Pictures are resized the ordinary way.
+- The assistant looks at a card's picture when it writes its prompt, if your model can see pictures.
+
+</details>
 
 ### Edit pictures
 
@@ -202,6 +216,24 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
+<summary><b>0.4.0</b> (in testing): the Batch tab</summary>
+
+**Batch replaces Story and Auto**
+- A new **Batch** panel on the side rail: a grid of cards (S/M/L), each one a full Create form of its own (model, inputs, prompt, settings, number of results). Cards are made from dropped files, the **+ Add** menu (canvas, Library, computer), **Text** (one card per line), **Send to the Batch** (canvas, Library, timeline cut) or **Use as input** on results. Several saved batches per project.
+- One card selected opens the real Create form beside the grid, with the card's results above it (play, choose the one that counts, show on canvas).
+- Several selected open the shared settings: narrow to one model with the chips, change model (each card's picture moves into the new model's input), length, results each, size, settings and LoRAs; differing values read **Mixed** and stay until changed. **Add to each** / **Replace** for a shared prompt line.
+- **Enhance**, **Generate** or **Enhance + Generate** (the button remembers which) for the selection. Every prompt is written first, then everything is queued, so the assistant and ComfyUI do not compete for the graphics card; new writing waits while ComfyUI is busy. Cards that miss an input or prompt say so and are skipped. **Cancel** stops the selected ones.
+- **Upscale** many at once (clips through the AI upscalers, pictures resized), **To timeline** in card order, remove with undo.
+- Select by kind or state (pictures, clips, text cards, without results, prompt not written, failed), All / Selected switch, search, drag to reorder, and a button to use the whole window.
+
+**Also**
+- Create has an **Enhance + Generate** button, and Enhance can look at the input pictures when the model can see.
+- Film blocks are one set per project.
+- The **Story** and **Auto** screens are removed. Their data stays in the project files but is no longer shown.
+
+</details>
+
+<details>
 <summary><b>0.3.6</b> (10 Dec 2026): Films, project history and clean-up</summary>
 
 - **Films:** a Films menu on the timeline (next to the time) holds several timelines per project: New film (starts empty, keeps the current one), switch, Duplicate, Rename, Delete (Undo brings it back). Clear all now points to New film. Everything any film uses counts as used by the clean-up.

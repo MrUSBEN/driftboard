@@ -2,7 +2,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { resolveSize, withSize, DEFAULT_FILM } from '../src/renderer/sizeCalc.ts';
 import { dragBox } from '../src/renderer/cropMath.ts';
-import { splitPrompts } from '../src/renderer/sbUtil.ts';
 import { splitProposal } from '../src/main/llmApi.ts';
 import { detectPromptKind, checkPrompt, providedOf } from '../src/renderer/promptKind.ts';
 import { combo } from '../src/renderer/keys.ts';
@@ -24,12 +23,6 @@ test('crop box: move stays inside, resize keeps the ratio', () => {
   const m = dragBox(b, 'move', 5000, -5000, 1920, 1080, null); assert.equal(m.x, 1920 - 400); assert.equal(m.y, 0);
   const r = dragBox(b, 'se', 100, 0, 1920, 1080, 16 / 9); assert.ok(Math.abs(r.w / r.h - 16 / 9) < 0.01); assert.ok(r.w > 400);
   const f = dragBox(b, 'nw', -5000, -5000, 1920, 1080, null); assert.equal(f.x, 0); assert.equal(f.y, 0);
-});
-
-test('pasted prompts split by blank lines or numbers', () => {
-  assert.deepEqual(splitPrompts('1. A girl runs.\n2. She stops.\n3) The end.'), ['A girl runs.', 'She stops.', 'The end.']);
-  assert.deepEqual(splitPrompts('First one\nline two\n\nSecond one'), ['First one\nline two', 'Second one']);
-  assert.deepEqual(splitPrompts('Shot 1: a\n\nShot 2: b'), ['a', 'b']);
 });
 
 test('assistant proposal block is split off the reply', () => {

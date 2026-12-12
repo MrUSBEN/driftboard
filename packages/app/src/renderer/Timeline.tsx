@@ -1,4 +1,4 @@
-import { sendToStory } from './sendToStory.ts';
+import { sendToBatch } from './batch/send.ts';
 import { hit, combo, bindOf } from './keys.ts';
 import { startCanvasPick } from './AddSource.tsx';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -401,7 +401,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
       items.push({ icon: 'grab', label: 'Send the cut to the canvas', title: 'Saves the part of the clip that plays here (trim and speed applied) as a new clip on the canvas, with its sound', onClick: () => void toCanvas('both', 'video') });
       items.push({ icon: 'image', label: 'Send the picture only', title: 'The same cut without sound', onClick: () => void toCanvas('video', 'video') });
     }
-    if (vids.some((c) => c.type !== 'audio' && c.assetId)) items.push({ icon: 'story', label: 'Send the cut to the Story', title: 'Saves the part of the clip that plays here as its own file and makes a shot with it picked', onClick: () => void (async () => {
+    if (vids.some((c) => c.type !== 'audio' && c.assetId)) items.push({ icon: 'layout', label: 'Send the cut to the Batch', title: 'Saves the part of the clip that plays here as its own file and makes a Batch card from it', onClick: () => void (async () => {
       const list = [...new Map(sel.filter((c) => c.assetId && c.type !== 'audio').map((c) => [`${c.assetId}|${c.trimStart}|${c.duration}|${c.speed || 1}`, c])).values()]; const ids: string[] = [];
       for (const c of list) {
         const sp = c.speed || 1; setMsg(`Cutting clip ${ids.length + 1} of ${list.length}…`);
@@ -409,7 +409,7 @@ export function Timeline({ onFocus, openDraft, notify, canvasAssets, onCollapse 
         if (!r.ok) { setMsg(r.error); return; } ids.push(r.assetId);
       }
       const all = new Map((await api.assets()).map((a) => [a.id, a])); const m = (await api.story()).meta;
-      const r = await sendToStory(ids, all, (a) => m[a.id]?.name || 'Clip from the timeline'); setMsg(r.error ?? `Sent ${r.shots} cut${r.shots === 1 ? '' : 's'} to the Story`);
+      const r = await sendToBatch(ids, all, (a) => m[a.id]?.name || 'Clip from the timeline'); setMsg(r.error ?? `Sent ${r.cards} cut${r.cards === 1 ? '' : 's'} to the Batch`);
     })() });
     if (audios.some((c) => c.assetId)) items.push({ icon: 'sound', label: 'Send the sound to the canvas', title: 'Saves the sound of this cut (trim, speed applied) as a sound file on the canvas', onClick: () => void (async () => {
       const list = audios.filter((c) => c.assetId); let n = 0;

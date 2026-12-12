@@ -3,7 +3,7 @@ import { deleteForever } from './purge.ts';
 import { takeLibraryView } from './goto.ts';
 import { ClearedView, openHistory } from './History.tsx';
 import { assetName } from './Canvas.tsx';
-import { sendToStory } from './sendToStory.ts';
+import { sendToBatch } from './batch/send.ts';
 import { openEdit } from './sketch/docs.ts';
 import { showToast, Button, Dialog, Empty, Field as FieldBox, IconButton, Notice, Seg, Tile, InfoTip } from './ui/ui.tsx';
 import { Icon } from './ui/Icon.tsx';
@@ -152,7 +152,7 @@ export function LibraryTab({ focusAssetId, focus, notify }: { focusAssetId: stri
       { label: sel.length === 1 ? (onCanvas.has(sel[0]!) ? 'Show on canvas' : 'Add to canvas') : 'Add to canvas', icon: 'views', onClick: () => void api.boardAddAssets([...sel], 0, 0).then(() => { if (sel.length === 1) focus(sel[0]!); }) },
       ...(sel.some((id) => assets.get(id)?.kind === 'image') ? [{ label: sel.filter((id) => assets.get(id)?.kind === 'image').length > 1 ? 'Edit together…' : 'Edit…', icon: 'sketch' as const, sub: 'Draw, cut out, change a part with AI', onClick: () => openEdit(sel.filter((id) => assets.get(id)?.kind === 'image')) }] : []),
       ...(sel.some((id) => assets.get(id)?.kind === 'image') ? [{ label: 'Remove background', icon: 'cutout' as const, sub: 'Transparent PNG copy, the original stays', onClick: () => void removeBg(sel.filter((id) => assets.get(id)?.kind === 'image')) }] : []),
-      ...(sel.some((id) => assets.get(id)?.kind !== 'audio') ? [{ header: 'Story' }, { label: `Send ${sel.length > 1 ? sel.length + ' ' : ''}to the Story`, icon: 'story' as const, sub: 'Each becomes a shot with it picked', onClick: () => void sendToStory([...sel], assets, (a) => assetName(a, story.meta)).then((r) => notify(r.error ?? `Sent ${r.shots} shot${r.shots === 1 ? '' : 's'} to the Story`)) }] : []),
+      ...(sel.length ? [{ header: 'Batch' }, { label: `Send ${sel.length > 1 ? sel.length + ' ' : ''}to the Batch`, icon: 'layout' as const, sub: 'One card each', onClick: () => void sendToBatch([...sel], assets, (a) => assetName(a, story.meta)).then((r) => notify(r.error ?? `Sent ${r.cards} card${r.cards === 1 ? '' : 's'} to the Batch`)) }] : []),
       { header: 'File' },
       ...(sel.length === 1 ? [{ label: 'Show in Explorer', icon: 'ext' as const, onClick: () => void api.assetReveal(sel[0]!) }] : []),
       { label: sel.length === 1 ? 'Download…' : `Download ${sel.length} as zip…`, icon: 'export', onClick: () => void download() },

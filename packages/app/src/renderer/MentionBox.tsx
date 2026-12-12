@@ -1,5 +1,6 @@
 /* A prompt box where typing @ opens a list of the shot's pictures, and the pick becomes a small chip with its thumbnail.
    The chip is tied to the picture, not its name: it is stored as @[inputId] and turned into "Picture N" when the step runs. */
+import './inputs.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { thumbUrl } from './shared.tsx';

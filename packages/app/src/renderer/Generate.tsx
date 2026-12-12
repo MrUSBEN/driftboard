@@ -1,6 +1,6 @@
 import { addPending } from './pendingPlace.ts';
 import { AddSource } from './AddSource.tsx';
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { askUser } from './Ask.tsx';
 import { PrepInput } from './PrepInput.tsx';
 import { SlotField } from './SlotField.tsx';
@@ -8,23 +8,21 @@ import { LoraCard } from './LoraCard.tsx';
 import { checkPrompt, providedOf, detectPromptKind, KIND_LABEL } from './promptKind.ts';
 import { Icon } from './ui/Icon.tsx';
 import { Button, Chip, Empty, IconButton, Notice, Popover, Progress, Section, Spinner, Stepper, Tile, InfoTip } from './ui/ui.tsx';
-import { SizeChooser, resolveSize, withSize, ratioText, type SizeChoice } from './size.tsx';
-import { defaultSize, useDefaults } from './defaults.ts';
-import { MentionBox, chipify, plainMentions, resolveMentions, type Cand } from './MentionBox.tsx';
-import { C, api, thumbUrl, assignAssets, heldStartSeconds, imageSlots, inputIds, mediaSlots, mediaSlotKind, tagsOf, valuesOfDraft, type Draft, type Manifest, type PromptBlock, type PromptRecipe, type Slot } from './shared.tsx';
+import { SizeChooser, ratioText, type SizeChoice } from './size.tsx';
+import { useDefaults } from './defaults.ts';
+import { MentionBox, type Cand } from './MentionBox.tsx';
+import { C, api, thumbUrl, assignAssets, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, valuesOfDraft, type Draft, type Manifest, type PromptBlock, type Slot } from './shared.tsx';
+import { IO, enhanceRequest, formModel, poolIn, queueForm, runValues, switchModel, versionsOf, withEnhanced, withVersion, type FormEnv } from './formModel.ts';
 import { assetName } from './Canvas.tsx';
 import { BlocksPanel } from './BlocksPanel.tsx';
-import { activeBlocks, assemblePrompt } from '@driftboard/director/src/blocks.ts';
+import { assemblePrompt } from '@driftboard/director/src/blocks.ts';
 
-const IO = ['image', 'image_list', 'video', 'video_list', 'audio_list', 'lora_list'];
-
-export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }: { draft: Draft | null; setDraft: React.Dispatch<React.SetStateAction<Draft | null>>; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void }) {
+export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, batchId }: { draft: Draft | null; setDraft: React.Dispatch<React.SetStateAction<Draft | null>>; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void; /** the form of one Batch card: its results belong to the card */ batchId?: string }) {
   const { profiles, story, assets, film } = useContext(C);
   const defs = useDefaults();
   const nameOf = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta) : 'input'; };
   const kindOf = (id: string) => assets.get(id)?.kind;
   const [error, setError] = useState('');
-  const [batch, setBatch] = useState(1);
   const [sent, setSent] = useState(false);
   const [options, setOptions] = useState<Record<string, string[]>>({});
   const [enh, setEnh] = useState<{ busy: boolean; warnings: string[]; error?: string }>({ busy: false, warnings: [] });
@@ -35,9 +33,9 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
   useEffect(() => { setEnh({ busy: false, warnings: [] }); }, [draft?.profileId, draft?.title]);
   const pid = draft?.profileId ?? profiles.find((p) => p.kind === 'video')?.id ?? profiles[0]?.id;
   useEffect(() => { if (!pid) return; let live = true; void api.profileOptions(pid).then((o) => { if (live) setOptions(o); }).catch(() => {}); return () => { live = false; }; }, [pid]);
-  /** The open story's film blocks (or the project default): every prompt carries them, the prompt box is only the action. */
+  /** The project's film blocks: every prompt carries them, the prompt box is only the action. */
   const [sb, setSb] = useState<{ blocks: PromptBlock[]; source: 'story' | 'project' | 'starter' }>({ blocks: [], source: 'starter' });
-  useEffect(() => { let live = true; void api.storyBlocks(story.activeId ?? undefined).then((b) => { if (live) setSb(b); }).catch(() => {}); return () => { live = false; }; }, [story]);
+  useEffect(() => { let live = true; void api.storyBlocks().then((b) => { if (live) setSb(b); }).catch(() => {}); return () => { live = false; }; }, [story]);
   /** Your defaults from Settings → ComfyUI, and which optional nodes ComfyUI has: both decide what the form shows. */
   const [saved, setSaved] = useState<Record<string, unknown>>({});
   const [has, setHas] = useState<Record<string, boolean>>({});
@@ -57,30 +55,19 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
   }, [seamKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   const d0: Draft | null = profiles.length ? draft ?? { profileId: profiles.find((p) => p.kind === 'video')?.id ?? profiles[0]!.id, values: {}, inputs: {}, title: 'Create' } : null;
   const profile0 = d0 ? profiles.find((p) => p.id === d0.profileId) ?? profiles[0]! : null;
-  const inKey = JSON.stringify(d0?.inputs ?? {});
-  const tags = useMemo(() => (d0 && profile0 ? tagsOf(profile0, d0.inputs) : new Map<string, string>()), [profile0, inKey]);   // eslint-disable-line react-hooks/exhaustive-deps
   if (!d0 || !profile0) return <div className="pb"><Empty icon="chip" title="No models to use">Turn on at least one workflow in Settings › ComfyUI, or check that ComfyUI is running.</Empty></div>;
   const d: Draft = d0, profile: Manifest = profile0;
   const set = (patch: Partial<Draft>) => setDraft({ ...d, ...patch });
+  const batch = d.takes ?? 1, setBatch = (n: number) => set({ takes: n });
+  const env: FormEnv = { assets, meta: story.meta, film, defs, saved, blocks: sb.blocks, nameOf };
+  const m = formModel(d, profile, env);
   /** Back to the form this one was opened from, with all its settings. */
   const popDraft = () => { const prev = stack[stack.length - 1]; if (!prev) return; setStack(stack.slice(0, -1)); setDraft(prev); };
   const setVal = (id: string, v: unknown) => set({ values: { ...d.values, [id]: v } });
 
   /* ---- inputs: everything ever put in stays with the form until you take it out; a model that cannot take some of it shows them as not used ---- */
-  const heldSlot = (s: { role?: string }) => s.role === 'guide_start' || s.role === 'guide_end';
-  const poolOf = (x: Draft) => [...new Set([...(x.pool ?? []), ...Object.entries(x.inputs).filter(([k]) => { const s = profile.slots.find((y) => y.id === k); return !s || (!heldSlot(s) && s.role !== 'guide_still'); }).flatMap(([, v]) => v)])];
-  const changeProfile = (id: string) => {
-    const p = profiles.find((x) => x.id === id)!;
-    const pool = poolOf(d), kept = { ...(d.kept ?? {}), [profile.id]: { values: d.values, inputs: d.inputs } };
-    const before = kept[id];
-    let inputs: Record<string, string[]>;
-    if (before) {   // back to a model used in this form: its inputs as they were, plus what came in since
-      const heldIds = p.slots.filter((s) => heldSlot(s) || s.role === 'guide_still').map((s) => s.id);
-      const own = Object.entries(before.inputs).filter(([k]) => !heldIds.includes(k)).flatMap(([, v]) => v).filter((a) => pool.includes(a));
-      inputs = { ...assignAssets(p, [...new Set([...own, ...pool])], kindOf), ...Object.fromEntries(Object.entries(before.inputs).filter(([k]) => heldIds.includes(k))) };
-    } else inputs = assignAssets(p, pool, kindOf);
-    set({ profileId: id, values: { ...(before?.values ?? {}), prompt: d.values.prompt, ...(d.values.__action !== undefined ? { __action: d.values.__action } : {}) }, inputs, pool, kept });
-  };
+  const poolOf = (x: Draft) => poolIn(x, profile);
+  const changeProfile = (id: string) => setDraft(switchModel(d, profile, profiles.find((x) => x.id === id)!, kindOf));
   const setInput = (slot: string, ids: string[]) => setDraft({ ...d, pool: [...new Set([...poolOf(d), ...ids])], inputs: { ...d.inputs, [slot]: ids } });
   /** Take an asset out of the form altogether. */
   const dropAsset = (id: string) => {
@@ -93,9 +80,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
     const prompt = typeof x.values.prompt === 'string' ? x.values.prompt.split(`@[${from}]`).join(`@[${to}]`) : x.values.prompt;
     return { ...x, values: { ...x.values, prompt }, pool: (x.pool ?? []).map((i) => (i === from ? to : i)), inputs: map(x.inputs), kept: x.kept ? Object.fromEntries(Object.entries(x.kept).map(([k, v]) => [k, { ...v, inputs: map(v.inputs) }])) : undefined };
   });
-  const openImg = imageSlots(profile).filter((s) => s.role !== 'guide_still');
-  const stills = imageSlots(profile).filter((s) => s.role === 'guide_still');
-  const held = mediaSlots(profile).filter(heldSlot), openMed = mediaSlots(profile).filter((s) => !heldSlot(s));
+  const { openImg, openMed, held, stills, tags, used, src, frame, sizeUi, step, isSizeSlot, choice, size, durSlot, durDefault, secs, full, useBlocks, blocks, raw, prompt, action, promptSlot } = m;
   const listImg = openImg.find((s) => s.type === 'image_list');
   /** Add things of any kind: each goes to the next free place for its kind; what does not fit stays with the form, unused. */
   const addAny = (ids: string[]) => {
@@ -110,24 +95,11 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
     }
     setDraft({ ...d, pool: [...new Set([...poolOf(d), ...ids])], inputs });
   };
-  const used = new Set(inputIds(d.inputs));
   const parked = [...new Set([...poolOf(d), ...Object.values(d.kept ?? {}).flatMap((k) => Object.entries(k.inputs).filter(([s]) => !s.startsWith('guide_')).flatMap(([, v]) => v))])].filter((id) => !used.has(id) && assets.get(id));
 
-  /** The first input picture/clip that has a size: what the "match input" sizes follow. */
-  const src = (() => { for (const s of openImg) for (const id of d.inputs[s.id] ?? []) { const a = assets.get(id); if (a?.width && a.height) return a; } return undefined; })();
-  const frameSlot = profile.kind === 'video' ? openImg.find((s) => s.role === 'first_frame') : undefined;
-  const frame = frameSlot ? assets.get((d.inputs[frameSlot.id] ?? [])[0] ?? '') : undefined;
-  const sizeUi = profile.slots.some((s) => s.type === 'enum' && !!(s as { customSize?: unknown }).customSize);
-  const step = (profile.slots.find((s) => (s as Slot).customMultiple) as Slot | undefined)?.customMultiple ?? film.step ?? 8;
-  const isSizeSlot = (s: Slot) => sizeUi && ((s.type === 'enum' && !!s.customSize) || (s.type === 'number' && /megapixel/.test(s.id)));
-  /** The size this model starts with: its own default, else pictures / clips, else the project (Settings › Defaults). */
-  const dflt = defaultSize(defs, profile, { purpose: 'film' }).choice;
-  const dfltMp = (() => { try { return Math.round(resolveSize(dflt, film, null, step).mp * 100) / 100; } catch { return undefined; } })();
-  /** What the chooser shows: the draft's own choice, else a custom size it already carries, else follow the first frame, else the default. */
-  const choice: SizeChoice = (d.values.__size as SizeChoice | undefined) ?? (d.values.custom_width !== undefined ? { purpose: 'custom', w: Number(d.values.custom_width), h: Number(d.values.custom_height), ...(d.values.custom_multiple ? { step: Number(d.values.custom_multiple) } : {}) } : frame ? { purpose: 'match', mp: dflt.res ? undefined : dflt.mp ?? dfltMp, res: dflt.res, step: dflt.step } : dflt);
   const setChoice = (c: SizeChoice) => setVal('__size', c);
   /** The size this generation will run at, so inputs smaller than it can be flagged. */
-  const targetMp = (() => { if (!sizeUi) return undefined; try { return Math.round(resolveSize(choice, film, src, step).mp * 100) / 100; } catch { return undefined; } })();
+  const targetMp = size ? Math.round(size.mp * 100) / 100 : undefined;
   /** Settings of this profile that are not inputs or the size; optional speed-ups only when ComfyUI has their nodes. */
   const settings = profile.slots.filter((s) => !IO.includes(s.type) && !isSizeSlot(s as Slot)
     && !(s.type === 'boolean' && s.needsNodes?.some((n) => !has[n]))
@@ -135,19 +107,9 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
   const advanced = settings.filter((s) => s.advanced);
   const modelSlot = advanced.find((s) => s.type === 'enum' && (s.model === 'unet' || s.model === 'checkpoint')) as Slot | undefined;
   const shownOf = (s: Slot) => String(d.values[s.id] ?? saved[s.id] ?? s.wfDefault ?? '');
-  const durSlot = profile.slots.find((s) => s.type === 'number' && s.role === 'duration') as (Slot & { min?: number; max?: number }) | undefined;
-  /** The length this form starts with: the one saved for the model, else the project's shot length. */
-  const durDefault = durSlot ? (saved[durSlot.id] as number | undefined) ?? Math.min(durSlot.max ?? 60, Math.max(durSlot.min ?? 1, defs.seconds?.[profile.id] ?? film.seconds)) : undefined;
-  const secs = durSlot ? (d.values[durSlot.id] as number | undefined) ?? durDefault : undefined;
   const savedFor = (s: Slot) => (durSlot && s.id === durSlot.id ? durDefault : saved[s.id]);
-  /** The draft as it runs: the length on screen is sent even when it was not touched. */
-  const full: Draft = durSlot && d.values[durSlot.id] === undefined && durDefault !== undefined ? { ...d, values: { ...d.values, [durSlot.id]: durDefault } } : d;
-  const useBlocks = profile.slots.some((s) => s.role === 'prompt') && profile.kind === 'video';
-  const blocks = useBlocks ? activeBlocks(sb.blocks, d.blockUse) : [];
 
   /* ---- the prompt: @ chips stand for inputs; the model reads <Picture 2>, <Video 1>, ... ---- */
-  const raw = String(d.values.prompt ?? '');
-  const prompt = resolveMentions(raw, (id) => tags.get(id), (id) => (id === 'seam' ? 'the last frame of the clip before' : assets.get(id) ? nameOf(id) : undefined));
   const seamPic = d.seam?.asset && assets.get(d.seam.asset) ? d.seam.asset : undefined;
   const known: Record<string, { asset: string; label: string }> = { ...Object.fromEntries([...used, ...parked].map((id) => [id, { asset: id, label: nameOf(id) }])), ...(seamPic ? { seam: { asset: seamPic, label: 'Last frame of the clip before' } } : {}) };
   const short = (t: string) => t.replace(/[<>]/g, '').replace('Picture ', '').replace('Video ', 'V').replace('Audio ', 'A');
@@ -157,20 +119,9 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
     ...[...tags].map(([id, t]) => ({ id, asset: id, label: nameOf(id), n: short(t), sub: t.replace(/[<>]/g, '') })),
     ...selectedAssets.filter((id) => !used.has(id) && takesKind(id)).slice(0, 6).map((id) => ({ id: 'add-' + id, asset: id, label: nameOf(id), sub: 'Selected on the canvas', add: async () => { addAny([id]); return id; } })),
   ];
-  /** What the user wrote as the action (the prompt box holds the finished prompt after Enhance or Assemble). */
-  const action = String(d.values.__action ?? raw);
-  /** The prompt versions with the one on screen saved first when it was edited since (so going back never loses typing). */
-  const versionsNow = () => {
-    const list = [...(d.promptVersions ?? [])]; const at = d.promptAt ?? list.length - 1;
-    if (!list.length) return [{ text: raw, label: 'Your text' }];
-    if (list[at]?.text !== raw) list.push({ text: raw, label: 'Edited', action: d.values.__action as string | undefined });
-    return list;
-  };
+  const versionsNow = () => versionsOf(d);
   /** Show a new prompt and keep it as the newest version. */
-  const addVersion = (text: string, label: string, actionText: string) => {
-    const list = [...versionsNow(), { text, label, action: actionText }];
-    set({ values: { ...d.values, __action: actionText, prompt: text }, promptVersions: list, promptAt: list.length - 1 });
-  };
+  const addVersion = (text: string, label: string, actionText: string) => setDraft(withVersion(d, text, label, actionText));
   const showVersion = (k: number) => {
     const list = versionsNow(); const v = list[k]; if (!v) return;
     set({ values: { ...d.values, prompt: v.text, __action: v.action }, promptVersions: list, promptAt: k });
@@ -178,33 +129,20 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
   const versions = d.promptVersions ?? []; const at = d.promptAt ?? versions.length - 1;
   const assemble = () => addVersion(assemblePrompt(action, blocks), 'Assembled', action);
   const saveBlockToStory = async (id: string, text: string) => {
-    await api.storySetBlocks(sb.source === 'story' && story.activeId ? story.activeId : 'project', sb.blocks.map((b) => (b.id === id ? { ...b, text } : b)));
-    setSb(await api.storyBlocks(story.activeId ?? undefined));
+    await api.storySetBlocks('project', sb.blocks.map((b) => (b.id === id ? { ...b, text } : b)));
+    setSb(await api.storyBlocks());
   };
 
   /** Turn the idea in the prompt box into a prompt written for this model (uses the LLM and the profile's guide). */
   const enhance = async () => {
-    const inputs: { n: number; tag?: 'Picture' | 'Video' | 'Audio'; role: string; name?: string }[] = [];
-    let n = 0;
-    for (const s of openImg) for (const id of d.inputs[s.id] ?? []) {
-      const role = s.role === 'first_frame' ? 'the literal first frame (opening frame) of the video' : s.role === 'last_frame' ? 'the literal last frame of the video' : s.type === 'image_list' ? 'reference picture' : 'input picture';
-      inputs.push({ n: ++n, role, name: story.meta[id]?.name });
-    }
-    for (const s of openMed) {
-      const tag = mediaSlotKind(s) === 'audio' ? 'Audio' as const : 'Video' as const;
-      (d.inputs[s.id] ?? []).forEach((id, i) => inputs.push({ n: i + 1, tag, role: tag === 'Audio' ? 'reference audio: the voice or sound to keep' : 'reference video: the motion or look to follow', name: story.meta[id]?.name }));
-    }
-    // held frames are not a picture the prompt can point at: the LLM is told so (a Continue from the last frame alone is)
-    const filled = (role: string) => held.some((s) => s.role === role && (d.inputs[s.id] ?? []).length > 0);
-    const kind = filled('guide_end') ? 'bridge-held' as const : filled('guide_start') ? 'continue-held' as const : d.kind;
     setEnh({ busy: true, warnings: [] });
-    const r = await api.llmEnhance({ profileId: profile.id, idea: prompt, seconds: secs, inputs, kind, blocks, previousPrompt: d.previous });
-    if (r.ok) { setEnh({ busy: false, warnings: r.warnings }); addVersion(chipify(r.prompt, tags), `Enhanced ${versionsNow().filter((v) => v.label.startsWith('Enhanced')).length + 1}`, raw); }
+    const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: !!batchId }));
+    // on the form as it is by then, so what was changed while the LLM wrote is kept
+    if (r.ok) { setEnh({ busy: false, warnings: r.warnings }); setDraft((c) => withEnhanced(c ?? d, r.prompt, tags, raw)); }
     else if (r.error === 'Cancelled') setEnh({ busy: false, warnings: ['Stopped: the prompt was not changed.'] });
     else setEnh({ busy: false, warnings: [], error: r.error });
   };
 
-  const promptSlot = profile.slots.find((s) => s.type === 'text' && s.role === 'prompt') as Slot | undefined;
   const go = async () => {
     setError('');
     const warns = checkPrompt(prompt, providedOf(profile.slots, d.inputs), profile.slots);
@@ -212,26 +150,26 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
       const a = await askUser({ title: 'This prompt does not match its inputs', lines: warns, message: 'Run it anyway, or go back and change the prompt, the inputs or the model (a text-to-video model takes no pictures; a first/last-frame model needs them).', buttons: [{ id: 'cancel', label: 'Go back' }, { id: 'run', label: 'Run anyway', kind: 'danger' }] });
       if (a !== 'run') return;
     }
-    let values = valuesOfDraft(profile, full); delete values.__match; delete values.__size; delete values.__action;
-    if (promptSlot) values[promptSlot.id] = prompt;
-    // the job remembers how its prompt was made, so Continue / Bridge from its clip can carry the same blocks on
-    if (useBlocks) values.__prompt = { action: plainMentions(action, (id) => tags.get(id) ?? (assets.get(id) ? nameOf(id) : '')), blocks, storyId: story.activeId ?? undefined } satisfies PromptRecipe;
-    if (sizeUi) values = withSize(values, resolveSize(choice, film, src, step));
-    const n = Math.max(1, Math.min(12, batch)); const hasSeed = profile.slots.some((s) => s.role === 'seed');
-    let failed = '';
-    for (let i = 0; i < n; i++) {
-      const v = { ...values }; if (n > 1 && hasSeed && (i > 0 || v.seed === undefined)) v.seed = Math.floor(Math.random() * 2 ** 31);   // each of a batch gets its own seed
-      const r = await api.generate(profile.id, v, d.origin, d.shotId, { ignoreWarnings: true });
-      if (!r.ok) { failed = r.error; break; }
-      if (i === 0 && d.place) addPending(r.job.id, d.place);   // the first result of a batch goes to its place on the timeline
-    }
-    if (failed) setError(failed); else setSent(true);
+    const r = await queueForm(d, profile, runValues(d, profile, m, env), { takes: batch, batch: batchId });
+    if (r.jobIds[0] && d.place) addPending(r.jobIds[0], d.place);   // the first result of a batch goes to its place on the timeline
+    if (!r.ok) setError(r.error); else setSent(true);
+  };
+  /** Enhance, then queue what was written. */
+  const enhanceAndGo = async () => {
+    setError(''); setEnh({ busy: true, warnings: [] });
+    const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: !!batchId }));
+    if (!r.ok) return setEnh({ busy: false, warnings: [], error: r.error });
+    setEnh({ busy: false, warnings: r.warnings });
+    const next = withEnhanced(d, r.prompt, tags, raw); setDraft(next);
+    const nm = formModel(next, profile, env);
+    const q = await queueForm(next, profile, runValues(next, profile, nm, env), { takes: batch, batch: batchId });
+    if (q.jobIds[0] && d.place) addPending(q.jobIds[0], d.place);
+    if (!q.ok) setError(q.error); else setSent(true);
   };
 
   const isVideo = profile.kind === 'video';
   const kind = detectPromptKind(prompt).kind;
   const warns = prompt.trim() ? checkPrompt(prompt, providedOf(profile.slots, d.inputs), profile.slots) : [];
-  const size = sizeUi ? (() => { try { return resolveSize(choice, film, src, step); } catch { return null; } })() : null;
   const seedSlot = profile.slots.find((s) => s.role === 'seed');
   const seedText = seedSlot ? (d.values[seedSlot.id] !== undefined && batch === 1 ? `seed ${d.values[seedSlot.id]}` : 'a new seed for each result') : '';
   const words = prompt.trim() ? prompt.trim().split(/\s+/).length : 0;
@@ -315,7 +253,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
   ) : null;
   return (
     <div className="create">
-      <div className="ph"><h2>{d.title === 'Generate' ? 'Create' : d.title}</h2><span className="sp" /><Button size="sm" kind="quiet" icon="plus" title="Start a new empty form" onClick={() => { setStack([]); setDraft(null); setBatch(1); }}>New</Button></div>
+      {!batchId && <div className="ph"><h2>{d.title === 'Generate' ? 'Create' : d.title}</h2><span className="sp" /><Button size="sm" kind="quiet" icon="plus" title="Start a new empty form" onClick={() => { setStack([]); setDraft(null); }}>New</Button></div>}
       {stack.length > 0 && <div className="row backRow"><Button size="sm" kind="quiet" icon="back" title="Go back to the form you came from, with all its settings" onClick={popDraft}>Back to {stack[stack.length - 1]!.title}</Button>{stack.length > 1 && <span className="xs faint">{stack.map((x) => x.title).join(' › ')} › {d.title}</span>}</div>}
       <div className="pb">
         <ModelPicker profiles={profiles} current={profile} onPick={changeProfile} />
@@ -329,6 +267,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
           {enh.error && <Notice tone="bad">{enh.error}<span>Check that the LLM server is running (top bar), then try again.</span></Notice>}
           <div className="row wrap">
             <Button size="sm" icon="wand" disabled={enh.busy || !prompt.trim()} title={blocks.length || d.previous ? 'Write the action up as a full prompt for this model: the film blocks and the previous clip are carried in (LLM)' : 'Write this idea up as a full prompt for the chosen model, using its guide (LLM)'} onClick={enhance}>{enh.busy ? 'Writing…' : 'Enhance'}</Button>
+            <Button size="sm" kind="quiet" icon="create" disabled={enh.busy || !prompt.trim()} title="Write the prompt with the LLM and queue it straight away" onClick={enhanceAndGo}>Enhance + Generate</Button>
             {useBlocks && blocks.length > 0 && <Button size="sm" kind="quiet" disabled={!action.trim()} title="Put the action and the film blocks together without the LLM" onClick={assemble}>Assemble</Button>}
             <span className="sp" /><span className="xs faint">{words} word{words === 1 ? '' : 's'}</span>
           </div>
@@ -338,7 +277,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
               <IconButton size="sm" icon="redo" label="Next version of the prompt" disabled={at >= versions.length - 1} onClick={() => showVersion(at + 1)} />
               {at > 0 && <Button size="sm" kind="quiet" title="Back to what you wrote first" onClick={() => showVersion(0)}>Original</Button>}
             </div>}
-          {useBlocks && <BlocksPanel blocks={sb.blocks} source={sb.source} use={d.blockUse ?? {}} onUse={(u) => set({ blockUse: u })} onSaveToStory={(id, t) => void saveBlockToStory(id, t)} storyName={story.stories.find((x) => x.id === story.activeId)?.name} />}
+          {useBlocks && <BlocksPanel blocks={sb.blocks} source={sb.source} use={d.blockUse ?? {}} onUse={(u) => set({ blockUse: u })} onSaveToStory={(id, t) => void saveBlockToStory(id, t)} />}
         </Section>}
         {profile.slots.filter((s) => s.type === 'lora_list').map((s) => <LoraCard key={profile.id + s.id} profileId={profile.id} slot={s as Slot} value={d.values[s.id]} saved={saved[s.id]} files={options[s.id]} onChange={(v) => setVal(s.id, v)} onSaved={(v) => setSaved((x) => ({ ...x, [s.id]: v }))} />)}
         {sizeUi && <Section title="Size" icon="fit" actions={size ? <span className="mono xs dim">{size.w}×{size.h}</span> : undefined}><SizeChooser value={choice} onChange={setChoice} src={src} frame={frame} step={step} /></Section>}
@@ -353,11 +292,6 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack }
       <div className="pf">
         {sent && <Notice><span>Queued{batch > 1 ? ` ${batch}` : ''}. {batch > 1 ? 'They land' : 'It lands'} on the canvas{d.origin ? ' next to where it started' : ''} when done. <button type="button" className="linkBtn" onClick={() => window.dispatchEvent(new CustomEvent('driftboard-open-activity', { detail: 'jobs' }))}>Show in Activity</button></span></Notice>}
         {error && <Notice tone="bad"><span>{error}</span><span className="xs">Nothing was queued.</span></Notice>}
-        <div className="row"><span className="lbl" style={{ whiteSpace: 'nowrap' }}>Results go to</span>
-          <select className="selc" style={{ flex: 1, minWidth: 0 }} aria-label="Results go to" value={d.shotId ?? ''} onChange={(e) => set({ shotId: e.target.value || undefined })}>
-            <option value="">the canvas only</option>
-            {story.all.map(({ scene, shots }) => <optgroup key={scene.id} label={scene.name}>{shots.map((s) => <option key={s.id} value={s.id}>the canvas + shot “{s.name}”</option>)}</optgroup>)}
-          </select></div>
         <div className="row">
           <Stepper value={batch} onChange={setBatch} label="Results" />
           <Button kind="primary" icon="create" style={{ flex: 1 }} onClick={go}>Generate{batch > 1 ? ` ${batch}` : ''}{size ? ` · ${size.w}×${size.h}` : ''}{isVideo && secs ? ` · ${secs} s` : ''}</Button>

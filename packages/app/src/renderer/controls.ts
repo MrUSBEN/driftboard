@@ -48,11 +48,14 @@ export const FIXED_CONTROLS: ControlGroup[] = [
     { keys: 'Click a file', what: 'Show its trail' },
     { keys: 'Right-click a file', what: 'Keep, clear, show on canvas…' },
   ] },
-  { group: 'Story', items: [
-    { keys: 'Double-click a name', what: 'Rename a story, scene or shot' },
-    { keys: 'Left / Right', what: 'Previous / next take of a shot' },
-    { keys: 'P', what: 'Pick the take' },
-    { keys: 'Drag a reference onto a shot', what: 'Use it for that shot' },
+  { group: 'Batch', items: [
+    { keys: 'Click a card', what: 'Open its form' },
+    { keys: 'Ctrl+click or the round mark', what: 'Add or remove one' },
+    { keys: 'Shift+click', what: 'Select a run' },
+    { keys: 'Ctrl+A / Esc', what: 'Select all / none' },
+    { keys: 'Delete', what: 'Remove the selected cards (the files stay)' },
+    { keys: 'Drag cards', what: 'Set their order (used by To timeline)' },
+    { keys: 'Drop files or Library items', what: 'New cards' },
   ] },
   { group: 'Join and continuity', items: [
     { keys: 'Left / Right', what: 'Move the compare line or the frame' },
