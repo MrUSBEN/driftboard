@@ -37,8 +37,8 @@ import { ActivityPanel, type ActivityTab, type Note } from './Activity.tsx';
 import { CommandPaletteHost, type PaletteHost } from './CommandPalette.tsx';
 
 const EMPTY: BoardView = { items: [], edges: [], lineage: [], views: [], canUndo: false, canRedo: false };
-interface Layout { leftW: number; batchW: number; rightW: number; tlH: number; tlOpen: boolean; rightOpen: boolean }
-const DEFAULT_LAYOUT: Layout = { leftW: 360, batchW: 820, rightW: 420, tlH: 260, tlOpen: true, rightOpen: true };
+interface Layout { leftW: number; batchW: number; editW: number; rightW: number; tlH: number; tlOpen: boolean; rightOpen: boolean }
+const DEFAULT_LAYOUT: Layout = { leftW: 360, batchW: 820, editW: 760, rightW: 420, tlH: 260, tlOpen: true, rightOpen: true };
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 /** Which panel is open: remembered like the panel sizes. */
 const loadPanel = (): PanelId | null => { try { const v = localStorage.getItem('driftboard.panel'); return v === 'none' ? null : v === 'story' || v === 'auto' ? 'batch' : (['create', 'batch', 'sketch', 'assistant', 'library', 'activity'].includes(v ?? '') ? v as PanelId : 'create'); } catch { return 'create'; } };
@@ -68,8 +68,8 @@ export function App() {
   useEffect(() => { setFormHold('create', draft, 'Open in the Create form'); }, [draft]);
   const [panel, setPanelState] = useState<PanelId | null>(loadPanel);
   /** Batch takes the whole window (canvas, viewer and timeline out of the way) */
-  const [editFull, setEditFullState] = useState(() => { try { return localStorage.getItem('driftboard.editFull') === '1'; } catch { return false; } });
-  const setEditFull = useCallback((on: boolean) => { setEditFullState(on); try { localStorage.setItem('driftboard.editFull', on ? '1' : '0'); } catch { /* ignore */ } }, []);
+  const [editFull, setEditFullState] = useState(() => { try { return localStorage.getItem('driftboard.editWide') !== '0'; } catch { return true; } });
+  const setEditFull = useCallback((on: boolean) => { setEditFullState(on); try { localStorage.setItem('driftboard.editWide', on ? '1' : '0'); } catch { /* ignore */ } }, []);
   const [batchFull, setBatchFullState] = useState(() => { try { return localStorage.getItem('driftboard.batchFull') !== '0'; } catch { return true; } });
   const setBatchFull = useCallback((on: boolean) => { setBatchFullState(on); try { localStorage.setItem('driftboard.batchFull', on ? '1' : '0'); } catch { /* ignore */ } }, []);
   const setPanel = useCallback((p: PanelId | null) => { setPanelState(p); try { localStorage.setItem('driftboard.panel', p ?? 'none'); } catch { /* ignore */ } }, []);
@@ -212,9 +212,9 @@ export function App() {
   const beginResize = () => { dragStart.current = layout; };
   const clickPanel = (p: PanelId) => setPanel(panel === p ? null : p);
   const full = panel === 'batch' && batchFull;
-  const panelW = panel === 'batch' ? layout.batchW : layout.leftW;
+  const panelW = panel === 'batch' ? layout.batchW : panel === 'sketch' ? layout.editW : layout.leftW;
   // the canvas runs under the floating panels: tell it how much of it they cover, so Fit and its tools stay in the free part
-  const insetL = 12 + 62 + 12 + (panel && panel !== 'sketch' ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
+  const insetL = 12 + 62 + 12 + (panel && !(panel === 'sketch' && editFull) ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
   useEffect(() => { setCanvasInsets(insetL, insetR); }, [insetL, insetR]);
   const sideRef = useRef<HTMLDivElement>(null);
   const scroller = useCallback(() => sideRef.current, []);
@@ -225,13 +225,14 @@ export function App() {
     <C.Provider value={ctx}>
       <EditorCtx.Provider value={editor}>
       <PickBanner selected={selAssetIds} />
-      <div className={'app' + (panel === 'sketch' ? ' sketchMode' + (editFull ? ' editFull' : '') : full ? ' batchFull' : '')}>
+      <div className={'app' + (panel === 'sketch' && editFull ? ' sketchMode' : full ? ' batchFull' : '')}>
         <TopBar project={project} comfy={comfy} refreshComfy={() => void refreshComfy()} openProjects={() => setShowProjects(true)} openSettings={openSettings} notify={notify} />
         {!project ? <ProjectsScreen hasProject={false} comfy={comfy} notify={notify} onClose={() => {}} onNew={() => void choose(newProject)} onOpenFolder={() => void choose(api.projectOpen)} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } return r.project; }); }} /> : <>
           <div className="body" style={{ ['--panelW' as string]: panelW + 'px', ['--rightW' as string]: layout.rightW + 'px', ['--insetL' as string]: insetL + 'px', ['--insetR' as string]: insetR + 'px' }}>
             <div className="cvLayer" data-undo="project" data-area="canvas"><ReactFlowProvider><Canvas act={act} selected={selected} focus={focus} /></ReactFlowProvider></div>
             <Rail panel={panel} onPanel={clickPanel} openSettings={() => openSettings()} />
             {panel === 'sketch' && project && <SketchWorkspace projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} onLeave={() => setPanel(null)} full={editFull} setFull={setEditFull} />}
+            {panel === 'sketch' && project && !editFull && <Gutter axis="x" label="Edit width" onStart={beginResize} onDrag={resize((dx, st) => ({ editW: clamp(st.editW + dx, 520, Math.max(520, window.innerWidth - 140)) }))} onReset={() => setLayout({ ...layout, editW: DEFAULT_LAYOUT.editW })} />}
             {panel && panel !== 'sketch' && <>
               <section className={'fpanel' + (full ? ' batchFull' : '')} aria-label={panel} data-area={panel} data-undo="project">
                 {panel === 'activity'

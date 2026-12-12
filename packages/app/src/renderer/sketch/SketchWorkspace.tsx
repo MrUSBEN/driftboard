@@ -266,7 +266,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave, f
 
   /* ---------- render ---------- */
   return (
-    <section ref={root} className={'skWS' + (picking ? ' hidden' : '')} data-area="sketch" data-undo="sketch" aria-label="Edit" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void drop(e)}>
+    <section ref={root} className={'skWS' + (full ? '' : ' side') + (picking ? ' hidden' : '')} data-area="sketch" data-undo="sketch" aria-label="Edit" onDragOver={(e) => e.preventDefault()} onDrop={(e) => void drop(e)}>
       <header className="skHead">
         <div className="skTabs" role="tablist" aria-label="Open sketches">
           {S.tabs.map((t) => (
@@ -290,7 +290,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave, f
           <Button size="sm" kind={tab.use ? undefined : 'primary'} icon="views" title="Flatten, add to the project Library and place on the canvas" onClick={() => void sendToCanvas(tab)}>Send to canvas</Button>
         </>}
         <IconButton size="sm" icon="x" label="Leave Edit (everything stays open)" onClick={onLeave} />
-        <IconButton size="sm" icon="fullscreen" on={full} label={full ? 'Back to the normal view' : 'Use the whole window'} onClick={() => setFull(!full)} />
+        <IconButton size="sm" icon="fullscreen" on={full} label={full ? 'Back to a side panel' : 'Use the whole window'} onClick={() => setFull(!full)} />
       </header>
       <div className="skMain">
         <nav className="skTools" aria-label="Sketch tools">

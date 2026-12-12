@@ -12,6 +12,7 @@ import { SizeChooser, ratioText, type SizeChoice } from './size.tsx';
 import { useDefaults } from './defaults.ts';
 import { MentionBox, type Cand } from './MentionBox.tsx';
 import { C, api, thumbUrl, assignAssets, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, valuesOfDraft, type Draft, type Manifest, type PromptBlock, type Slot } from './shared.tsx';
+import { useBatch, enhance as queueWrite } from './batch/store.ts';
 import { IO, enhanceRequest, formModel, poolIn, queueForm, runValues, switchModel, versionsOf, withEnhanced, withVersion, type FormEnv } from './formModel.ts';
 import { assetName } from './Canvas.tsx';
 import { BlocksPanel } from './BlocksPanel.tsx';
@@ -133,10 +134,15 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
     setSb(await api.storyBlocks());
   };
 
+  const batchFile = useBatch().file;
+  const cardRun = batchId ? batchFile.list.flatMap((b) => b.cards).find((c) => c.id === batchId)?.run : undefined;
+  const writing = enh.busy || (!!cardRun && cardRun.state !== 'failed');
   /** Turn the idea in the prompt box into a prompt written for this model (uses the LLM and the profile's guide). */
   const enhance = async () => {
+    // a Batch card is written by the Batch's queue, so the card shows it waiting, writing and queued
+    if (batchId) return queueWrite([batchId]);
     setEnh({ busy: true, warnings: [] });
-    const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: !!batchId }));
+    const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: false }));
     // on the form as it is by then, so what was changed while the LLM wrote is kept
     if (r.ok) { setEnh({ busy: false, warnings: r.warnings }); setDraft((c) => withEnhanced(c ?? d, r.prompt, tags, raw)); }
     else if (r.error === 'Cancelled') setEnh({ busy: false, warnings: ['Stopped: the prompt was not changed.'] });
@@ -156,8 +162,9 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
   };
   /** Enhance, then queue what was written. */
   const enhanceAndGo = async () => {
+    if (batchId) return queueWrite([batchId], 'generate');
     setError(''); setEnh({ busy: true, warnings: [] });
-    const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: !!batchId }));
+    const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: false }));
     if (!r.ok) return setEnh({ busy: false, warnings: [], error: r.error });
     setEnh({ busy: false, warnings: r.warnings });
     const next = withEnhanced(d, r.prompt, tags, raw);
@@ -264,11 +271,11 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
           {d.previous && <div className="row"><Chip on icon="cont" title={d.previous} onRemove={() => set({ previous: undefined })} removeLabel="Do not use the previous clip's prompt">Previous clip's prompt</Chip><span className="xs faint">carried into Enhance</span></div>}
           <MentionBox live place="form" rows={6} value={raw} cands={cands} known={known} onSave={(v) => setDraft((c) => ({ ...(c ?? d), values: { ...(c ?? d).values, [promptSlot.id]: v } }))} placeholder={(isVideo && blocks.length ? 'What happens in this clip. The film blocks below add the look, place, characters and sound.' : isVideo ? 'What happens in this clip.' : 'Describe the picture.') + (hasInputs ? ' Type @ to point at an input.' : '')} />
           {warns.length > 0 && <Notice tone="bad">{warns.map((w, i) => <span key={i}>{w}</span>)}<span>Change the prompt, the inputs or the model.</span></Notice>}
-          {enh.busy && <div className="working"><div className="row"><Spinner /><b className="small">{jobs.some((j) => j.status === 'running') ? 'Queued: written when ComfyUI is free' : 'Writing the prompt with the LLM…'}</b><InfoTip>Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</InfoTip></div><Progress label="Writing the prompt" /></div>}
+          {writing && <div className="working"><div className="row"><Spinner /><b className="small">{cardRun?.state === 'waiting' || (!batchId && jobs.some((j) => j.status === 'running')) ? 'Queued: written when ComfyUI is free' : 'Writing the prompt with the LLM…'}</b><InfoTip>Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</InfoTip></div><Progress label="Writing the prompt" /></div>}
           {enh.warnings.length > 0 && <Notice tone="warn">{enh.warnings.map((w, i) => <span key={i}>{w}</span>)}</Notice>}
           {enh.error && <Notice tone="bad">{enh.error}<span>Check that the LLM server is running (top bar), then try again.</span></Notice>}
           <div className="row wrap">
-            <Button size="sm" icon="wand" disabled={enh.busy || !prompt.trim()} title={blocks.length || d.previous ? 'Write the action up as a full prompt for this model: the film blocks and the previous clip are carried in (LLM)' : 'Write this idea up as a full prompt for the chosen model, using its guide (LLM)'} onClick={enhance}>{enh.busy ? 'Writing…' : 'Enhance'}</Button>
+            <Button size="sm" icon="wand" disabled={writing || !prompt.trim()} title={blocks.length || d.previous ? 'Write the action up as a full prompt for this model: the film blocks and the previous clip are carried in (LLM)' : 'Write this idea up as a full prompt for the chosen model, using its guide (LLM)'} onClick={enhance}>{writing ? 'Writing…' : 'Enhance'}</Button>
             <Button size="sm" kind="quiet" icon="create" disabled={!prompt.trim()} title="Write the prompt with the LLM and queue it (waits its turn)" onClick={enhanceAndGo}>Enhance + Generate</Button>
             {useBlocks && blocks.length > 0 && <Button size="sm" kind="quiet" disabled={!action.trim()} title="Put the action and the film blocks together without the LLM" onClick={assemble}>Assemble</Button>}
             <span className="sp" /><span className="xs faint">{words} word{words === 1 ? '' : 's'}</span>

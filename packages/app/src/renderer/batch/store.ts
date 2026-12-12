@@ -31,7 +31,7 @@ export function setBatchCtx(next: BatchCtx | null) {
   const other = next?.project !== ctx?.project; ctx = next;
   if (!other) return;
   if (timer) { clearTimeout(timer); timer = null; }
-  waiting = []; ready = []; asked.clear(); void api.llmHold(null);
+  waiting = []; asked.clear(); void api.llmHold(null);
   set({ file: emptyFile(), sel: new Set(), note: '', loaded: false });
   const project = next?.project;
   if (project) void api.blobGet('batches').then((j) => { if (ctx?.project === project) set({ file: readFile(j), loaded: true }); });
@@ -75,7 +75,6 @@ export function deleteBatch() {
 
 /* ---- the run ---- */
 let waiting: string[] = [];                       // cards the LLM still has to write for, in order
-let ready: string[] = [];                         // to be queued when the writing is done
 let pumping = false;
 let writing: string | null = null;
 const asked = new Map<string, number>();          // card id -> when its writing was asked for (its place in the queue)
@@ -121,7 +120,7 @@ async function writeCard(id: string) {
   const then = c.run.then;
   writing = id;
   // "Waiting" until the LLM really starts on it
-  const off = api.onLlmTasks((t) => { if (t.some((x) => x.key === id && x.status === 'running') && findCard(id)?.run?.state === 'waiting') patchCard(id, (x) => ({ ...x, run: { state: 'writing', then } })); });
+  const off = api.onLlmTasks((t) => { if (t.some((x) => x.key === id && x.status === 'running') && findCard(id)?.run?.state === 'waiting') patchCard(id, (x) => ({ ...x, run: { ...x.run!, state: 'writing' } })); });
   try {
     const env = await envFor(profile.id);
     // the prompt on screen being the LLM's own, untouched, means: write again from what the user wrote, not from that
@@ -133,7 +132,8 @@ async function writeCard(id: string) {
     if (!findCard(id)?.run) return;   // cancelled while it was written
     if (!r.ok) return r.error === 'Cancelled' ? clearRun(id) : fail(id, r.error);
     setDraft(id, (d) => withEnhanced(d, r.prompt, m.tags, m.raw));
-    clearRun(id); if (then === 'generate') ready.push(id);
+    // queued at once, so it shows as queued; the hold keeps it behind the prompts still to be written
+    if (findCard(id)!.run!.then === 'generate') await queueCard(id); else clearRun(id);
   } catch (e) { fail(id, (e as Error).message); }
   finally { off(); writing = null; }
 }
@@ -144,26 +144,24 @@ const hold = () => api.llmHold(waiting.length ? Math.min(...waiting.map((id) => 
 async function pump() {
   if (pumping) return; pumping = true;
   try {
-    while (waiting.length || ready.length) {
-      if (waiting.length) {
-        const id = waiting[0]!;
-        set({ note: `Writing prompts · ${waiting.length} left` });
-        await hold();
-        await writeCard(id);
-        waiting = waiting.filter((x) => x !== id); asked.delete(id);
-        await hold();
-      } else {
-        set({ note: 'Queueing' });
-        await queueCard(ready.shift()!);
-      }
+    while (waiting.length) {
+      const id = waiting[0]!;
+      set({ note: `Writing prompts · ${waiting.length} left` });
+      await hold();
+      await writeCard(id);
+      waiting = waiting.filter((x) => x !== id); asked.delete(id);
+      await hold();
     }
   } finally { pumping = false; set({ note: '' }); void api.llmHold(null); }
 }
+/** When the writing of a card was asked for: its place in the queue. */
+export const askedAt = (id: string) => asked.get(id);
 
 export function enhance(ids: string[], then?: 'generate') {
   const at = Date.now();
   for (const id of ids) {
-    if (id === writing || waiting.includes(id)) continue;
+    // asked again while it waits: nothing to add, except that it should now be generated too
+    if (id === writing || waiting.includes(id)) { if (then) patchCard(id, (c) => (c.run ? { ...c, run: { ...c.run, then } } : c)); continue; }
     patchCard(id, (c) => ({ ...c, run: { state: 'waiting', then } }));
     waiting.push(id); asked.set(id, at);
   }
@@ -193,7 +191,7 @@ export async function generate(ids: string[]) {
 
 export function cancel(ids: string[]) {
   const drop = new Set(ids);
-  waiting = waiting.filter((x) => !drop.has(x)); ready = ready.filter((x) => !drop.has(x));
+  waiting = waiting.filter((x) => !drop.has(x));
   if (writing && drop.has(writing)) void api.llmCancel(writing);
   for (const id of ids) asked.delete(id);
   void hold();

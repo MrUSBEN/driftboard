@@ -25,7 +25,7 @@ export interface LlmSettings {
   allowDuringJobs: boolean;
 }
 /** One LLM call or batch, kept for the Queue tab (memory only, newest last). */
-export interface LlmTaskRec { id: string; kind: Task; label: string; /** queued = waiting for its turn on the graphics card */ status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; /** the caller's own name for it, to cancel just this one */ key?: string; started: number; ended?: number; error?: string; model: string }
+export interface LlmTaskRec { id: string; kind: Task; label: string; /** queued = waiting for its turn on the graphics card */ status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; /** the caller's own name for it, to cancel just this one */ key?: string; /** when it was asked for: its place in the queue */ at: number; started: number; ended?: number; error?: string; model: string }
 /** Turns the API key into something safe to write to disk, and back (the app uses Windows' own protection). */
 export interface Secrets { encrypt: (text: string) => string | null; decrypt: (stored: string) => string | null }
 const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
@@ -138,7 +138,7 @@ export class LlmHub {
   /** Run LLM work in turn: after the LLM work and the ComfyUI jobs asked for before it, then load the model with the wanted context and free it when appropriate. */
   async use<T>(task: Task, fn: () => Promise<T>, o: { batch?: boolean; label?: string; key?: string; at?: number } = {}): Promise<T> {
     const at = o.at ?? Date.now();
-    const rec: LlmTaskRec = { id: `llm-${++this.seq}`, kind: task, label: o.label ?? task, key: o.key, status: 'queued', started: Date.now(), model: this.s.model };
+    const rec: LlmTaskRec = { id: `llm-${++this.seq}`, kind: task, label: o.label ?? task, key: o.key, at, status: 'queued', started: Date.now(), model: this.s.model };
     this.tasks.push(rec); if (this.tasks.length > 200) this.tasks.splice(0, this.tasks.length - 200); this.onTasks(this.tasks);
     const ac = new AbortController(); this.aborts.set(rec.id, ac);
     const turn = { id: rec.id, at, started: false };

@@ -1,8 +1,9 @@
 /* Activity: one panel for everything that runs or ran. Jobs (generations and LLM tasks, was the Queue tab),
    Messages (every message that popped up, was the bell) and Log (was the Log tab). The status bar opens it. */
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { C, api, draftFromJob, thumbUrl, type Draft, type JobView } from './shared.tsx';
 import { confirmUser, tellUser } from './Ask.tsx';
+import { useBatch, findCard, askedAt, cancel as cancelCards } from './batch/store.ts';
 import { Icon } from './ui/Icon.tsx';
 import { Button, IconButton, Progress, Seg, StatusPill, Tile, Empty, Menu, type MenuItem, InfoTip } from './ui/ui.tsx';
 import { useProfileTitle } from './Shell.tsx';
@@ -32,13 +33,23 @@ export function ActivityPanel({ tab, setTab, notes, clearNotes, openDraft, notif
 
 /* ---------- Jobs ---------- */
 type Filter = 'all' | 'active' | 'done' | 'failed';
-const FINISHED = ['done', 'failed', 'cancelled'];
+const FINISHED = ['done', 'failed', 'cancelled', 'interrupted'];
 const shownStatus = (j: { status: string; error?: string | null }) => (j.status === 'failed' && /^Interrupted/.test(j.error ?? '') ? 'interrupted' : j.status);
+
+/** One line of the list: what it is, where it stands, and on a click everything about it. */
+interface Item { id: string; type: JobType; status: string; /** queued: its place in line; finished: when it ended */ at: number; title: string; sub?: string; thumb?: string; pct?: number; cancel?: () => void; detail?: ReactNode }
+type JobType = 'gen' | 'llm' | 'export';
+const TYPE_ICON = { gen: 'create', llm: 'llm', export: 'export' } as const;
+const PAGE = 40;
 
 function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: (assetId: string) => void }) {
   const { jobs, progress, profiles } = useContext(C);
   const title = useProfileTitle();
+  const batch = useBatch();
   const [filter, setFilter] = useState<Filter>('all');
+  const [type, setType] = useState<'all' | JobType>('all');
+  const [open, setOpen] = useState<string | null>(null);
+  const [limit, setLimit] = useState(PAGE);
   const [llmTasks, setLlmTasks] = useState<LlmTask[]>([]);
   useEffect(() => { void api.llmTasks().then(setLlmTasks); return api.onLlmTasks((t) => setLlmTasks([...t])); }, []);
   const [exports, setExports] = useState<ExportRec[]>([]); const [xf, setXf] = useState(0);
@@ -51,50 +62,85 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
   const saveHidden = (s: Set<string>) => { setHidden(s); void api.blobSet('queue_hidden', JSON.stringify([...s])); };
   const toggleHidden = (id: string) => saveHidden(new Set(hidden.has(id) ? [...hidden].filter((x) => x !== id) : [...hidden, id]));
 
-  const inFilter = (status: string, f: Filter) => f === 'all' || (f === 'active' ? !FINISHED.includes(status) : f === 'done' ? status === 'done' : status === 'failed' || status === 'cancelled');
-  const finished = jobs.filter((j) => FINISHED.includes(j.status) && !hidden.has(j.id));
-  const exFinished = exports.filter((x) => x.status !== 'running' && !hidden.has(x.id));
-  const llmFinished = llmTasks.filter((t) => FINISHED.includes(t.status) && !hidden.has(t.id));
+  const cardTitle = (id?: string) => (id ? findCard(id)?.draft.title : undefined);
+  const promptOf = (params: string) => { try { return String((JSON.parse(params) as { prompt?: string }).prompt ?? ''); } catch { return ''; } };
+  const items: Item[] = [
+    ...jobs.filter((j) => j.kind !== 'sketch' || !FINISHED.includes(j.status)).map((j): Item => {
+      const f = j.status === 'running' ? progress[j.id] ?? j.progress ?? 0 : undefined;
+      return { id: j.id, type: 'gen', status: shownStatus(j), at: Date.parse((FINISHED.includes(j.status) && j.finished_at) || j.created_at), title: j.profile_id ? title(j.profile_id) : j.kind === 'edit' ? 'Media edit' : title(j.profile_id), sub: promptOf(j.params), thumb: j.outputs[0]?.assetId ?? j.inputs[0]?.assetId, pct: f,
+        cancel: FINISHED.includes(j.status) ? undefined : () => void api.cancel(j.id),
+        detail: <JobCard j={j} f={f ?? null} title={title(j.profile_id)} cleared={hidden.has(j.id)} onHide={() => toggleHidden(j.id)} again={(newSeed) => { const d = draftFromJob(j, profiles, newSeed); if (d) openDraft(d); }} focus={focus} /> };
+    }),
+    ...llmTasks.map((t): Item => {
+      const card = cardTitle(t.key), live = !FINISHED.includes(t.status);
+      return { id: t.id, type: 'llm', status: t.status, at: live ? t.at : t.ended ?? t.at, title: card ? `Write prompt · ${card}` : t.label,
+        sub: t.error || [card && findCard(t.key!)?.run?.then ? 'then generate' : '', t.ended ? `${Math.round((t.ended - t.started) / 1000)} s` : '', t.model].filter(Boolean).join(' · '),
+        cancel: live ? () => (card && findCard(t.key!)?.run ? cancelCards([t.key!]) : void api.llmCancel(t.id)) : undefined };
+    }),
+    // cards of the Batch whose turn to be written has not reached the LLM yet
+    ...batch.file.list.flatMap((b) => b.cards).filter((c) => c.run && c.run.state !== 'failed' && !llmTasks.some((t) => t.key === c.id && !FINISHED.includes(t.status))).map((c): Item => (
+      { id: 'card-' + c.id, type: 'llm', status: 'queued', at: askedAt(c.id) ?? 0, title: `Write prompt · ${c.draft.title}`, sub: c.run!.then ? 'then generate' : '', cancel: () => cancelCards([c.id]) })),
+    ...exports.map((x): Item => {
+      const name = x.path.split(String.fromCharCode(92)).pop()!.split('/').pop()!;
+      return { id: x.id, type: 'export', status: x.status, at: x.finished ?? x.started, title: name, sub: x.note || `${x.kind === 'clips' ? 'clips' : 'film'} · ${x.clips}`, pct: x.status === 'running' ? xf : undefined,
+        cancel: x.status === 'running' ? () => void api.exportCancel() : undefined,
+        detail: <ExportCard x={x} f={xf} cleared={hidden.has(x.id)} onHide={() => toggleHidden(x.id)} /> };
+    }),
+  ];
+
+  const inFilter = (status: string, f: Filter) => f === 'all' || (f === 'active' ? !FINISHED.includes(status) : f === 'done' ? status === 'done' : FINISHED.includes(status) && status !== 'done');
+  const visible = items.filter((i) => showHidden || !hidden.has(i.id));
+  const ofType = visible.filter((i) => type === 'all' || i.type === type);
+  const shown = ofType.filter((i) => inFilter(i.status, filter));
+  // the queue in the order it will happen (running first); what is over, newest first
+  const queue = shown.filter((i) => !FINISHED.includes(i.status)).sort((a, b) => Number(b.status === 'running') - Number(a.status === 'running') || a.at - b.at);
+  const past = shown.filter((i) => FINISHED.includes(i.status)).sort((a, b) => b.at - a.at);
+  const finished = items.filter((i) => FINISHED.includes(i.status) && !hidden.has(i.id));
   const clear = async (which: 'finished' | 'failed') => {
-    const ids = [...finished, ...llmFinished, ...exFinished].filter((j) => which === 'finished' || j.status === 'failed' || j.status === 'cancelled').map((j) => j.id);
+    const ids = finished.filter((j) => which === 'finished' || j.status !== 'done').map((j) => j.id);
     if (!ids.length) return;
     if (!(await confirmUser(`Clear ${ids.length} ${which === 'failed' ? 'failed or cancelled ' : 'finished '}job${ids.length === 1 ? '' : 's'} from the list?`, 'They are only hidden from this list. Their results stay on the canvas and in the Library, and “Show cleared” brings them back.', 'Clear'))) return;
     saveHidden(new Set([...hidden, ...ids]));
   };
-  const shown = useMemo(() => jobs.filter((j) => j.kind !== 'sketch' && (showHidden || !hidden.has(j.id)) && inFilter(j.status, filter)), [jobs, hidden, showHidden, filter]);
-  const llmShown = llmTasks.filter((t) => (showHidden || !hidden.has(t.id)) && inFilter(t.status, filter));
-  const exShown = exports.filter((x) => (showHidden || !hidden.has(x.id)) && inFilter(x.status, filter));
-  const count = (f: Filter) => exports.filter((x) => !hidden.has(x.id) && inFilter(x.status, f)).length + jobs.filter((j) => !hidden.has(j.id) && inFilter(j.status, f)).length + llmTasks.filter((t) => !hidden.has(t.id) && inFilter(t.status, f)).length;
   const more: MenuItem[] = [
-    { label: `Clear finished (${finished.length + llmFinished.length})`, icon: 'check', disabled: !finished.length && !llmFinished.length, onClick: () => void clear('finished') },
-    { label: 'Clear failed and cancelled', icon: 'x', disabled: ![...finished, ...llmFinished].some((j) => j.status !== 'done'), onClick: () => void clear('failed') },
+    { label: `Clear finished (${finished.length})`, icon: 'check', disabled: !finished.length, onClick: () => void clear('finished') },
+    { label: 'Clear failed and cancelled', icon: 'x', disabled: !finished.some((j) => j.status !== 'done'), onClick: () => void clear('failed') },
     { sep: true },
     { label: showHidden ? 'Hide cleared jobs' : `Show cleared (${hidden.size})`, icon: 'eye', disabled: !hidden.size, onClick: () => setShowHidden(!showHidden) },
     { label: 'Restore all cleared', icon: 'restore', disabled: !hidden.size, onClick: () => { saveHidden(new Set()); setShowHidden(false); } },
   ];
+  const row = (i: Item, n?: number) => (
+    <div key={i.id} className={'actItem' + (hidden.has(i.id) ? ' cleared' : '') + (i.status === 'running' ? ' run' : '')}>
+      <div className="actRow">
+        <button type="button" className="actMain" aria-expanded={i.detail ? open === i.id : undefined} onClick={() => setOpen(open === i.id ? null : i.id)}>
+          {n !== undefined && <span className="actN mono xs faint">{n}</span>}
+          <span className="actPic">{i.thumb ? <img src={thumbUrl(i.thumb)} alt="" loading="lazy" /> : <Icon name={TYPE_ICON[i.type]} size="s" />}</span>
+          <span className="actText"><b>{i.title}</b>{i.sub && <span>{i.sub}</span>}</span>
+          <StatusPill status={i.status} pct={i.pct} />
+        </button>
+        {i.cancel ? <IconButton size="sm" icon="x" label="Cancel" onClick={i.cancel} />
+          : FINISHED.includes(i.status) || i.status === 'interrupted' ? <IconButton size="sm" icon={hidden.has(i.id) ? 'eye' : 'x'} label={hidden.has(i.id) ? 'Show again in this list' : 'Hide from this list'} onClick={() => toggleHidden(i.id)} /> : null}
+      </div>
+      {i.status === 'running' && <Progress value={i.pct} label={i.title} />}
+      {open === i.id && i.detail}
+    </div>
+  );
+  const count = (t: 'all' | JobType) => visible.filter((i) => (t === 'all' || i.type === t) && !FINISHED.includes(i.status)).length || undefined;
 
   return (
     <div className="pb" data-area="activity">
       <div className="row">
-        <Seg label="Show" value={filter} onChange={setFilter} options={([['all', 'All'], ['active', 'Running'], ['done', 'Done'], ['failed', 'Failed']] as const).map(([v, l]) => ({ value: v, label: l, count: count(v) }))} />
+        <Seg label="Kind of job" size="sm" value={type} onChange={(v) => { setType(v); setLimit(PAGE); }} options={([['all', 'All'], ['gen', 'Generate'], ['llm', 'LLM'], ['export', 'Export']] as const).map(([v, l]) => ({ value: v, label: l, count: count(v) }))} />
         <span className="sp" /><IconButton size="sm" icon="more" label="More: clear finished, show cleared" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.right - 240, y: r.bottom + 4 }); }} />
         {menu && <Menu x={menu.x} y={menu.y} items={more} onClose={() => setMenu(null)} />}
       </div>
-      {exShown.length > 0 && <div className="ilabel"><Icon name="export" size="s" />Exports</div>}
-      {exShown.map((x) => <ExportCard key={x.id} x={x} f={xf} cleared={hidden.has(x.id)} onHide={() => toggleHidden(x.id)} />)}
-      {exShown.length > 0 && shown.length > 0 && <div className="ilabel"><Icon name="create" size="s" />Generations</div>}
-      {!shown.length && !llmShown.length && !exShown.length && <Empty icon="activity" title={jobs.length || llmTasks.length ? 'Nothing here' : 'No jobs yet'}>{jobs.length || llmTasks.length ? 'Try another filter.' : 'Generations and LLM work show up here while they run, and stay as a history.'}</Empty>}
-      {shown.map((j) => <JobCard key={j.id} j={j} f={j.status === 'running' ? progress[j.id] ?? j.progress ?? 0 : null} title={title(j.profile_id)} cleared={hidden.has(j.id)} onHide={() => toggleHidden(j.id)} again={(newSeed) => { const d = draftFromJob(j, profiles, newSeed); if (d) openDraft(d); }} focus={focus} />)}
-      {llmShown.length > 0 && <div className="ilabel"><Icon name="llm" size="s" />LLM tasks</div>}
-      {llmShown.slice().reverse().map((t) => (
-        <div className={'card dcard queueCard vcard' + (hidden.has(t.id) ? ' cleared' : '')} key={t.id} style={{ margin: 0 }}>
-          <div className="row"><StatusPill status={t.status} /><b className="small" style={{ flex: 1, minWidth: 0 }}>{t.label}</b><span className="mono xs faint">{t.model || 'model'}{t.ended ? ` · ${Math.round((t.ended - t.started) / 1000)} s` : ''}</span>
-            {t.status === 'running' || t.status === 'queued' ? <Button size="sm" onClick={() => void api.llmCancel(t.id)}>Cancel</Button> : <IconButton size="sm" icon={hidden.has(t.id) ? 'eye' : 'x'} label={hidden.has(t.id) ? 'Show again in this list' : 'Hide from this list'} onClick={() => toggleHidden(t.id)} />}
-          </div>
-          {t.status === 'running' && <Progress label={t.label} style={{ marginTop: 8 }} />}
-          {t.error && <div className="notice bad" style={{ marginTop: 8 }}><Icon name="warn" /><div className="nb xs">{t.error}</div></div>}
-        </div>
-      ))}
+      <div className="row"><Seg label="Show" size="sm" value={filter} onChange={(v) => { setFilter(v); setLimit(PAGE); }} options={[{ value: 'all', label: 'Any state' }, { value: 'active', label: 'Queue' }, { value: 'done', label: 'Done' }, { value: 'failed', label: 'Failed' }]} /></div>
+      {!shown.length && <Empty icon="activity" title={items.length ? 'Nothing here' : 'No jobs yet'}>{items.length ? 'Try another filter.' : 'Generations, LLM work and exports show up here while they run, and stay as a history.'}</Empty>}
+      {queue.length > 0 && <div className="ilabel">Queue · {queue.length}</div>}
+      {queue.map((i, n) => row(i, n + 1))}
+      {past.length > 0 && <div className="ilabel">Finished</div>}
+      {past.slice(0, limit).map((i) => row(i))}
+      {past.length > limit && <Button size="sm" kind="quiet" onClick={() => setLimit(limit + PAGE)}>Show more ({past.length - limit})</Button>}
     </div>
   );
 }

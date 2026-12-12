@@ -228,10 +228,11 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 
 **One queue for the graphics card**
 - LLM work asked for while ComfyUI is busy (Enhance, chat, the assistant's steps) is no longer refused: it waits its turn, in the order you asked, and ComfyUI jobs asked for later let it go first. Waiting tasks show as queued in Activity and can be cancelled one by one.
+- **Activity › Jobs** is one compact list: the queue in the order it will happen (running first), then what is finished, newest first. Filter by kind (generate, LLM, export) and state; click a line for its details.
 - Create's **Enhance + Generate** can be pressed again while an earlier one still waits.
 
 **Also**
-- **Edit** has a button in its top right corner to use the whole window.
+- **Edit** can be a side panel: the button in its top right corner switches between the whole working area and a panel whose width you drag.
 - Create has an **Enhance + Generate** button, and Enhance can look at the input pictures when the model can see.
 - Film blocks are one set per project.
 - The **Story** and **Auto** screens are removed. Their data stays in the project files but is no longer shown.
