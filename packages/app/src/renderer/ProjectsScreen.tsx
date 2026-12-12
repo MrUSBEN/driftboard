@@ -75,7 +75,7 @@ function ProjectsBody({ onClose, onSwitch, onNew, onOpenFolder, notify, first }:
 
   return (
     <>
-      <div className="row"><h2 style={{ flex: 1, margin: 0 }}>{first ? 'Welcome to Driftboard' : 'Projects'}{first && <InfoTip>A project is a folder that holds your pictures, clips, stories and timeline. Everything is saved as you go.</InfoTip>}</h2>
+      <div className="row"><h2 style={{ flex: 1, margin: 0 }}>{first ? 'Welcome to Driftboard' : 'Projects'}{first && <InfoTip>A project is a folder that holds your pictures, clips and timeline. Everything is saved as you go.</InfoTip>}</h2>
         <Seg label="View" value={view.mode} onChange={(m) => setView({ ...view, mode: m })} options={[{ value: 'grid', label: 'Cards', icon: 'grid' }, { value: 'list', label: 'List', icon: 'list' }]} /></div>
       <div className="row" style={{ flexWrap: 'wrap' }}>
         <Button kind="primary" icon="plus" onClick={onNew}>New project…</Button>

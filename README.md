@@ -39,12 +39,12 @@ Plan, generate, edit and export in one desktop app.<br />It all runs on your PC,
 
 ## What it is
 
-Driftboard is a free, open-source app for making short AI films, about one to five minutes long. Your pictures and clips, your story and your timeline are all in one window.
+Driftboard is a free, open-source app for making short AI films, about one to five minutes long. Your pictures and clips, your batch of work and your timeline are all in one window.
 
 It works with two free programs that run on your own computer:
 
 - **[ComfyUI](https://github.com/comfyanonymous/ComfyUI)** makes the pictures and clips.
-- **An AI writing assistant** ([LM Studio](https://lmstudio.ai), [Unsloth](https://unsloth.ai), [Ollama](https://ollama.com) or similar) helps you write prompts and stories.
+- **An AI writing assistant** ([LM Studio](https://lmstudio.ai), [Unsloth](https://unsloth.ai), [Ollama](https://ollama.com) or similar) helps you write prompts.
 
 Driftboard does not include or download any AI models.
 
@@ -56,7 +56,7 @@ Driftboard does not include or download any AI models.
 - Make and edit pictures.
 - Chat with the assistant and attach pictures for it to look at.
 - Write a short idea and press **Enhance** to turn it into a full prompt. You can always go back to your own words.
-- Set the film's look, characters, camera and sound once, and every shot follows them. Type **@** in a prompt to point at one of its pictures.
+- Set the film's look, characters, camera and sound once, and every clip follows them. Type **@** in a prompt to point at one of its pictures.
 
 <p align="center"><img src=".github/readme/generate.png" alt="The Create panel with a model, its inputs and the size" width="80%" /></p>
 <p align="center"><img src=".github/readme/prompt-versions.png" alt="The prompt after Enhance, with Back, Forward and Original" width="40%" /></p>
@@ -77,6 +77,8 @@ The **Batch** tab holds a card for every picture, clip or idea you want to work 
 - Click one card to open its full form. Select several to set the model, length, size and a shared line for all of them.
 - Press **Enhance**, **Generate**, or **Enhance + Generate**. Ask for anything at any time: it all waits its turn in one queue.
 - Upscale many results together, or send them to the timeline in card order.
+
+<p align="center"><img src=".github/readme/batch.png" alt="The Batch: a grid of cards with three selected and their shared settings" width="80%" /></p>
 
 <details>
 <summary>More</summary>
@@ -216,7 +218,7 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
-<summary><b>0.4.0</b> (in testing): the Batch tab</summary>
+<summary><b>0.4.0</b> (12 Dec 2026): the Batch tab</summary>
 
 **Batch replaces Story and Auto**
 - A new **Batch** panel on the side rail: a grid of cards (S/M/L), each one a full Create form of its own (model, inputs, prompt, settings, number of results). Cards are made from dropped files, the **+ Add** menu (a picture or clip from words, many from a list, a copy of the selected ones; canvas, Library, computer), **Send to the Batch** (canvas, Library, timeline cut) or **Use as input** on results. Several saved batches per project.
@@ -237,7 +239,9 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 - Sounds can be added to the timeline (canvas and Batch): they go in at the playhead on a free sound track.
 - **Edit** can be a side panel: the button in its top right corner switches between the whole working area and a panel whose width you drag.
 - Create has an **Enhance + Generate** button, and Enhance can look at the input pictures when the model can see.
-- Film blocks are one set per project.
+- Film blocks are one set per project, filled in and changed in Create (**Add…** / **Edit…** beside the chips), also when still empty.
+- The film preview shows clips again after a picture on the timeline.
+- The preview volume is remembered in the Batch's result player too, and unmute returns to the earlier level.
 - The **Story** and **Auto** screens are removed. Their data stays in the project files but is no longer shown.
 
 </details>

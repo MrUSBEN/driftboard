@@ -116,7 +116,7 @@ function CommandPalette({ host, onClose }: { host: PaletteHost; onClose: () => v
     <div className="dscrim cmdkScrim" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="cmdk" role="dialog" aria-modal="true" aria-label="Command palette" onKeyDown={onKey}>
         <div className="q"><Icon name="search" />
-          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type an action, a shot, a story or a file name" aria-label="Search actions, stories, shots, files and settings" role="combobox" aria-expanded="true" aria-controls="cmdkList" aria-activedescendant={flat[cur] ? `cmdk-${cur}` : undefined} />
+          <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type an action or a file name" aria-label="Search actions, files and settings" role="combobox" aria-expanded="true" aria-controls="cmdkList" aria-activedescendant={flat[cur] ? `cmdk-${cur}` : undefined} />
           <span className="kbd">Esc</span>
         </div>
         <div className="res dmenu" id="cmdkList" role="listbox" ref={list}>

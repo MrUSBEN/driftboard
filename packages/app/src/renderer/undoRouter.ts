@@ -32,7 +32,7 @@ export const undoInfo = (t: UndoTarget | null = target): UndoInfo | null => { co
 /** Undo or redo in the area the pointer was over last (the top bar button). */
 export function undoInLast(redo: boolean, notify: (m: string) => void) {
   const h = target ? reg.get(target.scope) : undefined;
-  if (!h) { notify('Undo works on the area under the mouse pointer: point at the canvas, timeline, story or library first, then press Undo.'); return; }
+  if (!h) { notify('Undo works on the area under the mouse pointer: point at the canvas, timeline, batch or library first, then press Undo.'); return; }
   if (redo) h.redo(); else h.undo();
 }
 /** Re-renders when the area under the pointer changes or an area's history changes. */

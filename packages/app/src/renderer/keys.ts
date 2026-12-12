@@ -1,9 +1,9 @@
 /** Every keyboard shortcut in one table, so Settings can list them and change them. Overrides live in localStorage. */
 export interface KeyAction { id: string; label: string; group: string; def: string }
 export const KEY_ACTIONS: KeyAction[] = [
-  { id: 'app.palette', label: 'Command palette: find any action, story, shot or file', group: 'App', def: 'Ctrl+K' },
-  { id: 'canvas.undo', label: 'Undo (canvas, story, library)', group: 'Canvas', def: 'Ctrl+Z' },
-  { id: 'canvas.redo', label: 'Redo (canvas, story, library)', group: 'Canvas', def: 'Ctrl+Y' },
+  { id: 'app.palette', label: 'Command palette: find any action or file', group: 'App', def: 'Ctrl+K' },
+  { id: 'canvas.undo', label: 'Undo (canvas, batch, library)', group: 'Canvas', def: 'Ctrl+Z' },
+  { id: 'canvas.redo', label: 'Redo (canvas, batch, library)', group: 'Canvas', def: 'Ctrl+Y' },
   { id: 'timeline.split', label: 'Split clip at the playhead', group: 'Timeline', def: 'S' },
   { id: 'timeline.delete', label: 'Delete selected clips', group: 'Timeline', def: 'Delete' },
   { id: 'timeline.rippleDelete', label: 'Delete and close the gap', group: 'Timeline', def: 'Shift+Delete' },
