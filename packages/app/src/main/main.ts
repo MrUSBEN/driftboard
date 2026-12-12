@@ -54,8 +54,9 @@ let profiles: Profile[] = [];
 let comfyUrl = process.env.COMFY_URL ?? 'http://127.0.0.1:8188';
 // User data lives in %APPDATA%/Driftboard. A build from before the rename kept it in %APPDATA%/@meldreel/app: copy it over once (the old folder stays).
 {
-  const dst = path.join(app.getPath('appData'), 'Driftboard'), old = path.join(app.getPath('appData'), '@meldreel', 'app');
-  if (!existsSync(dst) && existsSync(old)) {
+  // Dev/test hook: DRIFTBOARD_USERDATA runs on throwaway settings, so a test never touches the real ones.
+  const dst = process.env.DRIFTBOARD_USERDATA ?? path.join(app.getPath('appData'), 'Driftboard'), old = path.join(app.getPath('appData'), '@meldreel', 'app');
+  if (!process.env.DRIFTBOARD_USERDATA && !existsSync(dst) && existsSync(old)) {
     try { rmSync(dst + '.tmp', { recursive: true, force: true }); cpSync(old, dst + '.tmp', { recursive: true }); renameSync(dst + '.tmp', dst); } catch { /* start fresh if the old folder cannot be copied */ }
   }
   app.setPath('userData', dst);
