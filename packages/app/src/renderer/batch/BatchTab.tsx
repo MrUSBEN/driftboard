@@ -3,7 +3,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { selectClips, getState } from '@driftboard/editor';
 import './batch.css';
-import { C, api, thumbUrl, proxyUrl, assetUrl, videoModelFor, type Asset, type Draft } from '../shared.tsx';
+import { C, api, thumbUrl, proxyUrl, assetUrl, videoModelFor, getVolume, setVolume, type Asset, type Draft } from '../shared.tsx';
 import { assetName } from '../Canvas.tsx';
 import { GenerateTab } from '../Generate.tsx';
 import { AddSource } from '../AddSource.tsx';
@@ -274,6 +274,9 @@ function CardTile({ card, info, on, input, text, model, onClick, onToggle, dragI
   );
 }
 
+/** The player's own slider and mute button set the app's one preview volume. */
+const keepVolume = (e: React.SyntheticEvent<HTMLMediaElement>) => { const v = e.currentTarget.muted ? 0 : e.currentTarget.volume; if (Math.abs(v - getVolume()) > 0.001) setVolume(v); };
+
 /** One card's results: play them here, choose the one that counts, find it on the canvas. */
 function CardResults({ card, results, pick, status, focus }: { card: Card; results: string[]; pick?: string; status: Status; focus: (id: string) => void }) {
   const { assets } = useContext(C);
@@ -283,7 +286,7 @@ function CardResults({ card, results, pick, status, focus }: { card: Card; resul
     <div className="batchResults">
       {status.tone === 'bad' && <span className="err">{status.title ?? status.word}</span>}
       {status.busy && <Progress value={status.pct} label={status.word} />}
-      {a && (a.kind === 'video' ? <video key={a.id} src={proxyUrl(a.id)} poster={thumbUrl(a.id)} controls loop onError={(e) => { const v = e.currentTarget; if (v.src !== assetUrl(a.id)) v.src = assetUrl(a.id); }} /> : a.kind === 'audio' ? <audio key={a.id} src={assetUrl(a.id)} controls /> : <img src={assetUrl(a.id)} alt="" data-peek={a.id} />)}
+      {a && (a.kind === 'video' ? <video key={a.id} src={proxyUrl(a.id)} poster={thumbUrl(a.id)} controls loop onLoadedMetadata={(e) => { e.currentTarget.volume = getVolume(); }} onVolumeChange={keepVolume} onError={(e) => { const v = e.currentTarget; if (v.src !== assetUrl(a.id)) v.src = assetUrl(a.id); }} /> : a.kind === 'audio' ? <audio key={a.id} src={assetUrl(a.id)} controls onLoadedMetadata={(e) => { e.currentTarget.volume = getVolume(); }} onVolumeChange={keepVolume} /> : <img src={assetUrl(a.id)} alt="" data-peek={a.id} />)}
       {results.length > 0 && <div className="row strip">
         {results.map((r) => <button key={r} type="button" className={'res' + (r === pick ? ' on' : '')} data-peek={r} title="Use this one for To timeline, Use as input and Upscale" aria-pressed={r === pick} onClick={() => patchCard(card.id, (c) => ({ ...c, pick: r }))}><img src={thumbUrl(r)} alt="" /></button>)}
         <span className="sp" />
