@@ -119,7 +119,7 @@ export function TimelinePlayer() {
       const cur = visual(time);
       const stage = document.querySelector<HTMLElement>('.tlStage');
       const img = stage?.querySelector<HTMLImageElement>('img');
-      if (cur?.kind === 'image' && cur.clip.assetId) { if (img) { img.style.display = 'block'; if (img.dataset.id !== cur.clip.assetId) { img.dataset.id = cur.clip.assetId; img.src = assetUrl(cur.clip.assetId); } } els.forEach((e) => { if (e.current) e.current.style.visibility = 'hidden'; }); els.forEach((e, i) => { if (e.current && !e.current.paused) e.current.pause(); holds.current[i] = holds.current[i]; }); return; }
+      if (cur?.kind === 'image' && cur.clip.assetId) { if (img) { img.style.display = 'block'; if (img.dataset.id !== cur.clip.assetId) { img.dataset.id = cur.clip.assetId; img.src = assetUrl(cur.clip.assetId); } } els.forEach((e, i) => { if (e.current) { e.current.style.opacity = '0'; e.current.pause(); repaint.current.add(i); } }); return; }
       if (img) img.style.display = 'none';
       if (!cur) { els.forEach((e, i) => { if (e.current) { e.current.style.opacity = '0'; e.current.pause(); repaint.current.add(i); } }); return; }
       let a = holds.current.indexOf(cur.clip.id);
