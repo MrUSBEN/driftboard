@@ -68,6 +68,8 @@ export function App() {
   useEffect(() => { setFormHold('create', draft, 'Open in the Create form'); }, [draft]);
   const [panel, setPanelState] = useState<PanelId | null>(loadPanel);
   /** Batch takes the whole window (canvas, viewer and timeline out of the way) */
+  const [editFull, setEditFullState] = useState(() => { try { return localStorage.getItem('driftboard.editFull') === '1'; } catch { return false; } });
+  const setEditFull = useCallback((on: boolean) => { setEditFullState(on); try { localStorage.setItem('driftboard.editFull', on ? '1' : '0'); } catch { /* ignore */ } }, []);
   const [batchFull, setBatchFullState] = useState(() => { try { return localStorage.getItem('driftboard.batchFull') !== '0'; } catch { return true; } });
   const setBatchFull = useCallback((on: boolean) => { setBatchFullState(on); try { localStorage.setItem('driftboard.batchFull', on ? '1' : '0'); } catch { /* ignore */ } }, []);
   const setPanel = useCallback((p: PanelId | null) => { setPanelState(p); try { localStorage.setItem('driftboard.panel', p ?? 'none'); } catch { /* ignore */ } }, []);
@@ -223,13 +225,13 @@ export function App() {
     <C.Provider value={ctx}>
       <EditorCtx.Provider value={editor}>
       <PickBanner selected={selAssetIds} />
-      <div className={'app' + (panel === 'sketch' ? ' sketchMode' : full ? ' batchFull' : '')}>
+      <div className={'app' + (panel === 'sketch' ? ' sketchMode' + (editFull ? ' editFull' : '') : full ? ' batchFull' : '')}>
         <TopBar project={project} comfy={comfy} refreshComfy={() => void refreshComfy()} openProjects={() => setShowProjects(true)} openSettings={openSettings} notify={notify} />
         {!project ? <ProjectsScreen hasProject={false} comfy={comfy} notify={notify} onClose={() => {}} onNew={() => void choose(newProject)} onOpenFolder={() => void choose(api.projectOpen)} onSwitch={async (dir) => { await choose(async () => { const r = await api.projectSwitch(dir); if (!r.ok) { notify(r.error); return null; } return r.project; }); }} /> : <>
           <div className="body" style={{ ['--panelW' as string]: panelW + 'px', ['--rightW' as string]: layout.rightW + 'px', ['--insetL' as string]: insetL + 'px', ['--insetR' as string]: insetR + 'px' }}>
             <div className="cvLayer" data-undo="project" data-area="canvas"><ReactFlowProvider><Canvas act={act} selected={selected} focus={focus} /></ReactFlowProvider></div>
             <Rail panel={panel} onPanel={clickPanel} openSettings={() => openSettings()} />
-            {panel === 'sketch' && project && <SketchWorkspace projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} onLeave={() => setPanel(null)} />}
+            {panel === 'sketch' && project && <SketchWorkspace projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} onLeave={() => setPanel(null)} full={editFull} setFull={setEditFull} />}
             {panel && panel !== 'sketch' && <>
               <section className={'fpanel' + (full ? ' batchFull' : '')} aria-label={panel} data-area={panel} data-undo="project">
                 {panel === 'activity'

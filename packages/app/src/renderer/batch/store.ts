@@ -1,6 +1,6 @@
 /* The Batch tab's state: the saved batches, the selection, and the run queue. Kept outside React so a queue goes on
-   while the tab is closed. Prompts are written first, one at a time, then everything is handed to ComfyUI, so the LLM
-   and the video model never fight over the graphics card. */
+   while the tab is closed. Prompts are written one at a time; the app's one queue orders them with the ComfyUI jobs, so
+   the LLM and the video model never fight over the graphics card. */
 import { useSyncExternalStore } from 'react';
 import { api, type Asset, type Draft, type Manifest, type StoryView } from '../shared.tsx';
 import { assetName } from '../Canvas.tsx';
@@ -31,7 +31,7 @@ export function setBatchCtx(next: BatchCtx | null) {
   const other = next?.project !== ctx?.project; ctx = next;
   if (!other) return;
   if (timer) { clearTimeout(timer); timer = null; }
-  waiting = []; ready = [];
+  waiting = []; ready = []; asked.clear(); void api.llmHold(null);
   set({ file: emptyFile(), sel: new Set(), note: '', loaded: false });
   const project = next?.project;
   if (project) void api.blobGet('batches').then((j) => { if (ctx?.project === project) set({ file: readFile(j), loaded: true }); });
@@ -78,6 +78,7 @@ let waiting: string[] = [];                       // cards the LLM still has to 
 let ready: string[] = [];                         // to be queued when the writing is done
 let pumping = false;
 let writing: string | null = null;
+const asked = new Map<string, number>();          // card id -> when its writing was asked for (its place in the queue)
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function envFor(profileId: string): Promise<FormEnv> {
@@ -99,69 +100,74 @@ export function blocker(c: Card, profiles: Manifest[]): string | undefined {
   return undefined;
 }
 
+const sending = new Set<string>();             // a second click while a card is on its way does not queue it twice
 async function queueCard(id: string) {
+  if (sending.has(id)) return;
   const c = findCard(id); if (!c || !ctx) return;
   const profile = ctx.profiles.find((p) => p.id === c.draft.profileId);
   const why = blocker(c, ctx.profiles); if (why || !profile) return fail(id, why ?? 'Its model is off');
+  sending.add(id);
   try {
     const env = await envFor(profile.id);
     const r = await queueForm(c.draft, profile, runValues(c.draft, profile, formModel(c.draft, profile, env), env), { takes: c.draft.takes ?? 1, batch: id });
     if (!r.ok) fail(id, r.error); else clearRun(id);
   } catch (e) { fail(id, (e as Error).message); }
+  finally { sending.delete(id); }
 }
 
-async function writeCard(id: string): Promise<'done' | 'later'> {
-  const c = findCard(id); if (!c?.run || !ctx) return 'done';
-  const profile = ctx.profiles.find((p) => p.id === c.draft.profileId); if (!profile) { fail(id, 'Its model is off'); return 'done'; }
+async function writeCard(id: string) {
+  const c = findCard(id); if (!c?.run || !ctx) return;
+  const profile = ctx.profiles.find((p) => p.id === c.draft.profileId); if (!profile) return fail(id, 'Its model is off');
   const then = c.run.then;
-  writing = id; patchCard(id, (x) => ({ ...x, run: { state: 'writing', then } }));
+  writing = id;
+  // "Waiting" until the LLM really starts on it
+  const off = api.onLlmTasks((t) => { if (t.some((x) => x.key === id && x.status === 'running') && findCard(id)?.run?.state === 'waiting') patchCard(id, (x) => ({ ...x, run: { state: 'writing', then } })); });
   try {
     const env = await envFor(profile.id);
     // the prompt on screen being the LLM's own, untouched, means: write again from what the user wrote, not from that
     const base = isEnhanced(c.draft) ? { ...c.draft, values: { ...c.draft.values, prompt: String(c.draft.values.__action ?? c.draft.values.prompt ?? '') } } : c.draft;
     const m = formModel(base, profile, env);
     const hasPicture = m.openImg.some((s) => (base.inputs[s.id] ?? []).length);
-    if (!m.prompt.trim() && !hasPicture) { fail(id, 'Write a line first'); return 'done'; }
-    const r = await api.llmEnhance(enhanceRequest(base, profile, m, env, { see: true, idea: m.prompt.trim() || BRING }));
-    if (!findCard(id)?.run) return 'done';   // cancelled while it was written
-    if (!r.ok) {
-      if (/ComfyUI is generating|already running/.test(r.error)) { patchCard(id, (x) => ({ ...x, run: { state: 'waiting', then } })); return 'later'; }
-      if (r.error === 'Cancelled') clearRun(id); else fail(id, r.error);
-      return 'done';
-    }
+    if (!m.prompt.trim() && !hasPicture) return fail(id, 'Write a line first');
+    const r = await api.llmEnhance({ ...enhanceRequest(base, profile, m, env, { see: true, idea: m.prompt.trim() || BRING }), key: id, at: asked.get(id) });
+    if (!findCard(id)?.run) return;   // cancelled while it was written
+    if (!r.ok) return r.error === 'Cancelled' ? clearRun(id) : fail(id, r.error);
     setDraft(id, (d) => withEnhanced(d, r.prompt, m.tags, m.raw));
     clearRun(id); if (then === 'generate') ready.push(id);
   } catch (e) { fail(id, (e as Error).message); }
-  finally { writing = null; }
-  return 'done';
+  finally { off(); writing = null; }
 }
+
+/** Jobs asked for after the oldest card still to be written let the writing go first. */
+const hold = () => api.llmHold(waiting.length ? Math.min(...waiting.map((id) => asked.get(id) ?? Date.now())) : null);
 
 async function pump() {
   if (pumping) return; pumping = true;
   try {
     while (waiting.length || ready.length) {
       if (waiting.length) {
-        const settings = await api.llmSettings();
-        if (!settings.allowDuringJobs && (await api.jobs()).some((j) => j.status === 'running' || j.status === 'queued')) { set({ note: 'Prompts wait until ComfyUI is free' }); await sleep(2000); continue; }
-        const id = waiting[0]; if (!id) continue;
+        const id = waiting[0]!;
         set({ note: `Writing prompts · ${waiting.length} left` });
-        if ((await writeCard(id)) === 'later') { await sleep(2000); continue; }
-        waiting = waiting.filter((x) => x !== id);
+        await hold();
+        await writeCard(id);
+        waiting = waiting.filter((x) => x !== id); asked.delete(id);
+        await hold();
       } else {
-        const id = ready.shift()!;
         set({ note: 'Queueing' });
-        await queueCard(id);
+        await queueCard(ready.shift()!);
       }
     }
-  } finally { pumping = false; set({ note: '' }); }
+  } finally { pumping = false; set({ note: '' }); void api.llmHold(null); }
 }
 
 export function enhance(ids: string[], then?: 'generate') {
+  const at = Date.now();
   for (const id of ids) {
     if (id === writing || waiting.includes(id)) continue;
     patchCard(id, (c) => ({ ...c, run: { state: 'waiting', then } }));
-    waiting.push(id);
+    waiting.push(id); asked.set(id, at);
   }
+  void hold();
   void pump();
 }
 
@@ -181,14 +187,16 @@ export async function generate(ids: string[]) {
     if (!a || a === 'cancel') return;
     if (a === 'run') go.push(...odd.map((o) => o.id));
   }
-  ready.push(...go.filter((id) => !ready.includes(id)));
-  void pump();
+  // straight into the queue, in card order: prompts still being written do not hold these back
+  for (const id of go) await queueCard(id);
 }
 
 export function cancel(ids: string[]) {
   const drop = new Set(ids);
   waiting = waiting.filter((x) => !drop.has(x)); ready = ready.filter((x) => !drop.has(x));
-  if (writing && drop.has(writing)) void api.llmCancel();
+  if (writing && drop.has(writing)) void api.llmCancel(writing);
+  for (const id of ids) asked.delete(id);
+  void hold();
   for (const id of ids) if (findCard(id)?.run) clearRun(id);
   void api.jobs().then((jobs) => { for (const j of jobs) if ((j.status === 'queued' || j.status === 'running') && [...drop].some((id) => j.params.includes(`"__batch":"${id}"`))) void api.cancel(j.id); });
 }

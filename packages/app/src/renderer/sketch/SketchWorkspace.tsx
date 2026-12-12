@@ -37,7 +37,7 @@ const TOOLS: { group: string; items: Tool[] }[] = [
 ];
 const TOOL_ICON: Record<Tool, IconName> = { select: 'marquee', ellsel: 'ellsel', lasso: 'lasso', selbrush: 'selbrush', smart: 'quicksel', move: 'move', transform: 'resize', brush: 'brush', eraser: 'eraser', picker: 'picker', fill: 'fill', text: 'text', crop: 'crop', line: 'line', rect: 'rect', ellipse: 'ellipse', triangle: 'triangle' };
 
-export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void; onLeave: () => void }) {
+export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave, full, setFull }: { projectDir: string; selectedAssets: string[]; notify: (m: string) => void; onLeave: () => void; full: boolean; setFull: (on: boolean) => void }) {
   const S = useSketches(); const { assets, story } = useContext(C);
   const tab = activeTab();
   const [side, setSideS] = useState<'layers' | 'ai'>(() => { try { return localStorage.getItem('driftboard.edit.side') === 'ai' ? 'ai' : 'layers'; } catch { return 'layers'; } });
@@ -290,6 +290,7 @@ export function SketchWorkspace({ projectDir, selectedAssets, notify, onLeave }:
           <Button size="sm" kind={tab.use ? undefined : 'primary'} icon="views" title="Flatten, add to the project Library and place on the canvas" onClick={() => void sendToCanvas(tab)}>Send to canvas</Button>
         </>}
         <IconButton size="sm" icon="x" label="Leave Edit (everything stays open)" onClick={onLeave} />
+        <IconButton size="sm" icon="fullscreen" on={full} label={full ? 'Back to the normal view' : 'Use the whole window'} onClick={() => setFull(!full)} />
       </header>
       <div className="skMain">
         <nav className="skTools" aria-label="Sketch tools">

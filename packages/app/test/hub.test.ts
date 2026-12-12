@@ -65,11 +65,28 @@ test('without unload-after-batch and idle time the model stays loaded; a single 
   assert.equal(s2.loaded(), true); srv.close(); s2.close();
 });
 
-test('LLM work is refused while ComfyUI generates (unless allowed); a job waits for LLM work and then frees the GPU', async () => {
+test('LLM work waits its turn behind earlier jobs and LLM tasks; a later job waits for it', async () => {
   const { hub, srv } = await mk({ idleMinutes: 0, unloadAfterBatch: false });
-  hub.gpuBusy = () => true;
-  await assert.rejects(hub.use('chat', async () => 1), /ComfyUI is generating/);
-  await hub.set({ allowDuringJobs: true }); await hub.use('chat', async () => 1);       // allowed now
+  hub.pollMs = 10;
+  const nap = () => new Promise((r) => setTimeout(r, 60));
+  let earlier = true; hub.jobsAhead = () => earlier; hub.gpuBusy = () => earlier;
+  const done: string[] = [];
+  const first = hub.use('enhance', async () => done.push('a'), { at: 10 }), second = hub.use('enhance', async () => done.push('b'), { at: 20, key: 'b' });
+  const third = hub.use('enhance', async () => done.push('c'), { at: 30, key: 'c' });
+  const gone = assert.rejects(third, /Cancelled/); hub.cancel('c'); await gone;
+  let jobStarted = false; const job = hub.beforeJob(25).then(() => { jobStarted = true; });
+  await nap(); assert.deepEqual(done, []); assert.equal(hub.tasks[0]!.status, 'queued');
+  earlier = false; hub.gpuBusy = () => true;   // the runner is "busy" only because its next job is at the gate
+  await Promise.all([first, second, job]);
+  assert.deepEqual(done, ['a', 'b']); assert.equal(jobStarted, true); srv.close();
+});
+
+test('LLM work waits while ComfyUI generates (unless allowed); a job waits for LLM work and then frees the GPU', async () => {
+  const { hub, srv } = await mk({ idleMinutes: 0, unloadAfterBatch: false });
+  hub.pollMs = 10; hub.gpuBusy = () => true;
+  let ran = false; const waiting = hub.use('chat', async () => { ran = true; });
+  await new Promise((r) => setTimeout(r, 60)); assert.equal(ran, false);
+  await hub.set({ allowDuringJobs: true }); await waiting;                             // allowed now
   hub.gpuBusy = () => false; await hub.set({ allowDuringJobs: false });
   let release!: () => void; const gate = new Promise<void>((r) => (release = r));
   const work = hub.use('director', () => gate);

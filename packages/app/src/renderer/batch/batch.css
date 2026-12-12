@@ -66,6 +66,10 @@
 /* a wide batch panel gives way before the viewer is pushed off the window */
 .body > .fpanel[aria-label=batch] { flex:0 1 var(--panelW); min-width:360px; }
 /* the whole window: the panel takes the room of the canvas, the viewer and the timeline */
+/* the full-window toggle stays in the top right corner, however the header wraps */
+.batchHead { position:relative; padding-right:52px; }
+.batchHead .batchFullBtn { position:absolute; top:10px; right:10px; }
+.upPrompt { display:flex; flex-direction:column; gap:4px; }
 .body > .fpanel.batchFull { flex:1; width:auto; min-width:0; }
 .body > .fpanel.batchFull ~ * { display:none; }
 .app.batchFull > .timelineWrap, .app.batchFull > .gut.y { display:none; }

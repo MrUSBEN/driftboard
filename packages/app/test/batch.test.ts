@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addLine, shared, moveBefore, readFile, emptyFile, type Card } from '../src/renderer/batch/model.ts';
+import { addLine, shared, moveTo, readFile, emptyFile, type Card } from '../src/renderer/batch/model.ts';
 import { jobsByCard, pickOf, statusOf } from '../src/renderer/batch/results.ts';
 
 const card = (id: string, extra: Partial<Card> = {}): Card => ({ id, draft: { profileId: 'p', values: {}, inputs: {}, title: id }, ...extra });
@@ -20,9 +20,11 @@ test('several cards show a value only when they agree', () => {
 test('cards are dragged into order', () => {
   const ids = (l: Card[]) => l.map((c) => c.id).join('');
   const l = ['a', 'b', 'c', 'd'].map((x) => card(x));
-  assert.equal(ids(moveBefore(l, new Set(['c', 'd']), 'a')), 'cdab');
-  assert.equal(ids(moveBefore(l, new Set(['a']), null)), 'bcda');
-  assert.equal(ids(moveBefore(l, new Set(['a']), 'a')), 'abcd');
+  assert.equal(ids(moveTo(l, new Set(['c', 'd']), 'a')), 'cdab');
+  assert.equal(ids(moveTo(l, new Set(['a']), null)), 'bcda');
+  assert.equal(ids(moveTo(l, new Set(['a']), 'a')), 'abcd');
+  assert.equal(ids(moveTo(l, new Set(['a']), 'b')), 'bacd');   // one step right
+  assert.equal(ids(moveTo(l, new Set(['d']), 'c')), 'abdc');   // one step left
 });
 
 test('a saved batch comes back without waits, and a damaged one is replaced', () => {

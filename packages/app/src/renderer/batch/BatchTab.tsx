@@ -3,7 +3,7 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { applyPicks } from '@driftboard/editor';
 import './batch.css';
-import { C, api, thumbUrl, proxyUrl, assetUrl, type Asset, type Draft } from '../shared.tsx';
+import { C, api, thumbUrl, proxyUrl, assetUrl, videoModelFor, type Asset, type Draft } from '../shared.tsx';
 import { assetName } from '../Canvas.tsx';
 import { GenerateTab } from '../Generate.tsx';
 import { AddSource } from '../AddSource.tsx';
@@ -13,8 +13,8 @@ import { plainMentions } from '../MentionBox.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { Button, IconButton, Menu, Seg, Empty, Dialog, Progress, InfoTip, type MenuItem } from '../ui/ui.tsx';
 import { isEnhanced } from '../formModel.ts';
-import { cardInput, cardKind, moveBefore, type Card } from './model.ts';
-import { assetCard, textCard } from './make.ts';
+import { cardInput, cardKind, moveTo, newId, type Card } from './model.ts';
+import { assetCard, textCard, pictureModel } from './make.ts';
 import { jobsByCard, resultsOf, pickOf, statusOf, type Status } from './results.ts';
 import { useBatch, current, select, addCards, removeCards, reorder, newBatch, openBatch, renameBatch, deleteBatch, setDraft, patchCard, enhance, generate, cancel, blocker } from './store.ts';
 import { BulkPanel } from './BulkPanel.tsx';
@@ -95,6 +95,29 @@ export function BatchTab({ selectedAssets, notify, focus, full, setFull }: { sel
     const all = new Map((await api.assets()).map((a: Asset) => [a.id, a]));
     addAssets(got.map((id, i) => ({ id, kind: all.get(id)?.kind ?? 'image', name: all.get(id)?.original_name?.replace(/\.\w+$/, '') ?? `Card ${cards.length + i + 1}` })));
   };
+  /** Dropped between cards: the closest one is meant; past the last card means the end. */
+  const nearest = (e: React.DragEvent) => {
+    const tiles = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-card]')].map((el) => ({ id: el.dataset.card!, r: el.getBoundingClientRect() }));
+    const last = tiles[tiles.length - 1];
+    if (!last || e.clientY > last.r.bottom || (e.clientY >= last.r.top && e.clientX > last.r.right)) return null;
+    const far = (r: DOMRect) => Math.hypot(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2));
+    return tiles.reduce((a, b) => (far(b.r) < far(a.r) ? b : a)).id;
+  };
+  /* one card from nothing, ready to write in */
+  const addEmpty = (kind: 'image' | 'video') => {
+    const p = kind === 'video' ? videoModelFor(profiles, { image: 0, video: 0, audio: 0 }) : pictureModel(profiles);
+    if (!p) return notify(`No ${kind === 'video' ? 'video' : 'picture'} model: turn one on in Settings › ComfyUI.`);
+    addCards([{ id: newId(), draft: { profileId: p.id, values: { prompt: '' }, inputs: {}, title: `Card ${cards.length + 1}` } }]);
+  };
+  const copyChosen = () => addCards(chosen.map((c) => ({ id: newId(), draft: { ...structuredClone(c.draft), title: `${c.draft.title} copy` } })));
+  const addMenu: MenuItem[] = [
+    { header: 'New card' },
+    { label: 'Picture from words', icon: 'image', onClick: () => addEmpty('image') },
+    { label: 'Clip from words', icon: 'film', onClick: () => addEmpty('video') },
+    { label: 'Many from a list…', icon: 'note', sub: 'One card per line', onClick: () => setLines('') },
+    ...(chosen.length ? [{ label: `Copy of ${chosen.length} selected`, icon: 'copy' as const, onClick: copyChosen }] : []),
+    { sep: true },
+  ];
   const addText = () => {
     const list = (lines ?? '').split('\n').map((t) => t.trim()).filter(Boolean);
     addCards(list.map((t, i) => textCard(t, profiles, cards.length + i + 1))); setLines(null);
@@ -134,24 +157,23 @@ export function BatchTab({ selectedAssets, notify, focus, full, setFull }: { sel
           { label: 'Rename…', icon: 'pencil', onClick: () => void askText('Rename batch', 'Name', { value: batch.name, ok: 'Rename' }).then((n) => { if (n) renameBatch(n); }) },
           { label: 'Delete batch…', icon: 'trash', danger: true, sub: 'Its cards; the files stay', onClick: () => void confirmUser(`Delete “${batch.name}”?`, `Its ${cards.length} card${cards.length === 1 ? '' : 's'} go. Pictures, clips and results stay in the Library.`, 'Delete batch', true).then((ok) => { if (ok) deleteBatch(); }) },
         ] })} />
-        <AddSource kinds={['image', 'video', 'audio']} selected={selectedAssets} className="btn sm" what="Add cards to the batch." title="Add cards: from the canvas, the Library or your computer" onPick={addIds}><Icon name="plus" size="s" />Add</AddSource>
-        <Button size="sm" kind="quiet" icon="note" title="Cards from words: one line each" onClick={() => setLines('')}>Text</Button>
+        <AddSource extra={addMenu} kinds={['image', 'video', 'audio']} selected={selectedAssets} className="btn sm" what="Add cards to the batch." title="Add cards" onPick={addIds}><Icon name="plus" size="s" />Add</AddSource>
         <Button size="sm" kind="quiet" title="Select by kind or state" onClick={(e) => setMenu({ ...at(e), items: selectMenu() })}>Select ▾</Button>
         <Seg label="Show" size="sm" value={only ? 'sel' : 'all'} onChange={(v) => setOnly(v === 'sel')} options={[{ value: 'all', label: 'All', count: cards.length }, { value: 'sel', label: 'Selected', count: chosen.length }]} />
         <span className="sp" />
         <Seg label="Card size" size="sm" value={size} onChange={(v) => { setSizeS(v); keep('driftboard.batchSize', v); }} options={[{ value: 'S', label: 'S' }, { value: 'M', label: 'M' }, { value: 'L', label: 'L' }]} />
         <input className="inp batchSearch" placeholder="Search" aria-label="Search names and prompts" value={q} onChange={(e) => setQ(e.target.value)} />
         <InfoTip>Click a card to open its form. Ctrl+click or the round mark adds to the selection, Shift+click takes a run, Ctrl+A all. Drag cards to set their order (used by To timeline). Drop files or Library items here to add them.</InfoTip>
-        <IconButton size="sm" icon={full ? 'fit' : 'layout'} on={full} label={full ? 'Back to the side panel' : 'Use the whole window'} onClick={() => setFull(!full)} />
+        <IconButton size="sm" className="batchFullBtn" icon="fullscreen" on={full} label={full ? 'Back to the side panel' : 'Use the whole window'} onClick={() => setFull(!full)} />
       </div>
 
       <div className="batchMain">
         <div className={'batchGrid s' + size} role="listbox" aria-multiselectable="true" aria-label="Cards" tabIndex={-1}
           onClick={(e) => { if (e.target === e.currentTarget) select([]); }}
           onDragOver={(e) => { const t = e.dataTransfer.types; if (t.includes('Files') || t.includes('application/x-driftboard-asset') || t.includes('application/x-driftboard-card')) e.preventDefault(); }}
-          onDrop={(e) => { const moving = e.dataTransfer.getData('application/x-driftboard-card'); if (moving) { e.preventDefault(); reorder(moveBefore(cards, new Set(moving.split(',')), null)); } else void drop(e); }}>
+          onDrop={(e) => { const moving = e.dataTransfer.getData('application/x-driftboard-card'); if (moving) { e.preventDefault(); reorder(moveTo(cards, new Set(moving.split(',')), nearest(e))); } else void drop(e); }}>
           {shown.map((c) => <CardTile key={c.id} card={c} info={info(c)} on={sel.has(c.id)} input={cardInput(c)} text={text(c)} model={profiles.find((p) => p.id === c.draft.profileId)?.title ?? 'Model is off'}
-            onClick={click} onToggle={toggle} dragIds={() => (sel.has(c.id) ? ids : [c.id])} onDropCards={(moving) => reorder(moveBefore(cards, new Set(moving), c.id))} />)}
+            onClick={click} onToggle={toggle} dragIds={() => (sel.has(c.id) ? ids : [c.id])} onDropCards={(moving) => reorder(moveTo(cards, new Set(moving), c.id))} />)}
           {!shown.length && loaded && <div className="batchEmpty">{cards.length ? <Empty icon="search" title="Nothing matches" /> : <Empty icon="import" title="No cards yet">Drop pictures or clips here, or use Add.</Empty>}</div>}
         </div>
 

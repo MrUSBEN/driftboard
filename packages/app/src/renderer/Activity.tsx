@@ -54,7 +54,7 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
   const inFilter = (status: string, f: Filter) => f === 'all' || (f === 'active' ? !FINISHED.includes(status) : f === 'done' ? status === 'done' : status === 'failed' || status === 'cancelled');
   const finished = jobs.filter((j) => FINISHED.includes(j.status) && !hidden.has(j.id));
   const exFinished = exports.filter((x) => x.status !== 'running' && !hidden.has(x.id));
-  const llmFinished = llmTasks.filter((t) => t.status !== 'running' && !hidden.has(t.id));
+  const llmFinished = llmTasks.filter((t) => FINISHED.includes(t.status) && !hidden.has(t.id));
   const clear = async (which: 'finished' | 'failed') => {
     const ids = [...finished, ...llmFinished, ...exFinished].filter((j) => which === 'finished' || j.status === 'failed' || j.status === 'cancelled').map((j) => j.id);
     if (!ids.length) return;
@@ -62,7 +62,7 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
     saveHidden(new Set([...hidden, ...ids]));
   };
   const shown = useMemo(() => jobs.filter((j) => j.kind !== 'sketch' && (showHidden || !hidden.has(j.id)) && inFilter(j.status, filter)), [jobs, hidden, showHidden, filter]);
-  const llmShown = llmTasks.filter((t) => (showHidden || !hidden.has(t.id)) && inFilter(t.status === 'running' ? 'running' : t.status, filter));
+  const llmShown = llmTasks.filter((t) => (showHidden || !hidden.has(t.id)) && inFilter(t.status, filter));
   const exShown = exports.filter((x) => (showHidden || !hidden.has(x.id)) && inFilter(x.status, filter));
   const count = (f: Filter) => exports.filter((x) => !hidden.has(x.id) && inFilter(x.status, f)).length + jobs.filter((j) => !hidden.has(j.id) && inFilter(j.status, f)).length + llmTasks.filter((t) => !hidden.has(t.id) && inFilter(t.status, f)).length;
   const more: MenuItem[] = [
@@ -89,7 +89,7 @@ function JobsView({ openDraft, focus }: { openDraft: (d: Draft) => void; focus: 
       {llmShown.slice().reverse().map((t) => (
         <div className={'card dcard queueCard vcard' + (hidden.has(t.id) ? ' cleared' : '')} key={t.id} style={{ margin: 0 }}>
           <div className="row"><StatusPill status={t.status} /><b className="small" style={{ flex: 1, minWidth: 0 }}>{t.label}</b><span className="mono xs faint">{t.model || 'model'}{t.ended ? ` · ${Math.round((t.ended - t.started) / 1000)} s` : ''}</span>
-            {t.status === 'running' ? <Button size="sm" onClick={() => void api.llmCancel()}>Cancel</Button> : <IconButton size="sm" icon={hidden.has(t.id) ? 'eye' : 'x'} label={hidden.has(t.id) ? 'Show again in this list' : 'Hide from this list'} onClick={() => toggleHidden(t.id)} />}
+            {t.status === 'running' || t.status === 'queued' ? <Button size="sm" onClick={() => void api.llmCancel(t.id)}>Cancel</Button> : <IconButton size="sm" icon={hidden.has(t.id) ? 'eye' : 'x'} label={hidden.has(t.id) ? 'Show again in this list' : 'Hide from this list'} onClick={() => toggleHidden(t.id)} />}
           </div>
           {t.status === 'running' && <Progress label={t.label} style={{ marginTop: 8 }} />}
           {t.error && <div className="notice bad" style={{ marginTop: 8 }}><Icon name="warn" /><div className="nb xs">{t.error}</div></div>}

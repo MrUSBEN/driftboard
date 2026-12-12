@@ -113,9 +113,10 @@ let exportOnGpu = false;
 
 function makeRunner() {
   runner?.removeAllListeners();
-  const r = new JobRunner(project!, client, profiles, { beforeJob: () => hub.beforeJob(), defaults: (id) => prefs.defaults(id) });
+  const r = new JobRunner(project!, client, profiles, { beforeJob: (job) => hub.beforeJob(Date.parse(job.created_at)), defaults: (id) => prefs.defaults(id) });
   runner = r;
   hub.gpuBusy = () => r.busy || exportOnGpu;
+  hub.jobsAhead = (at) => !!project && (['queued', 'running'] as const).some((s) => project!.jobs.list(s).some((j) => Date.parse(j.created_at) <= at));
   hub.freeComfy = () => client.free().then(() => true, () => false);
   const seen = new Map<string, string>(), started = new Map<string, number>();
   r.on('job', (j) => {

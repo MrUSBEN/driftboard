@@ -35,7 +35,7 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
   private current: { jobId: string; promptId: string; cancelled: boolean } | null = null;
   private running = false;
 
-  constructor(private project: Project, private client: ComfyClient, profiles: Profile[], private opts: { preflightTtlMs?: number; pollMs?: number; /** called before each job (e.g. to unload the LLM and free the GPU); errors are ignored */ /** the user's saved defaults for a profile (Settings → ComfyUI); the request's own values win, and the merged set is what the job records */ defaults?: (profileId: string) => SlotValues; beforeJob?: () => Promise<unknown> } = {}) {
+  constructor(private project: Project, private client: ComfyClient, profiles: Profile[], private opts: { preflightTtlMs?: number; pollMs?: number; /** called before each job (e.g. to unload the LLM and free the GPU); errors are ignored */ /** the user's saved defaults for a profile (Settings → ComfyUI); the request's own values win, and the merged set is what the job records */ defaults?: (profileId: string) => SlotValues; beforeJob?: (job: Job) => Promise<unknown> } = {}) {
     super();
     for (const p of profiles) this.profiles.set(p.manifest.id, p);
   }
@@ -95,7 +95,7 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
     try {
       for (let job = this.project.jobs.claimNext(); job; job = this.project.jobs.claimNext()) {
         this.emit('job', job);
-        try { await this.opts.beforeJob?.(); } catch { /* freeing memory is best effort */ }
+        try { await this.opts.beforeJob?.(job); } catch { /* freeing memory is best effort */ }
         await this.runOne(job);
       }
     } finally { this.running = false; this.emit('idle'); }

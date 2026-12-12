@@ -70,10 +70,11 @@ export interface AppApi {
   guideSave(id: string, body: string): Promise<void>;
   guideReset(id: string): Promise<void>;
   /** Turn an idea into a prompt with the profile's guide. */
-  llmEnhance(req: { profileId: string; idea: string; seconds?: number; inputs?: EnhanceInput[]; /** input pictures the LLM looks at (vision models) */ see?: string[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; blocks?: PromptBlock[]; previousPrompt?: string }): Promise<{ ok: true; prompt: string; warnings: string[] } | { ok: false; error: string }>;
+  llmEnhance(req: { profileId: string; idea: string; seconds?: number; inputs?: EnhanceInput[]; /** input pictures the LLM looks at (vision models) */ see?: string[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; blocks?: PromptBlock[]; previousPrompt?: string; key?: string; at?: number }): Promise<{ ok: true; prompt: string; warnings: string[] } | { ok: false; error: string }>;
   /** Write prompts for story shots as one LLM batch (the model is freed afterwards if the setting says so). */
   llmWritePrompts(shotIds: string[], profileId: string, force?: boolean): Promise<{ ok: true; written: number; failed: string[]; cancelled: boolean } | { ok: false; error: string }>;
-  llmCancel(): Promise<void>;
+  llmCancel(name?: string): Promise<void>;
+  llmHold(at: number | null): Promise<void>;
   llmReadLook(assetId: string, kind: 'character' | 'place' | 'prop'): Promise<{ ok: true; look: string } | { ok: false; error: string }>;
   llmTasks(): Promise<LlmTask[]>;
   onLlmTasks(cb: (t: LlmTask[]) => void): () => void;

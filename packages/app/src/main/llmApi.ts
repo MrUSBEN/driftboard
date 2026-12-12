@@ -66,7 +66,7 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   const guideOf = (pr: Profile) => hub.guide(pr.manifest.guide ?? '');
 
   /* ------------------------------------------------------------ Enhance */
-  h('llmEnhance', async (req: { profileId: string; idea: string; seconds?: number; inputs?: RefInfo[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; /** film blocks this shot uses, resolved */ blocks?: PromptBlock[]; /** prompt of the clip this one continues */ previousPrompt?: string; see?: string[] }) => {
+  h('llmEnhance', async (req: { profileId: string; idea: string; seconds?: number; inputs?: RefInfo[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; /** film blocks this shot uses, resolved */ blocks?: PromptBlock[]; /** prompt of the clip this one continues */ previousPrompt?: string; see?: string[]; /** to cancel just this one */ key?: string; /** when it was asked for, if that was before now */ at?: number }) => {
     try {
       const pr = profiles().find((x) => x.manifest.id === req.profileId);
       if (!pr) throw new Error('Unknown profile');
@@ -79,14 +79,15 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
         blocks: req.blocks, previousPrompt: req.previousPrompt, images: look,
       });
       // a model that cannot look at pictures writes from the words alone
-      const r = await hub.use('enhance', () => (images.length ? ask(images).catch((e) => { if (/cancel/i.test((e as Error).message)) throw e; return ask([]); }) : ask([])), { label: 'Enhance prompt' });
+      const r = await hub.use('enhance', () => (images.length ? ask(images).catch((e) => { if (/cancel/i.test((e as Error).message)) throw e; return ask([]); }) : ask([])), { label: 'Enhance prompt', key: req.key, at: req.at });
       return { ok: true, ...r };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   });
 
   /* ------------------------------------------------------------ write prompts for story shots, as one LLM batch */
   let abort: AbortController | null = null;
-  h('llmCancel', () => { abort?.abort(); hub.cancelAll(); });
+  h('llmCancel', (name?: string) => { if (name) return hub.cancel(name); abort?.abort(); hub.cancelAll(); });
+  h('llmHold', (at: number | null) => hub.hold(at));
   h('llmTasks', () => hub.tasks);
   h('llmWritePrompts', async (shotIds: string[], profileId: string, force = false) => {
     try {

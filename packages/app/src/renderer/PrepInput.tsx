@@ -1,5 +1,5 @@
 import { useContext, useEffect, useRef, useState } from 'react';
-import { C, api, autoAssign, imageSlots, thumbUrl, valuesOfDraft, type Draft } from './shared.tsx';
+import { C, api, autoAssign, imageSlots, thumbUrl, valuesOfDraft, type Draft, type Manifest } from './shared.tsx';
 import { MPS, resolveSize, sizeInfo, withSize } from './size.tsx';
 import { PREP_MPS } from './sizeCalc.ts';
 import { openEdit } from './sketch/docs.ts';
@@ -18,7 +18,23 @@ export const sizeText = (a?: { width: number | null; height: number | null }) =>
 
 /** What the image model is asked to do by default when a picture is enhanced; the form lets you change it, and your change is remembered. */
 export const ENHANCE_PROMPT = 'Make the image high resolution: restore sharp fine detail, clean lines and crisp textures. Keep the composition, the people, their clothes, the colours and the light exactly the same.';
-const loadPrompt = () => { try { return localStorage.getItem('driftboard.enhancePrompt') || ENHANCE_PROMPT; } catch { return ENHANCE_PROMPT; } };
+export const loadPrompt = () => { try { return localStorage.getItem('driftboard.enhancePrompt') || ENHANCE_PROMPT; } catch { return ENHANCE_PROMPT; } };
+
+/** The installed image-edit model: an image workflow that takes a picture and a prompt. */
+export const editModel = (profiles: Manifest[]) => profiles.find((p) => p.kind === 'image' && imageSlots(p).length > 0 && p.slots.some((s) => s.role === 'prompt'));
+
+/** What to send the edit model to redo one picture at a size. */
+export function editValues(editor: Manifest, assetId: string, prompt: string, size: { w: number; h: number } | null) {
+  const text = resolveMentions(prompt, () => '<Picture 1>', () => undefined);
+  const d: Draft = { profileId: editor.id, values: { prompt: text }, inputs: autoAssign(editor, [assetId]), title: 'Enhance picture' };
+  let values = valuesOfDraft(editor, d); delete values.__match; delete values.__size; delete values.__action;
+  // one picture in: let the model see all of it
+  const det = editor.slots.find((s) => s.type === 'enum' && s.numbers && Object.values(s.numbers).includes('long_side'));
+  if (det && det.type === 'enum') values[det.id] = Object.keys(det.numbers!).find((k) => det.numbers![k] === 'long_side');
+  if (sizeInfo(editor).ok && size) values = withSize(values, size);
+  values.seed = Math.floor(Math.random() * 2 ** 31);
+  return values;
+}
 
 /**
  * The "prepare this input" button every picture input has (Create, Story shots, Assistant attachments, Storyboard...):
@@ -85,7 +101,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
   }
   const mp = a.width && a.height ? (a.width * a.height) / 1e6 : 0;
   const small = !!targetMp && mp > 0 && mp < targetMp * 0.9;
-  const editor = profiles.find((p) => p.kind === 'image' && imageSlots(p).length > 0 && p.slots.some((s) => s.role === 'prompt'));
+  const editor = editModel(profiles);
   const step = editor ? sizeInfo(editor).step : 8;
   const ratio = a.width && a.height ? a.width / a.height : 1;
   /** A new picture at about `toMp` megapixels (ratio kept) or at an exact size: plain resize (Lanczos). */
@@ -103,14 +119,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
   const enhance = async () => {
     if (!editor) return;
     setErr(''); try { localStorage.setItem('driftboard.enhancePrompt', prompt); } catch { /* ignore */ }
-    const text = resolveMentions(prompt, () => '<Picture 1>', () => undefined);
-    const d: Draft = { profileId: editor.id, values: { prompt: text }, inputs: autoAssign(editor, [id]), title: 'Enhance picture' };
-    let values = valuesOfDraft(editor, d); delete values.__match; delete values.__size; delete values.__action;
-    // one picture in: let the model see all of it
-    const det = editor.slots.find((s) => s.type === 'enum' && s.numbers && Object.values(s.numbers).includes('long_side'));
-    if (det && det.type === 'enum') values[det.id] = Object.keys(det.numbers!).find((k) => det.numbers![k] === 'long_side');
-    if (sizeInfo(editor).ok && outSize) values = withSize(values, outSize);
-    values.seed = Math.floor(Math.random() * 2 ** 31);
+    const values = editValues(editor, id, prompt, outSize);
     setBusy('Enhancing with the edit model…');
     const r = await api.generate(editor.id, values, undefined, undefined, { ignoreWarnings: true });
     if (!r.ok) { setBusy(''); return setErr(r.error); }

@@ -47,11 +47,16 @@ export function shared<T>(values: T[]): { value: T | undefined; mixed: boolean }
   return values.every((v) => JSON.stringify(v) === first) ? { value: values[0], mixed: false } : { value: undefined, mixed: true };
 }
 
-/** Cards moved before another one (null = to the end). */
-export function moveBefore(cards: Card[], ids: Set<string>, beforeId: string | null): Card[] {
-  if (beforeId && ids.has(beforeId)) return cards;
+/** Cards dragged onto another one take its place: after it when they come from before it, else before it (null = to the end). */
+export function moveTo(cards: Card[], ids: Set<string>, targetId: string | null): Card[] {
+  if (targetId && ids.has(targetId)) return cards;
   const moving = cards.filter((c) => ids.has(c.id)), rest = cards.filter((c) => !ids.has(c.id));
-  const at = beforeId ? rest.findIndex((c) => c.id === beforeId) : rest.length;
-  rest.splice(at < 0 ? rest.length : at, 0, ...moving);
+  if (!moving.length) return cards;
+  let at = rest.length;
+  if (targetId) {
+    const i = rest.findIndex((c) => c.id === targetId);
+    if (i >= 0) at = cards.indexOf(moving[0]!) < cards.findIndex((c) => c.id === targetId) ? i + 1 : i;
+  }
+  rest.splice(at, 0, ...moving);
   return rest;
 }

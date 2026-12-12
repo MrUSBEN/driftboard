@@ -21,11 +21,11 @@ export interface LlmSettings {
   unloadAfterBatch: boolean;
   /** free the GPU after this many idle minutes (0 = never) */
   idleMinutes: number;
-  /** let LLM calls run while ComfyUI is generating (needs memory for both) */
+  /** let LLM calls run while ComfyUI is generating (needs memory for both); off = they wait their turn */
   allowDuringJobs: boolean;
 }
 /** One LLM call or batch, kept for the Queue tab (memory only, newest last). */
-export interface LlmTaskRec { id: string; kind: Task; label: string; status: 'running' | 'done' | 'failed' | 'cancelled'; started: number; ended?: number; error?: string; model: string }
+export interface LlmTaskRec { id: string; kind: Task; label: string; /** queued = waiting for its turn on the graphics card */ status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; /** the caller's own name for it, to cancel just this one */ key?: string; started: number; ended?: number; error?: string; model: string }
 /** Turns the API key into something safe to write to disk, and back (the app uses Windows' own protection). */
 export interface Secrets { encrypt: (text: string) => string | null; decrypt: (stored: string) => string | null }
 const originOf = (url: string) => { try { return new URL(url).origin; } catch { return ''; } };
@@ -49,6 +49,10 @@ export class LlmHub {
   guides = new Map<string, Guide>();
   /** returns true while ComfyUI is generating (set by the app) */
   gpuBusy: () => boolean = () => false;
+  /** true while a job asked for at or before `at` is still waiting or running (set by the app) */
+  jobsAhead: (at: number) => boolean = () => false;
+  /** how often a waiting task looks again */
+  pollMs = 300;
   /** written to the app log (set by the app) */
   onLog: (level: 'info' | 'warn' | 'error', msg: string) => void = () => {};
   /** frees ComfyUI memory (set by the app) */
@@ -59,8 +63,17 @@ export class LlmHub {
   private seq = 0;
   /** One abort per running task, so Cancel stops any LLM work (Enhance, chat, director steps, batches). */
   private aborts = new Map<string, AbortController>();
-  /** Stop every running LLM task. */
+  /** Stop every LLM task, running or waiting. */
   cancelAll() { for (const a of this.aborts.values()) a.abort(); }
+  /** Stop one task, named by its id or the caller's key. */
+  cancel(name: string) { for (const t of this.tasks) if (t.id === name || t.key === name) this.aborts.get(t.id)?.abort(); }
+  /** Tasks waiting or running, in the order they were asked for: one LLM call at a time. */
+  private line: { id: string; at: number; started: boolean }[] = [];
+  /** A run of tasks asked for at this time is still coming: jobs asked for later let it go first. */
+  private held: number | null = null;
+  hold(at: number | null) { this.held = at; }
+  /** jobs waiting in beforeJob: they are not using the graphics card */
+  private gated = 0;
   private busy = 0;
   private idle: NodeJS.Timeout | null = null;
 
@@ -122,14 +135,23 @@ export class LlmHub {
   async resetGuide(id: string) { await fs.rm(path.join(this.f.user, `${id}.md`), { force: true }); await this.reloadGuides(); }
 
   /* ----------------------------------------------------------- GPU handling */
-  /** Run LLM work: wait for/refuse during ComfyUI jobs, load the model with the wanted context, then free it when appropriate. */
-  async use<T>(task: Task, fn: () => Promise<T>, o: { batch?: boolean; label?: string } = {}): Promise<T> {
-    if (!this.s.allowDuringJobs && this.gpuBusy()) throw new Error('ComfyUI is generating. LLM work waits for the queue so the two do not fight for GPU memory (change this in Settings).');
-    if (o.label && this.tasks.some((t) => t.status === 'running' && t.label === o.label)) throw new Error(`“${o.label}” is already running.`);
-    const rec: LlmTaskRec = { id: `llm-${++this.seq}`, kind: task, label: o.label ?? task, status: 'running', started: Date.now(), model: this.s.model };
+  /** Run LLM work in turn: after the LLM work and the ComfyUI jobs asked for before it, then load the model with the wanted context and free it when appropriate. */
+  async use<T>(task: Task, fn: () => Promise<T>, o: { batch?: boolean; label?: string; key?: string; at?: number } = {}): Promise<T> {
+    const at = o.at ?? Date.now();
+    const rec: LlmTaskRec = { id: `llm-${++this.seq}`, kind: task, label: o.label ?? task, key: o.key, status: 'queued', started: Date.now(), model: this.s.model };
     this.tasks.push(rec); if (this.tasks.length > 200) this.tasks.splice(0, this.tasks.length - 200); this.onTasks(this.tasks);
-    this.busy++;
     const ac = new AbortController(); this.aborts.set(rec.id, ac);
+    const turn = { id: rec.id, at, started: false };
+    const i = this.line.findIndex((x) => !x.started && x.at > at); this.line.splice(i < 0 ? this.line.length : i, 0, turn);
+    const leave = () => { this.line.splice(this.line.indexOf(turn), 1); this.aborts.delete(rec.id); };
+    const waits = () => this.line[0] !== turn || (!this.s.allowDuringJobs && ((this.gpuBusy() && !this.gated) || this.jobsAhead(at)));
+    while (!ac.signal.aborted && waits()) await sleep(this.pollMs);
+    if (ac.signal.aborted) {
+      leave(); rec.status = 'cancelled'; rec.ended = Date.now(); this.onTasks(this.tasks);
+      throw new Error('Cancelled');
+    }
+    turn.started = true; rec.status = 'running'; rec.started = Date.now(); this.onTasks(this.tasks);
+    this.busy++;
     const prevSignal = this.client.signal; this.client.signal = prevSignal ? AbortSignal.any([prevSignal, ac.signal]) : ac.signal;
     if (this.idle) { clearTimeout(this.idle); this.idle = null; }
     const t0 = Date.now();
@@ -155,9 +177,11 @@ export class LlmHub {
       else this.onLog('error', `${task}: failed after ${Math.round((Date.now() - t0) / 1000)}s: ${(e as Error).message}`);
       throw e;
     } finally {
-      this.aborts.delete(rec.id); this.client.signal = prevSignal;
+      this.client.signal = prevSignal;
       this.busy--;
-      if (this.busy === 0) await this.finished(!!o.batch);
+      // the next task keeps the model loaded
+      if (this.busy === 0 && this.line.length === 1) await this.finished(!!o.batch);
+      leave();
     }
   }
   private async llmLoaded() { return (await this.client.models().catch(() => [])).some((m) => m.loaded && !m.embedding); }
@@ -167,9 +191,11 @@ export class LlmHub {
       this.idle = setTimeout(() => { this.idle = null; if (this.busy === 0) void this.client.unloadAll().catch(() => 0); }, this.s.idleMinutes * 60_000);
     }
   }
-  /** Called before each ComfyUI job: wait for running LLM work, then free the GPU. */
-  async beforeJob() {
-    while (this.busy > 0) await sleep(400);
+  /** Called before each ComfyUI job: wait for running LLM work and what was asked for before this job, then free the GPU. */
+  async beforeJob(at: number = Date.now()) {
+    const earlier = () => !this.s.allowDuringJobs && (this.line.some((x) => x.at < at) || (this.held !== null && this.held < at));
+    this.gated++;
+    try { while (this.busy > 0 || earlier()) await sleep(this.pollMs); } finally { this.gated--; }
     if (this.idle) { clearTimeout(this.idle); this.idle = null; }
     if (this.s.unloadBeforeJob && (await this.client.models().catch(() => [])).some((m) => m.loaded) && !(await this.client.unloadAll())) {
       this.onLog('warn', `The LLM model could not be unloaded before the job. ${(await this.client.keyProblem().catch(() => null)) ?? ''}`.trim());

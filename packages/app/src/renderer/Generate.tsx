@@ -18,7 +18,7 @@ import { BlocksPanel } from './BlocksPanel.tsx';
 import { assemblePrompt } from '@driftboard/director/src/blocks.ts';
 
 export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, batchId }: { draft: Draft | null; setDraft: React.Dispatch<React.SetStateAction<Draft | null>>; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void; /** the form of one Batch card: its results belong to the card */ batchId?: string }) {
-  const { profiles, story, assets, film } = useContext(C);
+  const { jobs, profiles, story, assets, film } = useContext(C);
   const defs = useDefaults();
   const nameOf = (id: string) => { const a = assets.get(id); return a ? assetName(a, story.meta) : 'input'; };
   const kindOf = (id: string) => assets.get(id)?.kind;
@@ -160,7 +160,9 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
     const r = await api.llmEnhance(enhanceRequest(d, profile, m, env, { see: !!batchId }));
     if (!r.ok) return setEnh({ busy: false, warnings: [], error: r.error });
     setEnh({ busy: false, warnings: r.warnings });
-    const next = withEnhanced(d, r.prompt, tags, raw); setDraft(next);
+    const next = withEnhanced(d, r.prompt, tags, raw);
+    // the form may have moved on while this waited its turn: queue what was asked for, leave the newer words alone
+    setDraft((c) => (!c || (c.profileId === d.profileId && c.values.prompt === d.values.prompt) ? next : c));
     const nm = formModel(next, profile, env);
     const q = await queueForm(next, profile, runValues(next, profile, nm, env), { takes: batch, batch: batchId });
     if (q.jobIds[0] && d.place) addPending(q.jobIds[0], d.place);
@@ -262,12 +264,12 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
           {d.previous && <div className="row"><Chip on icon="cont" title={d.previous} onRemove={() => set({ previous: undefined })} removeLabel="Do not use the previous clip's prompt">Previous clip's prompt</Chip><span className="xs faint">carried into Enhance</span></div>}
           <MentionBox live place="form" rows={6} value={raw} cands={cands} known={known} onSave={(v) => setDraft((c) => ({ ...(c ?? d), values: { ...(c ?? d).values, [promptSlot.id]: v } }))} placeholder={(isVideo && blocks.length ? 'What happens in this clip. The film blocks below add the look, place, characters and sound.' : isVideo ? 'What happens in this clip.' : 'Describe the picture.') + (hasInputs ? ' Type @ to point at an input.' : '')} />
           {warns.length > 0 && <Notice tone="bad">{warns.map((w, i) => <span key={i}>{w}</span>)}<span>Change the prompt, the inputs or the model.</span></Notice>}
-          {enh.busy && <div className="working"><div className="row"><Spinner /><b className="small">Writing the prompt with the LLM…</b><InfoTip>Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</InfoTip></div><Progress label="Writing the prompt" /></div>}
+          {enh.busy && <div className="working"><div className="row"><Spinner /><b className="small">{jobs.some((j) => j.status === 'running') ? 'Queued: written when ComfyUI is free' : 'Writing the prompt with the LLM…'}</b><InfoTip>Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</InfoTip></div><Progress label="Writing the prompt" /></div>}
           {enh.warnings.length > 0 && <Notice tone="warn">{enh.warnings.map((w, i) => <span key={i}>{w}</span>)}</Notice>}
           {enh.error && <Notice tone="bad">{enh.error}<span>Check that the LLM server is running (top bar), then try again.</span></Notice>}
           <div className="row wrap">
             <Button size="sm" icon="wand" disabled={enh.busy || !prompt.trim()} title={blocks.length || d.previous ? 'Write the action up as a full prompt for this model: the film blocks and the previous clip are carried in (LLM)' : 'Write this idea up as a full prompt for the chosen model, using its guide (LLM)'} onClick={enhance}>{enh.busy ? 'Writing…' : 'Enhance'}</Button>
-            <Button size="sm" kind="quiet" icon="create" disabled={enh.busy || !prompt.trim()} title="Write the prompt with the LLM and queue it straight away" onClick={enhanceAndGo}>Enhance + Generate</Button>
+            <Button size="sm" kind="quiet" icon="create" disabled={!prompt.trim()} title="Write the prompt with the LLM and queue it (waits its turn)" onClick={enhanceAndGo}>Enhance + Generate</Button>
             {useBlocks && blocks.length > 0 && <Button size="sm" kind="quiet" disabled={!action.trim()} title="Put the action and the film blocks together without the LLM" onClick={assemble}>Assemble</Button>}
             <span className="sp" /><span className="xs faint">{words} word{words === 1 ? '' : 's'}</span>
           </div>
