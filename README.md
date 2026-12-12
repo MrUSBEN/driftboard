@@ -218,7 +218,7 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
-<summary><b>0.4.1</b> (in testing): clean-up after the Batch tab</summary>
+<summary><b>0.4.1</b> (12 Dec 2026): clean-up after the Batch tab</summary>
 
 - Leftovers of the removed Story and Auto screens are gone: the take badges and Pick / Approve / Reject, **Arrange canvas by scene**, the Director and Storyboard guides, the Director thinking setting and old wording in menus, hints and dialogs.
 - The Assistant is told the film blocks.
