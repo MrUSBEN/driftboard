@@ -14,9 +14,9 @@ import { askText, confirmUser } from './Ask.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
 import { Button, IconButton, Progress, Menu } from './ui/ui.tsx';
 import { useProfileTitle } from './Shell.tsx';
-import { EditorCtx, joinForTimeline } from './editorBridge.tsx';
+import { addToTimeline as putOnTimeline, EditorCtx, joinForTimeline } from './editorBridge.tsx';
 import { openContinuity } from './Continuity.tsx';
-import { appendToTimeline, replaceClip, getState as editorState, selectClips, selectSelectedClipIds } from '@driftboard/editor';
+import { replaceClip, getState as editorState, selectClips, selectSelectedClipIds } from '@driftboard/editor';
 import { RegenerateDialog } from './Regenerate.tsx';
 import { C, api, requestPlay, type JobView, thumbUrl, type Asset, type Draft, assignAssets, draftFromJob, profilesWithRoles, settingsFrom, slotWithRole, sourcePictures, videoModelFor } from './shared.tsx';
 import { hit, combo } from './keys.ts';
@@ -352,7 +352,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
   /** video/image clips selected on the timeline (one per linked group) */
   const tlSel = () => { if (!act.editor) return []; const s = editorState(act.editor), ids = selectSelectedClipIds(s); return selectClips(s).filter((c) => ids.has(c.id) && c.type !== 'audio' && c.assetId && c.assetId !== one?.asset.id); };
   const addToTimeline = () => { if (!act.editor) return; void api.boardAddAssets(selAssets.map((x) => x.asset.id), 0, 0);   // idempotent: whatever goes on the timeline stays on the canvas
-    void joinForTimeline(act.editor!, selAssets.filter((x) => x.asset.kind !== 'audio').map((x) => x.asset.id)).then((ids) => { appendToTimeline(act.editor!, ids); act.notify(`Added ${selAssets.length} to the timeline`); }); };
+    void putOnTimeline(act.editor!, selAssets.map((x) => x.asset.id)).then((r) => act.notify(`Added ${r.added} to the timeline${r.sounds ? ' (sound at the playhead)' : ''}`)); };
 
   const videoProfiles = profiles.filter((p) => p.kind === 'video');
   const generic = () => {
@@ -443,7 +443,7 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
     ...(selAssets.some((x) => x.asset.kind === 'image') ? [{ label: selAssets.filter((x) => x.asset.kind === 'image').length > 1 ? 'Edit together…' : 'Edit…', icon: 'sketch' as IconName, sub: 'Draw, cut out, change a part with AI', onClick: () => openEdit(selAssets.filter((x) => x.asset.kind === 'image').map((x) => x.asset.id)) }] : []),
     ...(selAssets.some((x) => x.asset.kind === 'image') ? [{ label: 'Remove background', icon: 'cutout' as IconName, sub: 'Transparent PNG copy, the original stays', title: 'BiRefNet on your ComfyUI keeps the subject and makes the rest transparent. Fine edges can be touched up in Edit.', onClick: () => void doBgRemove(selAssets.filter((x) => x.asset.kind === 'image')) }] : []),
     ...(selAssets.length ? [{ header: 'Batch' }, { label: `Send ${selAssets.length > 1 ? selAssets.length + ' ' : ''}to the Batch`, icon: 'layout' as IconName, sub: 'One card each, to prompt and generate together', onClick: () => void sendToBatch(selAssets.map((x) => x.asset.id), new Map(selAssets.map((x) => [x.asset.id, x.asset])), (x) => assetName(x, story.meta)).then((r) => act.notify(r.error ?? `Sent ${r.cards} card${r.cards === 1 ? '' : 's'} to the Batch`)) }] : []),
-    ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ header: 'Timeline' }, { label: 'Add to timeline', icon: 'film' as IconName, onClick: addToTimeline },
+    ...(selAssets.length ? [{ header: 'Timeline' }, { label: 'Add to timeline', icon: 'film' as IconName, onClick: addToTimeline },
       ...(one && one.asset.kind !== 'audio' && tlSel().length ? [{ label: 'Replace the selected timeline clip with this', icon: 'restore' as IconName, title: 'The clip selected on the timeline is swapped for this one (same spot, its audio too). The old one stays on the canvas and in the Library.', onClick: replaceTl }] : [])] : []),
     ...(one && one.asset.kind === 'audio' ? [{ header: 'Edit sound' }, { label: 'Trim…', icon: 'trim' as IconName, onClick: () => askTrim(one) }, { label: 'Speed…', icon: 'clock' as IconName, sub: 'Faster or slower, pitch stays', onClick: () => askSpeed(one) }] : []),
     ...(one && one.asset.kind !== 'audio' ? [{ header: 'Edit media' }, ...(one.asset.kind === 'video' ? [{ label: 'Trim…', icon: 'trim' as IconName, onClick: () => askTrim(one) }] : []),
@@ -485,9 +485,9 @@ export function Canvas({ act, selected, focus }: { act: CanvasActions; selected:
   const barActions: { icon: IconName; label: string; run: () => void; title?: string }[] = one?.asset.kind === 'video'
     ? [...(heldProfile ? [{ icon: 'cont' as IconName, label: 'Continue', run: () => void heldDraft(false), title: 'Continue with held frames' }] : [{ icon: 'cont' as IconName, label: 'Continue', run: doContinue }]), ...(regenJob ? [{ icon: 'regen' as IconName, label: 'Regenerate…', run: acts.regenerate! }] : []), { icon: 'film', label: 'Add to timeline', run: addToTimeline }, { icon: 'trim', label: 'Trim…', run: () => askTrim(one) }]
     : one?.asset.kind === 'image' ? [{ icon: 'create', label: 'Generate from this…', run: generic }, ...(regenJob ? [{ icon: 'regen' as IconName, label: 'Regenerate…', run: acts.regenerate! }] : []), { icon: 'crop', label: 'Crop…', run: () => askCrop(one) }, { icon: 'upscale', label: 'Upscale ×2', run: acts.upscale! }]
-    : one?.asset.kind === 'audio' ? [{ icon: 'play', label: 'Play', run: () => requestPlay(one.asset.id) }, { icon: 'trim', label: 'Trim…', run: () => askTrim(one) }, { icon: 'clock', label: 'Speed…', run: () => askSpeed(one) }]
+    : one?.asset.kind === 'audio' ? [{ icon: 'play', label: 'Play', run: () => requestPlay(one.asset.id) }, { icon: 'film', label: 'Add to timeline', run: addToTimeline, title: 'At the playhead, on a sound track with room' }, { icon: 'trim', label: 'Trim…', run: () => askTrim(one) }, { icon: 'clock', label: 'Speed…', run: () => askSpeed(one) }]
     : videos.length === 2 && selAssets.length === 2 ? [{ icon: 'bridge', label: 'Bridge', run: () => (heldProfile ? void heldDraft(true) : doBridge()), title: heldProfile ? 'Bridge with held frames' : 'Bridge with first/last frame' }, { icon: 'chart', label: 'Check continuity…', run: doContinuity }, { icon: 'film', label: 'Add to timeline', run: addToTimeline }, { icon: 'arrange', label: 'Swap places', run: swap }]
-    : selAssets.length > 1 ? [{ icon: 'create', label: `Generate from ${selAssets.length}…`, run: generic }, ...(selAssets.some((x) => x.asset.kind !== 'audio') ? [{ icon: 'film' as IconName, label: 'Add to timeline', run: addToTimeline }] : []), { icon: 'group', label: 'Group', run: () => void addGroup() }]
+    : selAssets.length > 1 ? [{ icon: 'create', label: `Generate from ${selAssets.length}…`, run: generic }, ...(selAssets.length ? [{ icon: 'film' as IconName, label: 'Add to timeline', run: addToTimeline }] : []), { icon: 'group', label: 'Group', run: () => void addGroup() }]
     : [];
 
   const selIds = useMemo(() => new Set(selected), [selected]);

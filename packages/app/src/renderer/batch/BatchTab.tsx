@@ -1,14 +1,14 @@
 /* Batch: many Create forms at once. A card grid to see everything at a glance; one card opens its real Create form
    beside the grid, several open the shared settings; the bar at the bottom runs the selection. */
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { applyPicks } from '@driftboard/editor';
+import { selectClips, getState } from '@driftboard/editor';
 import './batch.css';
 import { C, api, thumbUrl, proxyUrl, assetUrl, videoModelFor, type Asset, type Draft } from '../shared.tsx';
 import { assetName } from '../Canvas.tsx';
 import { GenerateTab } from '../Generate.tsx';
 import { AddSource } from '../AddSource.tsx';
 import { askText, confirmUser } from '../Ask.tsx';
-import { useStore, joinForTimeline } from '../editorBridge.tsx';
+import { useStore, joinForTimeline, addToTimeline } from '../editorBridge.tsx';
 import { plainMentions } from '../MentionBox.tsx';
 import { Icon } from '../ui/Icon.tsx';
 import { Button, IconButton, Menu, Seg, Empty, Dialog, Progress, InfoTip, type MenuItem } from '../ui/ui.tsx';
@@ -38,6 +38,7 @@ export function BatchTab({ selectedAssets, notify, focus, full, setFull }: { sel
   const setMode = (m: GenMode) => { setModeS(m); keep('driftboard.batchGen', m); };
   const [menu, setMenu] = useState<{ x: number; y: number; items: MenuItem[] } | null>(null);
   const [upscale, setUpscale] = useState(false);
+  const [picking, setPicking] = useState<PickRow[] | null>(null);
   const [lines, setLines] = useState<string | null>(null);
   const anchor = useRef<string | null>(null);
   const kindOf = (id: string) => assets.get(id)?.kind;
@@ -126,23 +127,36 @@ export function BatchTab({ selectedAssets, notify, focus, full, setFull }: { sel
   /* ---- running ---- */
   const run = () => { if (mode === 'both') enhance(ids, 'generate'); else void generate(ids); };
   const picksOfChosen = () => chosen.map((c) => info(c).pick).filter((x): x is string => !!x);
-  const toTimeline = async () => {
-    if (!editor) return;
-    const picks = picksOfChosen(); if (!picks.length) return notify('The selected cards have no results yet.');
-    const joined = await joinForTimeline(editor, picks);
-    const r = applyPicks(editor, picks.map((p, i) => ({ pick: joined[i] ?? p, takes: [p] })));
-    const same = picks.length - r.appended - r.swapped;
-    notify(`Timeline: ${r.appended} added${r.swapped ? `, ${r.swapped} swapped` : ''}${same ? `, ${same} already there` : ''}`);
+  /** What each chosen card can put on the timeline: its results, and for a sound card the sound itself. */
+  const offers = () => chosen.map((c) => { const i = info(c), input = cardInput(c); const list = i.results.length ? i.results : i.kind === 'audio' && input ? [input] : []; return { card: c, list, pick: i.pick ?? list[list.length - 1] }; }).filter((o) => o.list.length);
+  const putOn = async (ids: string[]) => {
+    if (!editor || !ids.length) return;
+    await joinForTimeline(editor, ids);
+    const there = new Set(selectClips(getState(editor)).filter((c) => c.type !== 'audio').map((c) => c.assetId));
+    const go = ids.filter((id) => !there.has(id));
+    const r = await addToTimeline(editor, go);
+    notify(`Timeline: ${r.added} added${ids.length > go.length ? `, ${ids.length - go.length} already there` : ''}`);
+  };
+  const toTimeline = () => {
+    const list = offers(); if (!list.length) return notify('The selected cards have no results yet.');
+    // several to choose from: show them, so it is clear what goes in
+    if (list.some((o) => o.list.length > 1)) return setPicking(list.map((o) => ({ id: o.card.id, title: o.card.draft.title, list: o.list, on: [o.pick!] })));
+    void putOn(list.map((o) => o.pick!));
   };
   const useAsInput = () => { const picks = picksOfChosen(); if (!picks.length) return notify('The selected cards have no results yet.'); addIds(picks); };
   const busy = chosen.some((c) => info(c).status.busy);
+
+  const remove = async (list: string[]) => {
+    const n = `${list.length} card${list.length === 1 ? '' : 's'}`;
+    if (await confirmUser(`Remove ${n} from the batch?`, 'Pictures, clips and results stay in the Library. Ctrl+Z over the Batch brings the cards back.', 'Remove', true)) removeCards(list);
+  };
 
   /* ---- keys ---- */
   const onKey = (e: React.KeyboardEvent) => {
     if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); e.stopPropagation(); select(shown.map((c) => c.id)); }
     else if (e.key === 'Escape' && sel.size) { e.stopPropagation(); select([]); }
-    else if (e.key === 'Delete' && ids.length && (e.target as HTMLElement).closest('.batchGrid')) { e.stopPropagation(); removeCards(ids); }
+    else if (e.key === 'Delete' && ids.length && (e.target as HTMLElement).closest('.batchGrid')) { e.stopPropagation(); void remove(ids); }
   };
   useEffect(() => { if (only && !sel.size) setOnly(false); }, [only, sel.size]);
 
@@ -199,21 +213,41 @@ export function BatchTab({ selectedAssets, notify, focus, full, setFull }: { sel
           ] })}>▾</Button>
         </span>
         <Button size="sm" icon="upscale" disabled={!ids.length} onClick={() => setUpscale(true)}>Upscale…</Button>
-        <Button size="sm" kind="quiet" icon="film" disabled={!ids.length} title="Put each card's chosen result on the timeline, in card order" onClick={() => void toTimeline()}>To timeline</Button>
+        <Button size="sm" kind="quiet" icon="film" disabled={!ids.length} title="Put results on the timeline in card order; you choose when a card has several" onClick={toTimeline}>To timeline</Button>
         <Button size="sm" kind="quiet" icon="plus" disabled={!ids.length} title="A new card from each card's chosen result (a picture becomes a clip card)" onClick={useAsInput}>Use as input</Button>
         {busy && <Button size="sm" kind="quiet" icon="x" title="Stop writing and take the queued jobs of these cards out of the queue" onClick={() => cancel(ids)}>Cancel</Button>}
-        <IconButton size="sm" icon="trash" disabled={!ids.length} label="Remove from the batch (the files stay)" onClick={() => removeCards(ids)} />
+        <IconButton size="sm" icon="trash" disabled={!ids.length} label="Remove from the batch (the files stay)" onClick={() => void remove(ids)} />
         <span className="sp" />
         {note && <span className="batchNote" role="status">{note}</span>}
         <Button size="sm" kind="quiet" onClick={() => window.dispatchEvent(new CustomEvent('driftboard-open-activity', { detail: 'jobs' }))}>Activity</Button>
       </div>
 
       {menu && <Menu x={menu.x} y={menu.y} items={menu.items} onClose={() => setMenu(null)} />}
+      {picking && <TimelinePick rows={picking} setRows={setPicking} onClose={() => setPicking(null)} onAdd={() => {
+        for (const r of picking) if (r.on.length === 1) patchCard(r.id, (c) => ({ ...c, pick: r.on[0]! }));
+        // in card order, and a card's own in the order they were made
+        void putOn(picking.flatMap((r) => r.list.filter((id) => r.on.includes(id)))); setPicking(null);
+      }} />}
       {upscale && <UpscaleCards cards={chosen} results={(c) => info(c).pick} input={cardInput} notify={notify} onClose={() => setUpscale(false)} />}
       {lines !== null && <Dialog title="Text cards" width="w2" onClose={() => setLines(null)} footer={<><Button kind="quiet" onClick={() => setLines(null)}>Cancel</Button><Button kind="primary" disabled={!lines.trim()} onClick={addText}>Add cards</Button></>}>
         <textarea className="ta" rows={10} autoFocus aria-label="One card per line" placeholder="One card per line" value={lines} onChange={(e) => setLines(e.target.value)} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} />
       </Dialog>}
     </div>
+  );
+}
+
+interface PickRow { id: string; title: string; list: string[]; on: string[] }
+/** Which of each card's results go on the timeline. */
+function TimelinePick({ rows, setRows, onClose, onAdd }: { rows: PickRow[]; setRows: (r: PickRow[]) => void; onClose: () => void; onAdd: () => void }) {
+  const n = rows.reduce((m, r) => m + r.on.length, 0);
+  const flip = (row: string, id: string) => setRows(rows.map((r) => (r.id !== row ? r : { ...r, on: r.on.includes(id) ? r.on.filter((x) => x !== id) : [...r.on, id] })));
+  return (
+    <Dialog title="Add to the timeline" width="w2" onClose={onClose} footer={<><Button kind="quiet" onClick={onClose}>Cancel</Button><Button kind="primary" icon="film" disabled={!n} onClick={onAdd}>Add {n}</Button></>}>
+      {rows.map((r) => <div key={r.id} className="tlPick">
+        <span className="small" title={r.title}>{r.title}</span>
+        <div>{r.list.map((id) => <button key={id} type="button" className={r.on.includes(id) ? 'on' : ''} aria-pressed={r.on.includes(id)} data-peek={id} title="Click to take or leave · hold Alt to see it large" onClick={() => flip(r.id, id)}><img src={thumbUrl(id)} alt="" />{r.on.includes(id) && <i><Icon name="check" size={10} /></i>}</button>)}</div>
+      </div>)}
+    </Dialog>
   );
 }
 
@@ -230,7 +264,7 @@ function CardTile({ card, info, on, input, text, model, onClick, onToggle, dragI
         {face ? <img src={thumbUrl(face)} alt="" loading="lazy" draggable={false} /> : info.kind === 'audio' ? <Icon name="sound" size="l" /> : <span className="words">{text || 'Empty card'}</span>}
         {info.kind !== 'text' && <span className="kind">{info.kind === 'image' ? 'Picture' : info.kind === 'video' ? 'Clip' : 'Sound'}</span>}
         <button type="button" className="mark" aria-label={on ? 'Take out of the selection' : 'Add to the selection'} aria-pressed={on} onClick={(e) => { e.stopPropagation(); onToggle(card.id); }}>{on && <Icon name="check" size={12} />}</button>
-        {info.results.length > 0 && <span className="made">{info.results.slice(-3).map((r) => <img key={r} src={thumbUrl(r)} alt="" data-peek={r} draggable={false} />)}</span>}
+        {info.results.length > 0 && <span className="made">{[...new Set([...info.results.slice(-3), info.pick!])].slice(-3).map((r) => <img key={r} className={info.results.length > 1 && r === info.pick ? 'on' : ''} src={thumbUrl(r)} alt="" data-peek={r} draggable={false} />)}</span>}
         {info.status.pct !== undefined && <span className="bar"><i style={{ width: `${Math.round(info.status.pct * 100)}%` }} /></span>}
       </div>
       <b className="nm" title={card.draft.title}>{card.draft.title}</b>

@@ -30,7 +30,7 @@ import { setFormHold } from './formHolds.ts';
 import { WorkflowImportHost } from './WorkflowImport.tsx';
 import { MediaPeek } from './MediaPeek.tsx';
 import { QualitySwitch } from './viewer.tsx';
-import { PickBanner } from './AddSource.tsx';
+import { usePick, PickBanner } from './AddSource.tsx';
 import { SketchWorkspace } from './sketch/SketchWorkspace.tsx';
 import { TopBar, Rail, StatusBar, PanelTools, Gutter, type PanelId, type SettingsPane } from './Shell.tsx';
 import { ActivityPanel, type ActivityTab, type Note } from './Activity.tsx';
@@ -211,10 +211,12 @@ export function App() {
   const resize = (apply: (d: number, start: Layout) => Partial<Layout>) => (d: number) => setLayout({ ...dragStart.current, ...apply(d, dragStart.current) });
   const beginResize = () => { dragStart.current = layout; };
   const clickPanel = (p: PanelId) => setPanel(panel === p ? null : p);
-  const full = panel === 'batch' && batchFull;
+  // picking on the canvas: the Batch steps aside, as Edit does, and comes back afterwards
+  const hideForPick = !!usePick() && panel === 'batch';
+  const full = panel === 'batch' && batchFull && !hideForPick;
   const panelW = panel === 'batch' ? layout.batchW : panel === 'sketch' ? layout.editW : layout.leftW;
   // the canvas runs under the floating panels: tell it how much of it they cover, so Fit and its tools stay in the free part
-  const insetL = 12 + 62 + 12 + (panel && !(panel === 'sketch' && editFull) ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
+  const insetL = 12 + 62 + 12 + (panel && !(panel === 'sketch' && editFull) && !hideForPick ? panelW + 12 : 0), insetR = layout.rightOpen ? 12 + layout.rightW + 12 : 12;
   useEffect(() => { setCanvasInsets(insetL, insetR); }, [insetL, insetR]);
   const sideRef = useRef<HTMLDivElement>(null);
   const scroller = useCallback(() => sideRef.current, []);
@@ -234,7 +236,7 @@ export function App() {
             {panel === 'sketch' && project && <SketchWorkspace projectDir={project.dir} selectedAssets={selAssetIds} notify={notify} onLeave={() => setPanel(null)} full={editFull} setFull={setEditFull} />}
             {panel === 'sketch' && project && !editFull && <Gutter axis="x" label="Edit width" onStart={beginResize} onDrag={resize((dx, st) => ({ editW: clamp(st.editW + dx, 520, Math.max(520, window.innerWidth - 140)) }))} onReset={() => setLayout({ ...layout, editW: DEFAULT_LAYOUT.editW })} />}
             {panel && panel !== 'sketch' && <>
-              <section className={'fpanel' + (full ? ' batchFull' : '')} aria-label={panel} data-area={panel} data-undo="project">
+              <section className={'fpanel' + (full ? ' batchFull' : '')} aria-label={panel} data-area={panel} data-undo={panel === 'batch' ? 'batch' : 'project'} style={hideForPick ? { display: 'none' } : undefined}>
                 {panel === 'activity'
                   ? <ActivityPanel tab={activityTab} setTab={(t) => { setActivityTab(t); if (t === 'messages') setUnread(0); }} notes={notes} clearNotes={() => { setNotes([]); setUnread(0); }} openDraft={openDraft} notify={notify} focus={focusAsset} />
                   : panel === 'batch' ? <BatchTab selectedAssets={selAssetIds} notify={notify} focus={focusAsset} full={full} setFull={setBatchFull} />
@@ -245,7 +247,7 @@ export function App() {
                   </div>}
                 {panel === 'library' && <PanelTools key="lib" folds={false} scroller={scroller} />}
               </section>
-              {!full && <Gutter axis="x" label="Panel width" onStart={beginResize} onDrag={resize((dx, st) => (panel === 'batch' ? { batchW: clamp(st.batchW + dx, 360, Math.max(360, window.innerWidth - 140)) } : { leftW: clamp(st.leftW + dx, 280, 760) }))} onReset={() => setLayout(panel === 'batch' ? { ...layout, batchW: DEFAULT_LAYOUT.batchW } : { ...layout, leftW: DEFAULT_LAYOUT.leftW })} />}
+              {!full && !hideForPick && <Gutter axis="x" label="Panel width" onStart={beginResize} onDrag={resize((dx, st) => (panel === 'batch' ? { batchW: clamp(st.batchW + dx, 360, Math.max(360, window.innerWidth - 140)) } : { leftW: clamp(st.leftW + dx, 280, 760) }))} onReset={() => setLayout(panel === 'batch' ? { ...layout, batchW: DEFAULT_LAYOUT.batchW } : { ...layout, leftW: DEFAULT_LAYOUT.leftW })} />}
             </>}
             <span className="bodySp" />
             {layout.rightOpen ? <>

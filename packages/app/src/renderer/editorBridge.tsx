@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { createDriftboardEditor, getState, getModel, syncAssets, usage as usageOf, type EditorStoreApi, type EditorState, type EditorModel } from '@driftboard/editor';
+import { addMedia, selectAssets, selectCurrentTime, createDriftboardEditor, getState, getModel, syncAssets, usage as usageOf, type EditorStoreApi, type EditorState, type EditorModel } from '@driftboard/editor';
 import { api, type Asset } from './shared.tsx';
 
 export const EditorCtx = createContext<EditorStoreApi | null>(null);
@@ -59,4 +59,10 @@ export async function joinForTimeline(store: EditorStoreApi, ids: string[]): Pro
   const known = new Set(getState(store).editorModel.assets.map((a) => a.id));
   if (ids.some((id) => !known.has(id))) await syncEditorAssets(store);
   return ids;
+}
+
+/** "Add to timeline" from anywhere: pictures and clips go after the last one, sounds go in at the playhead. */
+export async function addToTimeline(store: EditorStoreApi, ids: string[]): Promise<{ added: number; sounds: number }> {
+  await joinForTimeline(store, ids);
+  return addMedia(store, ids, selectCurrentTime(getState(store)));
 }

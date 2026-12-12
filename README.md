@@ -232,6 +232,9 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 - Create's **Enhance + Generate** can be pressed again while an earlier one still waits.
 
 **Also**
+- **Undo / redo** work in the Batch (cards added, removed, moved, edited or written; batches created, renamed, deleted); removing cards asks first.
+- **To timeline** shows the results to choose from when a card has several. Selecting on the canvas from the Batch hides it until you are done.
+- Sounds can be added to the timeline (canvas and Batch): they go in at the playhead on a free sound track.
 - **Edit** can be a side panel: the button in its top right corner switches between the whole working area and a panel whose width you drag.
 - Create has an **Enhance + Generate** button, and Enhance can look at the input pictures when the model can see.
 - Film blocks are one set per project.

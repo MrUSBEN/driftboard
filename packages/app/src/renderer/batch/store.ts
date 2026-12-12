@@ -8,6 +8,7 @@ import { loadDefaults } from '../defaults.ts';
 import type { Film } from '../sizeCalc.ts';
 import { checkPrompt, providedOf } from '../promptKind.ts';
 import { showToast } from '../ui/ui.tsx';
+import { registerUndo, undoChanged } from '../undoRouter.ts';
 import { askUser } from '../Ask.tsx';
 import { enhanceRequest, formModel, isEnhanced, queueForm, runValues, withEnhanced, type FormEnv } from '../formModel.ts';
 import { emptyFile, readFile, newId, type Batch, type BatchFile, type Card } from './model.ts';
@@ -27,11 +28,37 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 const save = () => { if (timer) clearTimeout(timer); timer = setTimeout(() => { timer = null; void api.blobSet('batches', JSON.stringify(state.file)); }, 300); };
 const setFile = (file: BatchFile) => { set({ file }); save(); };
 
+/* ---- undo / redo: every change to the cards is a step; what the queue is doing with them is not ---- */
+interface Step { label: string; file: BatchFile }
+let past: Step[] = [], future: Step[] = [];
+let lastKey = '', lastAt = 0;
+/** A change the user can take back. Changes with the same key close together (typing) are one step. */
+function change(label: string, file: BatchFile, key = '') {
+  const now = Date.now();
+  if (!key || key !== lastKey || now - lastAt > 1200) { past.push({ label, file: state.file }); if (past.length > 100) past.shift(); }
+  lastKey = key; lastAt = now; future = [];
+  setFile(file); undoChanged();
+}
+function step(from: Step[], to: Step[]) {
+  const s = from.pop(); if (!s) return showToast(from === past ? 'Nothing to undo in the Batch.' : 'Nothing to redo in the Batch.');
+  to.push({ label: s.label, file: state.file }); lastKey = '';
+  // a card keeps what the queue is doing with it now; one that goes away is taken out of the queue
+  const run = new Map(state.file.list.flatMap((b) => b.cards).map((c) => [c.id, c.run]));
+  const file = { ...s.file, list: s.file.list.map((b) => ({ ...b, cards: b.cards.map((c) => { const { run: _old, ...rest } = c; const r = run.get(c.id); return r ? { ...rest, run: r } : rest; }) })) };
+  const left = new Set(file.list.flatMap((b) => b.cards).map((c) => c.id));
+  const gone = [...run.keys()].filter((id) => !left.has(id));
+  if (gone.length) cancel(gone);
+  setFile(file); set({ sel: new Set([...state.sel].filter((id) => left.has(id))) }); undoChanged();
+}
+export const undo = () => step(past, future);
+export const redo = () => step(future, past);
+registerUndo('batch', { undo, redo, info: () => ({ canUndo: !!past.length, canRedo: !!future.length, undo: past[past.length - 1]?.label, redo: future[future.length - 1]?.label }) });
+
 export function setBatchCtx(next: BatchCtx | null) {
   const other = next?.project !== ctx?.project; ctx = next;
   if (!other) return;
   if (timer) { clearTimeout(timer); timer = null; }
-  waiting = []; asked.clear(); void api.llmHold(null);
+  waiting = []; asked.clear(); past = []; future = []; void api.llmHold(null);
   set({ file: emptyFile(), sel: new Set(), note: '', loaded: false });
   const project = next?.project;
   if (project) void api.blobGet('batches').then((j) => { if (ctx?.project === project) set({ file: readFile(j), loaded: true }); });
@@ -39,38 +66,43 @@ export function setBatchCtx(next: BatchCtx | null) {
 
 /* ---- batches and cards ---- */
 export const current = (f: BatchFile = state.file): Batch => f.list.find((b) => b.id === f.current) ?? f.list[0]!;
-const patchCurrent = (fn: (cards: Card[]) => Card[]) => setFile({ ...state.file, list: state.file.list.map((b) => (b.id === current().id ? { ...b, cards: fn(b.cards) } : b)) });
+const patchCurrent = (label: string, fn: (cards: Card[]) => Card[]) => change(label, { ...state.file, list: state.file.list.map((b) => (b.id === current().id ? { ...b, cards: fn(b.cards) } : b)) });
 export const findCard = (id: string): Card | undefined => { for (const b of state.file.list) { const c = b.cards.find((x) => x.id === id); if (c) return c; } return undefined; };
 /** Change a card wherever it is (the queue may work on a batch that is not on screen). */
 export function patchCard(id: string, fn: (c: Card) => Card) {
   if (!findCard(id)) return;
   setFile({ ...state.file, list: state.file.list.map((b) => ({ ...b, cards: b.cards.map((c) => (c.id === id ? fn(c) : c)) })) });
 }
-export const setDraft = (id: string, next: Draft | ((d: Draft) => Draft)) => patchCard(id, (c) => ({ ...c, draft: typeof next === 'function' ? next(c.draft) : next }));
+export function setDraft(id: string, next: Draft | ((d: Draft) => Draft), label = 'Change a card') {
+  const c = findCard(id); if (!c) return;
+  const draft = typeof next === 'function' ? next(c.draft) : next;
+  if (JSON.stringify(draft) === JSON.stringify(c.draft)) return;
+  change(label, { ...state.file, list: state.file.list.map((b) => ({ ...b, cards: b.cards.map((x) => (x.id === id ? { ...x, draft } : x)) })) }, label + id);
+}
 
 export const select = (ids: Iterable<string>) => set({ sel: new Set(ids) });
 export function addCards(cards: (Card | undefined)[]) {
   const list = cards.filter((c): c is Card => !!c); if (!list.length) return 0;
-  patchCurrent((cur) => [...cur, ...list]);
+  patchCurrent(`Add ${list.length} card${list.length === 1 ? '' : 's'}`, (cur) => [...cur, ...list]);
   select(list.map((c) => c.id));
   return list.length;
 }
 export function removeCards(ids: string[]) {
   const gone = new Set(ids); if (!gone.size) return;
   cancel(ids);
-  const batch = current().id, before = current().cards;
-  patchCurrent((cur) => cur.filter((c) => !gone.has(c.id)));
+  const n = `${gone.size} card${gone.size === 1 ? '' : 's'}`;
+  patchCurrent(`Remove ${n}`, (cur) => cur.filter((c) => !gone.has(c.id)));
   set({ sel: new Set([...state.sel].filter((x) => !gone.has(x))) });
-  showToast(`${gone.size} card${gone.size === 1 ? '' : 's'} removed (the files stay)`, { undo: () => setFile({ ...state.file, list: state.file.list.map((b) => (b.id === batch ? { ...b, cards: before.map((c) => { const { run: _run, ...rest } = c; return rest; }) } : b)) }) });
+  showToast(`${n} removed (the files stay)`, { undo });
 }
-export const reorder = (cards: Card[]) => patchCurrent(() => cards);
-export function newBatch(name: string) { const id = newId(); setFile({ current: id, list: [...state.file.list, { id, name, cards: [] }] }); select([]); }
+export const reorder = (cards: Card[]) => { if (cards !== current().cards) patchCurrent('Move cards', () => cards); };
+export function newBatch(name: string) { const id = newId(); change('New batch', { current: id, list: [...state.file.list, { id, name, cards: [] }] }); select([]); }
 export const openBatch = (id: string) => { setFile({ ...state.file, current: id }); select([]); };
-export const renameBatch = (name: string) => setFile({ ...state.file, list: state.file.list.map((b) => (b.id === current().id ? { ...b, name } : b)) });
+export const renameBatch = (name: string) => change('Rename batch', { ...state.file, list: state.file.list.map((b) => (b.id === current().id ? { ...b, name } : b)) });
 export function deleteBatch() {
   const id = current().id; cancel(current().cards.map((c) => c.id));
   const list = state.file.list.filter((b) => b.id !== id);
-  setFile(list.length ? { current: list[list.length - 1]!.id, list } : emptyFile()); select([]);
+  change('Delete batch', list.length ? { current: list[list.length - 1]!.id, list } : emptyFile()); select([]);
 }
 
 /* ---- the run ---- */
@@ -131,7 +163,7 @@ async function writeCard(id: string) {
     const r = await api.llmEnhance({ ...enhanceRequest(base, profile, m, env, { see: true, idea: m.prompt.trim() || BRING }), key: id, at: asked.get(id) });
     if (!findCard(id)?.run) return;   // cancelled while it was written
     if (!r.ok) return r.error === 'Cancelled' ? clearRun(id) : fail(id, r.error);
-    setDraft(id, (d) => withEnhanced(d, r.prompt, m.tags, m.raw));
+    setDraft(id, (d) => withEnhanced(d, r.prompt, m.tags, m.raw), 'Write prompt');
     // queued at once, so it shows as queued; the hold keeps it behind the prompts still to be written
     if (findCard(id)!.run!.then === 'generate') await queueCard(id); else clearRun(id);
   } catch (e) { fail(id, (e as Error).message); }

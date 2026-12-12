@@ -62,6 +62,32 @@ export function appendToTimeline(store: EditorStoreApi, assetIds: string[]) {
   edit(store, (s) => A.insertAssetsToTimeline(s, { assets, trackIndex: 0, startTime: end }));
 }
 
+/** A sound at `at`, on a sound track with room, a new one when needed: nothing already there is cut or moved. */
+function soundAt(s: EditorState, a: LtxAsset, at: number): EditorState {
+  const before = new Set(selectClips(s).map((c) => c.id));
+  const farEnd = Math.max(0, ...selectClips(s).map((c) => c.startTime + c.duration));
+  let next = A.insertAssetsToTimeline(s, { assets: [a], trackIndex: 0, startTime: farEnd + 1 });
+  const clip = selectClips(next).find((c) => !before.has(c.id)); if (!clip) return s;
+  const free = (i: number) => !selectClips(next).some((c) => before.has(c.id) && c.trackIndex === i && c.startTime < at + clip.duration - 0.01 && c.startTime + c.duration > at + 0.01);
+  let track = (selectActiveTimeline(next)?.tracks ?? []).findIndex((t, i) => t.kind === 'audio' && !t.locked && free(i));
+  if (track < 0) { next = A.addTrack(next, 'audio'); track = (selectActiveTimeline(next)?.tracks.length ?? 1) - 1; }
+  return A.moveClips(next, { clipIds: [clip.id], deltaTime: at - clip.startTime, targetTrackIndex: track });
+}
+
+/** "Add to timeline": pictures and clips go after the last one, sounds go in at `at` (one after the other). One undo step. */
+export function addMedia(store: EditorStoreApi, assetIds: string[], at: number): { added: number; sounds: number } {
+  const all = new Map(selectAssets(getState(store)).map((a) => [a.id, a]));
+  const list = assetIds.map((id) => all.get(id)).filter((a): a is LtxAsset => !!a);
+  const seen = list.filter((a) => a.type !== 'audio'), sounds = list.filter((a) => a.type === 'audio');
+  if (list.length) edit(store, (s0) => {
+    let s = seen.length ? A.insertAssetsToTimeline(s0, { assets: seen, trackIndex: 0, startTime: Math.max(0, ...selectClips(s0).map((c) => c.startTime + c.duration)) }) : s0;
+    let t = at;
+    for (const a of sounds) { s = soundAt(s, a, t); t += a.duration ?? 0; }
+    return s;
+  });
+  return { added: list.length, sounds: sounds.length };
+}
+
 /** Drop one asset onto a specific track at a time (patches the track on if it was off). */
 export function placeAsset(store: EditorStoreApi, assetId: string, trackIndex: number, time: number) {
   const a = selectAssets(getState(store)).find((x) => x.id === assetId);
