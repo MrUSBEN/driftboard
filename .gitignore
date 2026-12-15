@@ -22,3 +22,8 @@ release/
 *.log
 .env*
 *.db
+
+# Personal files never belong here (HANDOFF and CLAUDE live outside this repo)
+HANDOFF.md
+CLAUDE.md
+personal/
