@@ -22,12 +22,12 @@ export const Slot = z.discriminatedUnion('type', [
   z.object({ ...Base, type: z.literal('number'), bind: z.array(Bind).min(1), /** inputs that get the value with its sign flipped (e.g. a frame index counted from the end) */ bindNegative: z.array(Bind).optional(), default: z.number().optional(), min: z.number().optional(), max: z.number().optional(), integer: z.boolean().optional(),
     /** The form gives seconds, the node wants frames: fps times that, on the grid step * n + offset. */
     frames: z.object({ fps: z.number().positive(), step: z.number().int().min(1).default(1), offset: z.number().int().min(0).default(0) }).optional() }),
-  z.object({ ...Base, type: z.literal('enum'), bind: z.array(Bind).min(1), options: z.array(z.string()).optional(), default: z.string().optional(),
+  z.object({ ...Base, type: z.literal('enum'), /** empty only for a size taken from a picture */ bind: z.array(Bind), options: z.array(z.string()).optional(), default: z.string().optional(),
     /** A model file choice: options are the files ComfyUI has for this kind; `family` (a regex) lists the matching ones first. */
     model: z.enum(MODEL_KINDS).optional(), family: z.string().optional(),
     /** A node whose outputs 0 and 1 are width and height (e.g. ResolutionSelector): custom_width/custom_height replace it with fixed numbers. */
     /** Or plain inputs that take the width and the height. */
-    customSize: z.object({ node: z.string().optional(), width: z.array(Bind).optional(), height: z.array(Bind).optional(), multiple: z.number().int().positive().optional() }).optional(),
+    customSize: z.object({ node: z.string().optional(), width: z.array(Bind).optional(), height: z.array(Bind).optional(), /** an image_list slot: the size follows its first picture, which the runner scales before sending */ picture: z.string().optional(), multiple: z.number().int().positive().optional() }).optional(),
     /** Options that stand for a number (e.g. "1024 px" -> 1024). "long_side" = the longer side of the size the job runs at. A bind with an empty input name puts the number wherever the node's output was read. */
     numbers: z.record(z.string(), z.union([z.number(), z.literal('long_side')])).optional() }),
   z.object({
@@ -51,7 +51,9 @@ export const Slot = z.discriminatedUnion('type', [
   }),
   z.object({
     ...Base, type: z.literal('image_list'), min: z.number().int().default(0), max: z.number().int(),
-    autogrow: z.object({ node: z.string(), inputPrefix: z.string(), loaderTemplate: Loader }),
+    autogrow: z.object({ node: z.string(), inputPrefix: z.string(), loaderTemplate: Loader,
+      /** The workflow's own loader of the first picture: picture 1 is set on it, so everything that reads it follows. */
+      main: Bind.optional() }),
   }),
   z.object({
     ...Base, type: z.literal('video'), required: z.boolean().optional(), /** what it takes (a clip unless it says sound) */ media: z.enum(['video', 'audio']).optional(),

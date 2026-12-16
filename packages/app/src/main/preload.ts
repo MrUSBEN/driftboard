@@ -28,7 +28,7 @@ const api: AppApi = {
   directorAccept: call('directorAccept'), directorImportFile: call('directorImportFile'), onDirectorProgress: sub('directorProgress'),
   sketchSave: call('sketchSave'), sketchLoad: call('sketchLoad'), sketchRemove: call('sketchRemove'), sketchToCanvas: call('sketchToCanvas'), editAsset: call('editAsset'), importPaths: call('importPaths'), partsPurge: call('partsPurge'), assetData: call('assetData'),
   areaCrop: call('areaCrop'), areaRecord: call('areaRecord'),
-  workflowPick: call('workflowPick'), workflowFile: call('workflowFile'), workflowText: call('workflowText'), workflowComfyList: call('workflowComfyList'), workflowComfy: call('workflowComfy'), workflowOpen: call('workflowOpen'), workflowSave: call('workflowSave'), workflowDelete: call('workflowDelete'),
+  workflowPick: call('workflowPick'), workflowFile: call('workflowFile'), workflowText: call('workflowText'), workflowComfyList: call('workflowComfyList'), workflowComfy: call('workflowComfy'), workflowOpen: call('workflowOpen'), workflowSave: call('workflowSave'), workflowTest: call('workflowTest'), workflowDelete: call('workflowDelete'),
   onJob: sub('job'), onProgress: sub('progress'), onBoard: sub('board'),
 } as AppApi;
 contextBridge.exposeInMainWorld('driftboard', api);

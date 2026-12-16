@@ -79,6 +79,13 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
   /** A field as the form will draw it. */
   const slotLike = (f: FormField): Slot => ({ id: f.id, label: f.label, type: f.type, bind: [], options: f.options, default: f.default, wfDefault: f.type === 'number' && f.frames ? Math.round((Number(f.value) / f.frames.fps) * 10) / 10 : f.value } as unknown as Slot);
 
+  const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null);
+  useEffect(() => setTested(null), [fields, output, read]);
+  const test = async () => {
+    if (!read) return; setErr(''); setTested(null); setBusy('Test run in ComfyUI…');
+    const r = await api.workflowTest({ title, kind, output, outputType: read.detected.outputs.find((o) => o.node === output)?.type ?? kind, fields, graph: read.graph }).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setBusy(''); setTested(r.ok ? { ok: true, text: `Test run passed in ${r.seconds} s.` } : { ok: false, text: r.error });
+  };
   const save = async () => {
     if (!read) return; setErr('');
     const ot = read.detected.outputs.find((o) => o.node === output)?.type ?? kind;
@@ -97,7 +104,7 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
   }, [q, read]);
   const noFile = read?.detected.noFiles ?? [];
   const ready = !!done && profiles.some((p) => p.id === done);
-  const valueOf = (c: Candidate) => (c.type === 'size' ? (c.size!.node || !c.size!.w ? 'size node' : `${c.size!.w}×${c.size!.h}`) : c.type === 'loras' ? 'add LoRAs here' : c.type === 'image_list' ? `up to ${c.grow!.max}` : String(c.value ?? ''));
+  const valueOf = (c: Candidate) => (c.type === 'size' ? (c.size!.picture ? 'from the picture' : c.size!.node || !c.size!.w ? 'size node' : `${c.size!.w}×${c.size!.h}`) : c.type === 'loras' ? 'add LoRAs here' : c.type === 'image_list' ? `up to ${c.grow!.max}` : String(c.value ?? ''));
 
   const settingsOf = (f: FormField) => (
     <div className="wfSet">
@@ -110,7 +117,7 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
       {f.type === 'image_list' && <div className="row"><span className="lbl">At most</span><input className="inp mono" type="number" min={1} max={30} style={{ width: 70 }} value={f.max ?? f.grow!.max} onChange={(e) => patch(f.key, { max: Math.max(1, Math.round(Number(e.target.value) || 1)) })} /><span className="xs faint">pictures (Picture 1, 2… in order)</span></div>}
       {isMedia(f) && <div className="row"><Toggle on={f.required !== false} label="Required" disabled={!f.canSkip} onChange={(v) => patch(f.key, { required: v })} /><span className="small">Required</span>{!f.canSkip && <span className="xs faint">the nodes that read it need it</span>}</div>}
       {['number', 'enum', 'boolean', 'text'].includes(f.type) && f.role !== 'prompt' && <div className="row"><Toggle on={!!f.advanced} label="Under Advanced" onChange={(v) => patch(f.key, { advanced: v || undefined })} /><span className="small">Under Advanced (default in Settings › ComfyUI)</span></div>}
-      {f.type === 'size' && f.size && !f.size.node && <div className="row"><span className="lbl">Round to</span><select className="selc" style={{ width: 'auto' }} value={f.size.multiple} onChange={(e) => patch(f.key, { size: { ...f.size!, multiple: Number(e.target.value) } })}>{[8, 16, 32, 64].map((x) => <option key={x} value={x}>{x} px</option>)}</select></div>}
+      {f.type === 'size' && f.size && !f.size.node && !f.size.picture && <div className="row"><span className="lbl">Round to</span><select className="selc" style={{ width: 'auto' }} value={f.size.multiple} onChange={(e) => patch(f.key, { size: { ...f.size!, multiple: Number(e.target.value) } })}>{[8, 16, 32, 64].map((x) => <option key={x} value={x}>{x} px</option>)}</select></div>}
       <span className="mono xs faint">{f.nodeTitle} · {f.input || 'model'}{f.also?.length ? ` (+${f.also.length} more)` : ''} · id {f.id}</span>
     </div>
   );
@@ -122,8 +129,9 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
     <div className="wfScreen" role="dialog" aria-label="Add a ComfyUI workflow" onDragOver={(e) => { if (!read) e.preventDefault(); }} onDrop={(e) => { if (read) return; e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void get('Reading the file…', () => api.workflowFile(api.pathFor(f))); }}>
       <header className="wfHead"><Icon name="chip" /><h2>{editing ? 'Change a workflow' : req.copy ? 'Your copy of a workflow' : 'Add a ComfyUI workflow'}</h2>{read && <span className="dim small">{Object.keys(read.graph).length} nodes</span>}<span className="sp" />
         {read && !req.profileId && !showDone && <Button size="sm" kind="quiet" icon="back" onClick={() => { setRead(null); setErr(''); setDone(null); }}>Choose another</Button>}
-        {read && !showDone && <Button kind="primary" icon="check" disabled={!!busy} onClick={() => void save()}>Save workflow</Button>}<Button kind="quiet" onClick={onClose}>Close</Button></header>
+        {read && !showDone && <Button icon="create" disabled={!!busy || !output} title="Run it once in ComfyUI with a test picture" onClick={() => void test()}>Test run</Button>}{read && !showDone && <Button kind="primary" icon="check" disabled={!!busy} onClick={() => void save()}>Save workflow</Button>}<Button kind="quiet" onClick={onClose}>Close</Button></header>
       {err && <div style={{ padding: '8px 14px 0' }}><Notice tone="bad">{err}</Notice></div>}
+      {tested && <div style={{ padding: '8px 14px 0' }}><Notice tone={tested.ok ? 'info' : 'bad'}>{tested.text}</Notice></div>}
       {busy && <div className="row" style={{ padding: '10px 16px' }}><Spinner /><span className="small">{busy}</span></div>}
       {showDone ? (
         <div className="wfDone"><Icon name="check" size={34} /><b>“{title}” is ready</b><span className="dim">It is in the model lists (Create, Story; picture models that take a picture also in Edit area and Prepare). Its defaults and LoRAs are in Settings › ComfyUI.</span>

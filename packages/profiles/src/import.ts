@@ -2,6 +2,7 @@
    gives the API graph, everything in it that could be a field of the form (with a guess which of it matters), and what it outputs. */
 import type { Graph, Manifest, Slot } from './manifest.ts';
 import { checkManifest } from './load.ts';
+import { MAIN_NOTE, mainPicture, pictureSize } from './translate.ts';
 
 type Spec = [unknown, Record<string, unknown>?];
 export interface NodeInfo { input?: { required?: Record<string, Spec>; optional?: Record<string, Spec> }; input_order?: { required?: string[]; optional?: string[] }; output?: string[]; output_node?: boolean; display_name?: string }
@@ -181,9 +182,9 @@ export interface Candidate {
   options?: string[]; min?: number; max?: number; integer?: boolean; model?: 'unet' | 'clip' | 'vae' | 'lora' | 'checkpoint'; multiline?: boolean;
   /** a guess that the form should have it, and that it belongs under Advanced */ pick: boolean; advanced?: boolean;
   /** more inputs that take the same value */ also?: { node: string; input: string }[];
-  /** size: where width and height go, or the node whose two outputs they are */ size?: { node?: string; width?: { node: string; input: string }[]; height?: { node: string; input: string }[]; multiple: number; w: number; h: number };
+  /** size: where width and height go, or the node whose two outputs they are */ size?: { /** key of the picture list whose first picture gives the size */ picture?: string; node?: string; width?: { node: string; input: string }[]; height?: { node: string; input: string }[]; multiple: number; w: number; h: number };
   /** pictures: may it be left out (everything that reads it can do without) */ canSkip?: { node: string; input: string }[];
-  /** a growing list of pictures: the node that takes them */ grow?: { node: string; inputPrefix: string; max: number; loader: string; loaderInput: string; then?: { class_type: string; input: string; fixed: Record<string, unknown> } };
+  /** a growing list of pictures: the node that takes them */ grow?: { main?: { node: string; input: string }; node: string; inputPrefix: string; max: number; loader: string; loaderInput: string; then?: { class_type: string; input: string; fixed: Record<string, unknown> } };
   /** LoRAs: the model output they go after */ after?: { node: string; output: number };
   /** a length in frames: fps and the grid (frames = step * n + offset) it can be given in seconds with */ frames?: { fps: number; step: number; offset: number };
 }
@@ -253,7 +254,8 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
     const head = l.prefix.split('.')[0]!, s = info[g[l.node]!.class_type]?.input, spec = opts(s?.required?.[head] ?? s?.optional?.[head]) as { template?: { max?: number; names?: string[] }; max?: number };
     const max = Number(spec.template?.max ?? spec.max ?? spec.template?.names?.length) || 10;
     l.loaders.forEach((x) => inList.add(x.id));
-    add({ key: `${l.node}|${l.prefix}`, type: 'image_list', node: l.node, nodeTitle: titleOf(g, l.node, info), input: l.prefix, label: 'Pictures', value: undefined, pick: true, role: 'reference', grow: { node: l.node, inputPrefix: l.prefix, max: Math.min(30, max), loader: loader.class_type, loaderInput: PICTURE[loader.class_type]!, ...(viaN && viaIn ? { then: { class_type: viaN.class_type, input: viaIn, fixed: Object.fromEntries(Object.entries(viaN.inputs).filter(([k]) => k !== viaIn)) } } : {}) } });
+    const main = mainPicture(g, l.node, l.prefix);
+    add({ key: `${l.node}|${l.prefix}`, type: 'image_list', node: l.node, nodeTitle: titleOf(g, l.node, info), input: l.prefix, label: 'Pictures', value: undefined, pick: true, role: 'reference', grow: { ...(main ? { main } : {}), node: l.node, inputPrefix: l.prefix, max: Math.min(30, max), loader: loader.class_type, loaderInput: PICTURE[loader.class_type]!, ...(viaN && viaIn ? { then: { class_type: viaN.class_type, input: viaIn, fixed: Object.fromEntries(Object.entries(viaN.inputs).filter(([k]) => k !== viaIn)) } } : {}) } });
   }
   for (const id of ids) {
     const cls = g[id]!.class_type;
@@ -264,6 +266,10 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
       add({ key: `${id}|${inp}`, type, node: id, nodeTitle: titleOf(g, id, info), input: inp, label: role === 'first_frame' ? 'First frame' : role === 'last_frame' ? 'Last frame' : type === 'image' ? 'Picture' : type === 'video' ? 'Clip' : 'Sound', value: undefined, pick: true, role, canSkip: skip });
     }
   }
+
+  // no node to set a size on, but the result follows the first picture: scale that picture instead
+  const pics = out.find((c) => c.type === 'image_list' && c.grow!.main), fit = pics && !out.some((c) => c.type === 'size') ? pictureSize(g, pics.grow!.main!.node) : undefined;
+  if (pics && fit) add({ key: `${pics.grow!.main!.node}|size`, type: 'size', node: pics.grow!.main!.node, nodeTitle: titleOf(g, pics.grow!.main!.node, info), input: 'image', label: 'Size', value: undefined, pick: true, role: 'aspect', size: { picture: pics.key, multiple: fit.multiple, w: 0, h: 0 } });
 
   /* everything else that holds a plain value */
   let bestPrompt: { c: Candidate; s: number } | null = null, bestNeg: { c: Candidate; s: number } | null = null;
@@ -332,8 +338,8 @@ export function slotOf(f: FormField): Slot {
     case 'boolean': return { ...base, type: 'boolean', default: (f.default ?? f.value) === true, bind } as Slot;
     case 'image': return { ...base, type: 'image', bind, ...(f.required === false && f.canSkip ? { required: false, whenAbsent: { bypass: [], remove: [f.node], unlink: f.canSkip } } : { required: true }) } as Slot;
     case 'video': case 'audio': return { ...base, type: 'video', bind, ...(f.type === 'audio' ? { media: 'audio' } : {}), ...(f.required === false && f.canSkip ? { required: false, whenAbsent: { bypass: [], remove: [f.node], unlink: f.canSkip } } : { required: true }) } as Slot;
-    case 'image_list': return { ...base, type: 'image_list', min: f.required ? 1 : 0, max: f.max ?? f.grow!.max, autogrow: { node: f.grow!.node, inputPrefix: f.grow!.inputPrefix, loaderTemplate: { class_type: f.grow!.loader, input: f.grow!.loaderInput, ...(f.grow!.then ? { then: [f.grow!.then], output: 0 } : {}) } } } as Slot;
-    case 'size': return { ...base, role: 'aspect', type: 'enum', bind: [{ node: f.node, input: f.input }], customSize: f.size!.node ? { node: f.size!.node, multiple: f.size!.multiple } : { width: f.size!.width, height: f.size!.height, multiple: f.size!.multiple } } as Slot;
+    case 'image_list': return { ...base, type: 'image_list', min: f.required || f.grow!.main ? 1 : 0, max: f.max ?? f.grow!.max, ...(f.grow!.main ? { note: MAIN_NOTE } : {}), autogrow: { ...(f.grow!.main ? { main: f.grow!.main } : {}), node: f.grow!.node, inputPrefix: f.grow!.inputPrefix, loaderTemplate: { class_type: f.grow!.loader, input: f.grow!.loaderInput, ...(f.grow!.then ? { then: [f.grow!.then], output: 0 } : {}) } } } as Slot;
+    case 'size': return { ...base, role: 'aspect', type: 'enum', bind: f.size!.picture ? [] : [{ node: f.node, input: f.input }], customSize: f.size!.picture ? { picture: f.size!.picture, multiple: f.size!.multiple } : f.size!.node ? { node: f.size!.node, multiple: f.size!.multiple } : { width: f.size!.width, height: f.size!.height, multiple: f.size!.multiple } } as Slot;
     case 'loras': return { ...base, type: 'lora_list', max: 8, after: f.after! } as Slot;
   }
 }
@@ -343,7 +349,8 @@ export function buildManifest(o: { id: string; title: string; kind: 'image' | 'v
   const pics = o.fields.filter((f) => f.type === 'image_list').reduce((n, f) => n + (f.max ?? f.grow!.max), 0) + o.fields.filter((f) => f.type === 'image' && f.role === 'reference').length;
   const manifest = {
     id: o.id, version: o.version ?? 1, title: o.title, workflow: 'workflow.json', kind: o.kind, ...(o.guide ? { guide: o.guide } : {}), ...(o.kind === 'video' ? { outputHasAudio: true, frameGrid: { fps: 24 } } : {}),
-    slots: o.fields.map(slotOf), ...(o.kind === 'video' && pics ? { director: { maxRefs: pics, ...(o.fields.some((f) => f.role === 'first_frame') ? { firstFrame: true } : {}) } } : {}),
+    // a picture's size is named after the list's slot; without that list there is nothing to scale
+    slots: o.fields.flatMap((f) => { if (f.type !== 'size' || !f.size!.picture) return [slotOf(f)]; const p = o.fields.find((x) => x.key === f.size!.picture); return p ? [slotOf({ ...f, size: { ...f.size!, picture: p.id } })] : []; }), ...(o.kind === 'video' && pics ? { director: { maxRefs: pics, ...(o.fields.some((f) => f.role === 'first_frame') ? { firstFrame: true } : {}) } } : {}),
     outputs: [{ id: o.outputType, type: o.outputType, node: o.output, kind: o.graph[o.output]?.class_type }],
     requires: { nodeClasses: [...new Set(Object.values(o.graph).map((n) => n.class_type))], models },
   } as unknown as Manifest;

@@ -150,6 +150,7 @@ function applyCustomSize(g: Graph, profile: Profile, input: SlotValues, values: 
   const slot = profile.manifest.slots.find((s) => s.type === 'enum' && s.customSize);
   if (!slot || slot.type !== 'enum' || !slot.customSize) throw new SlotError('This model does not take a custom size.');
   if (typeof w !== 'number' || typeof h !== 'number' || !Number.isFinite(w) || !Number.isFinite(h) || w < 16 || h < 16 || w > 8192 || h > 8192) throw new SlotError('Custom size needs a width and a height between 16 and 8192.');
+  if (!slot.customSize.picture && !slot.bind.length && !slot.customSize.width && !slot.customSize.node) throw new SlotError('This model does not take a custom size.');
   const cs = slot.customSize, nodeId = cs.node, node = nodeId ? g[nodeId] : undefined;
   if (nodeId && !node) throw new SlotError(`Size node ${nodeId} is missing from the workflow`);
   // the user's own rounding (8, 16, 32, 64) wins over the node's: some models need 8, some 32
@@ -215,9 +216,12 @@ function freeId(g: Graph, base: string): string {
 function autogrow(g: Graph, s: Extract<Slot, { type: 'image_list' | 'video_list' | 'audio_list' }>, names: string[]) {
   const target = g[s.autogrow.node]!;
   const { inputPrefix, loaderTemplate: lt } = s.autogrow;
+  const main = 'main' in s.autogrow ? s.autogrow.main : undefined;
+  // the workflow's own first picture stays wired as it is; only its file changes
+  if (main) { if (!names.length) throw new SlotError(`${s.id} needs the picture to work on`); g[main.node]!.inputs[main.input] = names[0]; }
   const old: string[] = [];
   for (const k of Object.keys(target.inputs)) {
-    if (!k.startsWith(inputPrefix)) continue;
+    if (!k.startsWith(inputPrefix) || (main && k === `${inputPrefix}0`)) continue;
     const link = target.inputs[k];
     if (isLink(link)) old.push(link[0]);
     delete target.inputs[k];
@@ -226,6 +230,7 @@ function autogrow(g: Graph, s: Extract<Slot, { type: 'image_list' | 'video_list'
   const base = old.map((id) => g[id]).find((n) => n && n.class_type === lt.class_type);
   const baseInputs = base ? clone(base.inputs) : {};
   names.forEach((name, i) => {
+    if (main && i === 0) return;
     const id = freeId(g, `m_${s.id}`);
     g[id] = { class_type: lt.class_type, inputs: { ...baseInputs, ...(lt.fixed ?? {}), [lt.input]: name }, _meta: { title: `Driftboard ${s.id} ${i + 1}` } };
     let last = id;

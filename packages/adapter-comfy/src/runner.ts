@@ -35,7 +35,7 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
   private current: { jobId: string; promptId: string; cancelled: boolean } | null = null;
   private running = false;
 
-  constructor(private project: Project, private client: ComfyClient, profiles: Profile[], private opts: { preflightTtlMs?: number; pollMs?: number; /** called before each job (e.g. to unload the LLM and free the GPU); errors are ignored */ /** the user's saved defaults for a profile (Settings → ComfyUI); the request's own values win, and the merged set is what the job records */ defaults?: (profileId: string) => SlotValues; beforeJob?: (job: Job) => Promise<unknown> } = {}) {
+  constructor(private project: Project, private client: ComfyClient, profiles: Profile[], private opts: { preflightTtlMs?: number; pollMs?: number; /** called before each job (e.g. to unload the LLM and free the GPU); errors are ignored */ /** the user's saved defaults for a profile (Settings → ComfyUI); the request's own values win, and the merged set is what the job records */ defaults?: (profileId: string) => SlotValues; beforeJob?: (job: Job) => Promise<unknown>; /** a copy of a picture scaled and cropped to exactly this size (for models whose size follows their picture) */ fitPicture?: (file: string, width: number, height: number) => Promise<Buffer> } = {}) {
     super();
     for (const p of profiles) this.profiles.set(p.manifest.id, p);
   }
@@ -123,6 +123,8 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
       const names = new Map<string, string>();
       for (const id of assetIds(profile, values)) names.set(id, await this.uploadAsset(id));
       const applied = applySlots(profile, mapImages(profile, values, (id) => names.get(id)!));
+      const fitted = await this.fitMain(profile, values, applied.values);
+      if (fitted) for (const n of Object.values(applied.graph)) for (const [k, v] of Object.entries(n.inputs)) if (v === fitted.from) n.inputs[k] = fitted.to;
       const wfHash = hashJson(applied.graph);
       await this.project.saveWorkflow(wfHash, JSON.stringify(applied.graph));
       this.project.db.run('UPDATE jobs SET workflow_hash = ? WHERE id = ?', wfHash, job.id);
@@ -187,6 +189,18 @@ export class JobRunner extends EventEmitter<RunnerEvents> {
     const name = await this.client.uploadFile(this.project.assets.pathFor(a), `driftboard_${a.id.slice(0, 24)}.${a.ext}`);
     this.uploaded.set(assetId, name);
     return name;
+  }
+
+  /** The size follows the first picture: send that picture at the size asked for. */
+  private async fitMain(profile: Profile, values: SlotValues, used: SlotValues): Promise<{ from: string; to: string } | null> {
+    const s = profile.manifest.slots.find((x) => x.type === 'enum' && x.customSize?.picture);
+    const id = s && s.type === 'enum' ? (values[s.customSize!.picture!] as string[] | undefined)?.[0] : undefined;
+    const w = used.custom_width, h = used.custom_height;
+    if (!id || typeof w !== 'number' || typeof h !== 'number' || !this.opts.fitPicture) return null;
+    const a = this.project.assets.get(id)!;
+    if (a.width === w && a.height === h) return null;
+    const to = await this.client.upload(await this.opts.fitPicture(this.project.assets.pathFor(a), w, h), `driftboard_${a.id.slice(0, 24)}_${w}x${h}.png`);
+    return { from: await this.uploadAsset(id), to };
   }
 
   private async saveProfileCopy(p: Profile) {

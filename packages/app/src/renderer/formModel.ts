@@ -37,8 +37,10 @@ export function formModel(d: Draft, profile: Manifest, env: FormEnv) {
   /** The size this model starts with: its own default, else pictures / clips, else the project (Settings › Defaults). */
   const dflt = defaultSize(defs, profile, { purpose: 'film' }).choice;
   const dfltMp = (() => { try { return Math.round(resolveSize(dflt, film, null, step).mp * 100) / 100; } catch { return undefined; } })();
+  /** The size follows the first picture: by default keep its shape, at about 1 MP. */
+  const fromPicture = profile.slots.some((s) => s.type === 'enum' && !!s.customSize?.picture);
   /** What the chooser shows: the draft's own choice, else a custom size it already carries, else follow the first frame, else the default. */
-  const choice: SizeChoice = (d.values.__size as SizeChoice | undefined) ?? (d.values.custom_width !== undefined ? { purpose: 'custom', w: Number(d.values.custom_width), h: Number(d.values.custom_height), ...(d.values.custom_multiple ? { step: Number(d.values.custom_multiple) } : {}) } : frame ? { purpose: 'match', mp: dflt.res ? undefined : dflt.mp ?? dfltMp, res: dflt.res, step: dflt.step } : dflt);
+  const choice: SizeChoice = (d.values.__size as SizeChoice | undefined) ?? (d.values.custom_width !== undefined ? { purpose: 'custom', w: Number(d.values.custom_width), h: Number(d.values.custom_height), ...(d.values.custom_multiple ? { step: Number(d.values.custom_multiple) } : {}) } : frame ? { purpose: 'match', mp: dflt.res ? undefined : dflt.mp ?? dfltMp, res: dflt.res, step: dflt.step } : fromPicture ? { purpose: 'match', mp: 1 } : dflt);
   /** The size this generation will run at. */
   const size = sizeUi ? (() => { try { return resolveSize(choice, film, src, step); } catch { return null; } })() : null;
   const durSlot = profile.slots.find((s) => s.type === 'number' && s.role === 'duration') as (Slot & { min?: number; max?: number }) | undefined;

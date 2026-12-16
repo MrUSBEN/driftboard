@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySlots, buildManifest, detect, fieldsOf, readWorkflow, slug, Manifest, type FormField, type ObjectInfo, type Profile } from '../src/index.ts';
+import { applySlots, buildManifest, detect, fieldsOf, readWorkflow, slug, upgradeManifest, Manifest, type FormField, type ObjectInfo, type Profile } from '../src/index.ts';
 
 const info: ObjectInfo = {
   UNETLoader: { input: { required: { unet_name: [['m.safetensors']], weight_dtype: [['default']] } }, output: ['MODEL'] },
@@ -100,4 +100,31 @@ test("%date:...% in a file name is filled in, as ComfyUI's editor does", () => {
   const { graph } = readWorkflow(ui, info); graph['11']!.inputs.filename_prefix = 'a/%date:yyyy-MM-dd%_%date:hhmmss%';
   const { profile } = make(graph); const r = applySlots(profile, { prompt: 'x' });
   assert.match(String(r.graph['11']!.inputs.filename_prefix), /^a\/\d{4}-\d\d-\d\d_\d{6}$/);
+});
+
+test('a picture with a job of its own stays on its loader, and its size can be chosen', () => {
+  const i: ObjectInfo = { ...info,
+    Resize: { input: { required: { input: ['IMAGE'], resize_type: [['stretch to multiple']] } }, output: ['IMAGE'] },
+    GetImageSize: { input: { required: { image: ['IMAGE'] } }, output: ['INT', 'INT'] },
+    Refs: { input: { required: { images: ['COMFY_AUTOGROW_V3', { template: { max: 4 } }] } }, output: ['LATENT'] },
+    Back: { input: { required: { image: ['IMAGE'], reference: ['IMAGE'] } }, output: ['IMAGE'] },
+    Sched: { input: { required: { width: ['INT', {}], height: ['INT', {}] } }, output: ['SIGMAS'] } };
+  const g = { a: { class_type: 'LoadImage', inputs: { image: 'old.png' } }, r: { class_type: 'Resize', inputs: { input: ['a', 0], resize_type: 'stretch to multiple', 'resize_type.multiple': 32 } },
+    s: { class_type: 'GetImageSize', inputs: { image: ['r', 0] } }, d: { class_type: 'Sched', inputs: { width: ['s', 0], height: ['s', 1] } }, f: { class_type: 'Refs', inputs: { 'images.image0': ['r', 0] } },
+    b: { class_type: 'Back', inputs: { image: ['f', 0], reference: ['a', 0], sigmas: ['d', 0] } }, o: { class_type: 'SaveImage', inputs: { images: ['b', 0], filename_prefix: 'x' } } } as unknown as ReturnType<typeof readWorkflow>['graph'];
+  const d = detect(g, i), used = new Set<string>();
+  const fields = d.candidates.filter((c) => c.pick).map((c): FormField => { let id = slug(c.label), n = 2; while (used.has(id)) id = slug(c.label) + n++; used.add(id); return { ...c, id }; });
+  const built = buildManifest({ id: 'p', title: 'p', kind: 'image', output: 'o', outputType: 'image', fields, graph: g });
+  assert.deepEqual(built.problems, []);
+  const p: Profile = { manifest: Manifest.parse(built.manifest), workflow: g, dir: '', guide: '' };
+  const x = applySlots(p, { pictures: ['one.png', 'two.png'], custom_width: 650, custom_height: 500 });
+  assert.equal(x.graph.a!.inputs.image, 'one.png'); assert.deepEqual(x.graph.b!.inputs.reference, ['a', 0]); assert.deepEqual(x.graph.f!.inputs['images.image0'], ['r', 0]);
+  assert.ok(x.graph.f!.inputs['images.image1']); assert.equal(JSON.stringify(x.graph).includes('old.png'), false);
+  assert.deepEqual([x.values.custom_width, x.values.custom_height], [640, 512]);
+  assert.throws(() => applySlots(p, {}), /at least 1|needs/);
+  // a profile saved before pictures had roles is brought up to date from its wiring
+  const old = { ...p.manifest, slots: p.manifest.slots.filter((s) => s.label !== 'Size').map((s) => (s.type === 'image_list' ? { ...s, min: 0, autogrow: { ...s.autogrow, main: undefined } } : s)) };
+  const up = upgradeManifest(old, g);
+  assert.ok(up.slots.some((s) => s.type === 'image_list' && s.min === 1 && s.autogrow.main?.node === 'a'));
+  assert.ok(up.slots.some((s) => s.type === 'enum' && s.customSize?.picture === 'pictures' && s.customSize.multiple === 32));
 });

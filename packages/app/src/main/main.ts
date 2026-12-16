@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { Project, projectFile, isPurged } from '@driftboard/core';
 import { applySlots, loadProfileSet, type Profile } from '@driftboard/profiles';
 import { ComfyPrefs } from './comfyPrefs.ts';
-import { chainReport, joinOffsets, type FrameLevel, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, applyAlphaMask, type MediaOp, type RenderPlan } from '@driftboard/media';
+import { chainReport, joinOffsets, type FrameLevel, measureClip, type ClipDrift, type ClipMeasure, type DriftRef, type Look, type LookManual, smoothJoins, clipSeries, clipLook, lookMap, lookFilter, lookApply, previewFrame, cutMedia, cutFrames, validGuideFrames, frameStats, probe, makePoster, makeProxy, frameAt, lastFrame, renderTimeline, transformMedia, fitImage, applyAlphaMask, type MediaOp, type RenderPlan } from '@driftboard/media';
 import { existsSync, createReadStream, statSync, cpSync, renameSync, rmSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { ComfyClient, JobRunner } from '@driftboard/adapter-comfy';
@@ -114,7 +114,7 @@ let exportOnGpu = false;
 
 function makeRunner() {
   runner?.removeAllListeners();
-  const r = new JobRunner(project!, client, profiles, { beforeJob: (job) => hub.beforeJob(Date.parse(job.created_at)), defaults: (id) => prefs.defaults(id) });
+  const r = new JobRunner(project!, client, profiles, { fitPicture: fitImage, beforeJob: (job) => hub.beforeJob(Date.parse(job.created_at)), defaults: (id) => prefs.defaults(id) });
   runner = r;
   hub.gpuBusy = () => r.busy || exportOnGpu;
   hub.jobsAhead = (at) => !!project && (['queued', 'running'] as const).some((s) => project!.jobs.list(s).some((j) => Date.parse(j.created_at) <= at));
@@ -261,6 +261,7 @@ function register() {
   h('workflowComfy', (p: string) => wf.fromComfy(p));
   h('workflowOpen', (id: string) => wf.open(id));
   h('workflowSave', (d: WorkflowDraft, base?: string) => wf.save(d, base));
+  h('workflowTest', (d: WorkflowDraft) => wf.test(d));
   h('workflowDelete', async (id: string) => {
     const p = profiles.find((x) => x.manifest.id === id); if (!p || p.source !== 'user') return { ok: false, error: 'Only your own workflows can be deleted.' };
     try { await shell.trashItem(p.dir); await reloadProfiles(); optionCache.clear(); runner?.setProfiles(profiles); return { ok: true }; } catch (e) { return { ok: false, error: (e as Error).message }; }

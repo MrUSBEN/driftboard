@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { Manifest, type Graph, type Profile } from './manifest.ts';
+import { upgradeManifest } from './translate.ts';
 
 /** Check a manifest against its workflow: every bound node/input must exist. Returns problems. */
 export function checkManifest(m: Manifest, g: Graph): string[] {
@@ -17,6 +18,8 @@ export function checkManifest(m: Manifest, g: Graph): string[] {
       if (!s.bind && !s.addNode) bad.push(`slot ${s.id}: image slot needs bind or addNode`);
     }
     if (s.type === 'image_list' || s.type === 'video_list' || s.type === 'audio_list') node(s.autogrow.node, `slot ${s.id}`);
+    if (s.type === 'image_list' && s.autogrow.main) { const n = node(s.autogrow.main.node, `slot ${s.id}`); if (n && !(s.autogrow.main.input in n.inputs)) bad.push(`slot ${s.id}: node ${s.autogrow.main.node} has no input "${s.autogrow.main.input}"`); }
+    if (s.type === 'enum' && !s.bind.length && !s.customSize?.picture) bad.push(`slot ${s.id}: nothing to set`);
     if (s.type === 'video') {
       for (const b of s.bind) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs)) bad.push(`slot ${s.id}: node ${b.node} has no input "${b.input}"`); }
       for (const b of s.whenAbsent?.bypass ?? []) { const n = node(b.node, `slot ${s.id}`); if (n && !(b.input in n.inputs)) bad.push(`slot ${s.id}: bypass node ${b.node} has no input "${b.input}"`); }
@@ -36,8 +39,9 @@ export function checkManifest(m: Manifest, g: Graph): string[] {
 
 export async function loadProfile(dir: string): Promise<Profile> {
   const raw = JSON.parse(await fs.readFile(path.join(dir, 'manifest.json'), 'utf8'));
-  const manifest = Manifest.parse(raw);
+  let manifest = Manifest.parse(raw);
   const workflow = JSON.parse(await fs.readFile(path.join(dir, manifest.workflow), 'utf8')) as Graph;
+  manifest = upgradeManifest(manifest, workflow);
   const problems = checkManifest(manifest, workflow);
   if (problems.length) throw new Error(`Profile ${manifest.id}: ${problems.join('; ')}`);
   let guide = '';

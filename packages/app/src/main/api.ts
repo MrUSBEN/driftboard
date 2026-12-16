@@ -211,6 +211,7 @@ export interface AppApi {
   workflowComfyList(): Promise<{ path: string; modified: number }[]>;
   workflowComfy(path: string): Promise<import('./workflows.ts').WorkflowRead>;
   workflowOpen(profileId: string): Promise<import('./workflows.ts').WorkflowOpened>;
+  workflowTest(d: import('./workflows.ts').WorkflowDraft): Promise<{ ok: true; seconds: number } | { ok: false; error: string }>;
   workflowSave(d: import('./workflows.ts').WorkflowDraft, base?: string): Promise<{ ok: true; id: string } | { ok: false; error: string }>;
   workflowDelete(profileId: string): Promise<{ ok: true } | { ok: false; error: string }>;
   /** Edit area (see renderer/editArea). */

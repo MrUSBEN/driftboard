@@ -4,7 +4,9 @@ import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { execFile } from 'node:child_process';
 import { ffmpegPath } from '@driftboard/media';
-import { buildManifest, detect, fieldsOf, loadProfile, readWorkflow, slug, type Detected, type FormField, type Graph, type Manifest, type ObjectInfo, type Profile } from '@driftboard/profiles';
+import { ComfyClient } from '@driftboard/adapter-comfy';
+import { randomUUID } from 'node:crypto';
+import { applySlots, buildManifest, upgradeManifest, Manifest as ManifestSchema, detect, fieldsOf, loadProfile, readWorkflow, slug, type Detected, type FormField, type Graph, type Manifest, type ObjectInfo, type Profile } from '@driftboard/profiles';
 
 export interface WorkflowDraft { id?: string; title: string; kind: 'image' | 'video' | 'audio'; output: string; outputType: 'image' | 'video' | 'audio'; fields: FormField[]; graph: Graph; guide?: string }
 export type WorkflowRead = { ok: true; name: string; graph: Graph; warnings: string[]; detected: Detected } | { ok: false; error: string };
@@ -34,6 +36,8 @@ export function parseMeta(text: string): Record<string, string> {
   push(); return tags;
 }
 const mediaTags = (file: string) => new Promise<Record<string, string>>((res) => execFile(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-i', file, '-f', 'ffmetadata', '-'], { maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (_e, out) => res(parseMeta(String(out)))));
+
+const testPicture = () => new Promise<Buffer>((res, rej) => execFile(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=512x512', '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], { encoding: 'buffer', maxBuffer: 16 * 1024 * 1024, windowsHide: true }, (e, out) => (e ? rej(e) : res(out as Buffer))));
 
 export class Workflows {
   private info: { at: number; v: ObjectInfo } | null = null;
@@ -79,6 +83,32 @@ export class Workflows {
       const p = this.o.profiles().find((x) => x.manifest.id === id); if (!p) throw new Error('This workflow is gone.');
       const info = await this.objectInfo();
       return { ok: true, name: p.manifest.title, graph: p.workflow, warnings: [], detected: detect(p.workflow, info), fields: fieldsOf(p.manifest, p.workflow, info), manifest: p.manifest, source: p.source ?? 'bundled' };
+    } catch (e) { return { ok: false, error: (e as Error).message }; }
+  }
+  /** Run the workflow once, as the form would, with a plain test picture and a small size: ComfyUI's own answer says whether it works. */
+  async test(d: WorkflowDraft): Promise<{ ok: true; seconds: number } | { ok: false; error: string }> {
+    try {
+      const built = buildManifest({ ...d, title: d.title.trim() || 'Test', id: 'test-run', version: 1 });
+      if (built.problems.length) throw new Error(built.problems[0]);
+      const manifest = upgradeManifest(ManifestSchema.parse(built.manifest), d.graph), client = new ComfyClient({ baseUrl: this.base() }), started = Date.now();
+      let picture: string | undefined;
+      const pic = async () => (picture ??= await client.upload(await testPicture(), 'driftboard_test.png'));
+      const values: Record<string, unknown> = {};
+      for (const s of manifest.slots) {
+        if (s.type === 'image' && s.required) values[s.id] = await pic();
+        if (s.type === 'image_list' && s.min > 0) values[s.id] = Array(s.min).fill(await pic());
+        if ((s.type === 'video' && s.required) || ((s.type === 'video_list' || s.type === 'audio_list') && s.min > 0)) throw new Error('This workflow needs a clip or a sound: a test run cannot make one. Save it and try it in Create.');
+        if (s.type === 'text') { const own = d.graph[s.bind[0]!.node]?.inputs[s.bind[0]!.input]; values[s.id] = (typeof own === 'string' && own.trim()) || (s.required ? 'a red apple on a wooden table' : ''); }
+        if (s.type === 'enum' && s.customSize?.picture) { values.custom_width = 512; values.custom_height = 512; }
+      }
+      const g = applySlots({ manifest, workflow: d.graph, dir: '', guide: '' }, values).graph, id = randomUUID();
+      await client.submit(g, id);
+      const end = await client.waitFor(id, () => {});
+      if (end.type === 'error') throw new Error(end.nodeType ? `${end.nodeType}: ${end.message}` : end.message);
+      if (end.type !== 'success') throw new Error('The test run did not finish.');
+      const h = await client.history(id);
+      if (!h?.files.some((f) => f.nodeId === d.output)) throw new Error('It ran, but the result node gave no file.');
+      return { ok: true, seconds: Math.round((Date.now() - started) / 100) / 10 };
     } catch (e) { return { ok: false, error: (e as Error).message }; }
   }
   /** Save as a profile of the user. `base`: the profile it was opened from; its parts that are not single fields (held frames, pins, switches) stay. */

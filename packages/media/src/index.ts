@@ -190,3 +190,8 @@ export async function cutMedia(src: string, dest: string, o: { start: number; en
 
 export * from './continuity.ts';
 export { renderTimeline, buildRenderArgs, frameSpans, countFrames, cutPiece, joinWithSound, type RenderPlan, type RenderClip } from './render.ts';
+
+/** A picture scaled and centre-cropped to exactly this size, as PNG bytes. */
+export function fitImage(file: string, width: number, height: number): Promise<Buffer> {
+  return new Promise((res, rej) => execFile(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-i', file, '-vf', `scale=${width}:${height}:force_original_aspect_ratio=increase:flags=lanczos,crop=${width}:${height}`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], { encoding: 'buffer', maxBuffer: 256 * 1024 * 1024, windowsHide: true }, (e, out) => (e ? rej(e) : res(out as Buffer))));
+}

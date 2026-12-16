@@ -207,7 +207,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
   /** One strip for everything the model is given; it stays in view while the prompt is written. */
   const strip = (
     <div className="refStrip">
-      <div className="refHead"><Icon name="import" size="s" /><b>{listImg ? 'References' : 'Inputs'}</b><span className="xs faint">{listImg ? `up to ${capText}` : ''}</span><span className="sp" /><span className="xs faint">@ in the prompt points at one</span></div>
+      <div className="refHead"><Icon name="import" size="s" /><b>{listImg?.type === 'image_list' && listImg.autogrow.main ? 'Pictures' : listImg ? 'References' : 'Inputs'}</b>{listImg?.type === 'image_list' && listImg.autogrow.main ? <InfoTip>Picture 1 is the one being edited; the others are references.</InfoTip> : null}<span className="xs faint">{listImg ? `up to ${capText}` : ''}</span><span className="sp" /><span className="xs faint">@ in the prompt points at one</span></div>
       <div className="refRow">
         {seamPic && holds && (
           <div className="slotTile seam" data-peek={seamPic} title="The last frame of the clip this one carries on from. Enhance it (Prepare) and it is pinned at the end of the held frames, so the clip goes on from a sharp picture.">
