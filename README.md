@@ -195,7 +195,7 @@ Unsloth needs permission before Driftboard can load and unload its models. Pick 
 
 ## Using your own models
 
-- **Add your own ComfyUI workflow** in **Settings → ComfyUI**. You choose which controls appear.
+- **Add your own ComfyUI workflow** in **Settings → ComfyUI**. You choose which controls appear, and **Test run** checks that it works.
 - **Change model files and defaults** on the same page.
 - **Change how the assistant writes** in **Settings → Guides**. You can reset to the original at any time.
 - **Other writing assistants** that work like OpenAI's service can chat, but you have to unload their models yourself.
@@ -218,6 +218,25 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
+<summary><b>0.4.3</b> (16 Dec 2026): your ComfyUI workflows import properly</summary>
+
+**Edit models work like the built-in ones**
+- A workflow with a picture to edit (for example Ideogram 4.6 Edit) keeps picture 1 as the one being edited and the others as references. Every part of the workflow reads your picture, not the one it was saved with.
+- Where the result takes its size from that picture, you get the usual size chooser; the picture is scaled before it is sent.
+- Workflows you added earlier are brought up to date when the app loads them.
+
+**Fewer dead ends when adding a workflow**
+- **Test run** tries it once in ComfyUI and shows ComfyUI's own error if it fails.
+- A LoRA you do not have is left out, and the screen says which. Other missing files get a chooser.
+- A node that needs an LLM server to write the prompt can be swapped for a plain prompt box. It is only done when you click, and can be put back.
+- The prompt is no longer guessed from an instruction text, a LoRA trigger word or a setting.
+- Nodes that are given the same pictures share one field.
+- Parts switched off in ComfyUI are left out, and a resize step goes with its optional picture.
+- Workflows that run in a loop, or make no picture, clip or sound, say so.
+
+</details>
+
+<details>
 <summary><b>0.4.1</b> (12 Dec 2026): clean-up after the Batch tab</summary>
 
 - Leftovers of the removed Story and Auto screens are gone: the take badges and Pick / Approve / Reject, **Arrange canvas by scene**, the Director and Storyboard guides, the Director thinking setting and old wording in menus, hints and dialogs.
