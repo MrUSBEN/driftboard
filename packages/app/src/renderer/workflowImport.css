@@ -13,3 +13,6 @@
 .wfSet { display:flex; flex-direction:column; gap:8px; } .wfPrev { pointer-events:none; opacity:.85; } .wfPrev .lbl, .wfPrev .field > .lbl { display:none; }
 .wfDone { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; padding:20px; } .wfDone .dim { max-width:560px; }
 .wfFieldH > svg:first-child, .wfFieldH > .ic:first-child { stroke-width:3; flex:none; }
+.wfSteps { display:flex; gap:12px; list-style:none; margin:0 0 0 8px; padding:0; font-size:12px; color:var(--faint); white-space:nowrap; } .wfSteps li.on { color:var(--text); font-weight:600; }
+.wfTop { overflow:auto; min-height:0; } .wfNotes { font-size:12.5px; max-height:30vh; overflow:auto; flex:none; overflow-wrap:anywhere; }
+.wfChecks { list-style:none; margin:0 auto; padding:18px; width:min(680px, 100%); overflow:auto; display:flex; flex-direction:column; gap:12px; box-sizing:border-box; } .wfChecks li { display:flex; gap:10px; min-width:0; overflow-wrap:anywhere; } .wfChecks li > :first-child { flex:none; margin-top:2px; } .wfChecks li.bad { color:var(--bad); } .wfChecks li.warn > :first-child { color:var(--warn); }

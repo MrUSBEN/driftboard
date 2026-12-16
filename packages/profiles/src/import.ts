@@ -37,6 +37,11 @@ interface Wire { from: string; fromSlot: number; to: string; toSlot: number }
 interface Sub { id: string; name?: string; nodes: UiNode[]; links: unknown[]; inputs?: { name: string }[]; outputs?: { name: string }[] }
 interface Flat { id: string; n: UiNode; over: Map<string, unknown> }
 const SKIP = new Set(['Note', 'MarkdownNote']);
+/** What the workflow's author wrote in it, also inside subgraphs. Shown as it is; it never decides anything. */
+function notesOf(ui: { nodes?: UiNode[]; definitions?: { subgraphs?: Sub[] } }): string[] {
+  const all = [...(ui.nodes ?? []), ...(ui.definitions?.subgraphs ?? []).flatMap((s) => s.nodes)];
+  return [...new Set(all.filter((n) => SKIP.has(n.type)).map((n) => String((Array.isArray(n.widgets_values) ? n.widgets_values[0] : undefined) ?? '').trim()).filter(Boolean))];
+}
 
 const wiresOf = (links: unknown[]): (Wire & { id: number })[] => links.filter(Boolean).map((l) => (Array.isArray(l) ? { id: Number(l[0]), from: String(l[1]), fromSlot: Number(l[2]), to: String(l[3]), toSlot: Number(l[4]) } : (() => { const o = l as { id: number; origin_id: unknown; origin_slot: number; target_id: unknown; target_slot: number }; return { id: o.id, from: String(o.origin_id), fromSlot: o.origin_slot, to: String(o.target_id), toSlot: o.target_slot }; })()));
 
@@ -170,12 +175,12 @@ export function prune(g: Graph, info: ObjectInfo): Graph {
 }
 
 /** A workflow file's content: API format, the editor's format, or either inside {"prompt": ...} / {"workflow": ...}. */
-export function readWorkflow(raw: unknown, info: ObjectInfo): { graph: Graph; warnings: string[] } {
+export function readWorkflow(raw: unknown, info: ObjectInfo): { graph: Graph; warnings: string[]; notes?: string[] } {
   let o = raw as Record<string, unknown>;
   if (typeof raw === 'string') { try { o = JSON.parse(raw) as Record<string, unknown>; } catch { throw new ImportError('This is not a workflow: the file is not JSON.'); } }
   if (!o || typeof o !== 'object') throw new ImportError('This is not a ComfyUI workflow.');
   for (const k of ['prompt', 'workflow'] as const) if (o[k] && typeof o[k] === 'object' && !('class_type' in (o[k] as object))) { try { return readWorkflow(o[k], info); } catch { /* the other one */ } }
-  if (Array.isArray((o as { nodes?: unknown }).nodes)) return uiToApi(o as unknown as Parameters<typeof uiToApi>[0], info);
+  if (Array.isArray((o as { nodes?: unknown }).nodes)) return { ...uiToApi(o as unknown as Parameters<typeof uiToApi>[0], info), notes: notesOf(o as Parameters<typeof notesOf>[0]) };
   const ids = Object.entries(o).filter(([, v]) => v && typeof v === 'object' && typeof (v as { class_type?: unknown }).class_type === 'string');
   if (!ids.length) throw new ImportError('No nodes were found in this file. Save it in ComfyUI with Export, or Export (API).');
   const graph = Object.fromEntries(ids.map(([id, v]) => [id, { ...(v as object), inputs: { ...((v as { inputs?: object }).inputs ?? {}) } }])) as Graph;
@@ -193,6 +198,7 @@ const SOUND_IN: Record<string, string> = { LoadAudio: 'audio', VHS_LoadAudioUplo
 export type FieldType = 'text' | 'number' | 'enum' | 'boolean' | 'image' | 'video' | 'audio' | 'image_list' | 'size' | 'loras';
 /** One thing the form can show. */
 export interface Candidate {
+  /** why the app guessed what it is */ why?: string;
   key: string; type: FieldType; node: string; nodeTitle: string; input: string; label: string; value: unknown; role?: string;
   options?: string[]; min?: number; max?: number; integer?: boolean; model?: 'unet' | 'clip' | 'vae' | 'lora' | 'checkpoint'; multiline?: boolean;
   /** a guess that the form should have it, and that it belongs under Advanced */ pick: boolean; advanced?: boolean;
@@ -203,7 +209,21 @@ export interface Candidate {
   /** LoRAs: the model output they go after */ after?: { node: string; output: number };
   /** a length in frames: fps and the grid (frames = step * n + offset) it can be given in seconds with */ frames?: { fps: number; step: number; offset: number };
 }
-export interface Detected { candidates: Candidate[]; outputs: { node: string; title: string; type: 'image' | 'video' | 'audio' }[]; kind: 'image' | 'video' | 'audio'; missing: string[]; /** model files ComfyUI does not have, with what it has instead */ noFiles: MissingFile[]; /** it repeats itself: a batch tool, not one generation */ loop: boolean; /** nodes that have an LLM write the prompt, where a plain text box could stand instead */ writers: { node: string; title: string }[] }
+export interface Detected { candidates: Candidate[]; outputs: { node: string; title: string; type: 'image' | 'video' | 'audio' }[]; kind: 'image' | 'video' | 'audio'; missing: string[]; /** model files ComfyUI does not have, with what it has instead */ noFiles: MissingFile[]; /** it repeats itself: a batch tool, not one generation */ loop: boolean; /** nodes that have an LLM write the prompt, where a plain text box could stand instead */ writers: { node: string; title: string }[]; /** no result node: core save nodes that could be added */ saves: SaveOffer[] }
+export interface SaveOffer { from: [string, number]; title: string; type: 'image' | 'video' | 'audio'; class_type: string; input: string; fixed: Record<string, unknown> }
+const SAVERS = [['VIDEO', 'video', 'SaveVideo'], ['IMAGE', 'image', 'SaveImage'], ['AUDIO', 'audio', 'SaveAudio']] as const;
+/** Outputs nothing reads that ComfyUI's own save node could keep: clips first, then the node furthest down. */
+function saveOffers(g: Graph, info: ObjectInfo): SaveOffer[] {
+  const read = new Set(Object.values(g).flatMap((n) => Object.values(n.inputs).filter(isLink).map((v) => `${v[0]}|${v[1]}`)));
+  const depth = (id: string, seen = new Set<string>()): number => { if (seen.has(id) || !g[id]) return 0; seen.add(id); for (const v of Object.values(g[id]!.inputs)) if (isLink(v)) depth(v[0], seen); return seen.size; };
+  return SAVERS.flatMap(([t, type, cls]) => {
+    const ni = info[cls]; if (!ni) return [];
+    const all = order(ni), input = all.find(([, s]) => typeOf(s) === t)?.[0]; if (!input) return [];
+    const fixed: Record<string, unknown> = {};
+    for (const [k, s, req] of all) if (req && k !== input) { const d = opts(s).default ?? choices(s)?.[0] ?? (k === 'filename_prefix' ? 'driftboard' : undefined); if (d !== undefined) fixed[k] = d; }
+    return Object.keys(g).flatMap((id) => (info[g[id]!.class_type]?.output ?? []).flatMap((o, i) => (o === t && !read.has(`${id}|${i}`) && !(PICTURE[g[id]!.class_type]) ? [{ from: [id, i] as [string, number], title: titleOf(g, id, info), type, class_type: cls, input, fixed }] : []))).sort((a, b) => depth(b.from[0]) - depth(a.from[0]));
+  });
+}
 export interface MissingFile { node: string; input: string; value: string; title: string; options: string[]; lora: boolean }
 
 const pretty = (s: string) => { const t = s.replace(/^.*\./, '').replace(/_/g, ' ').trim(); return t ? t[0]!.toUpperCase() + t.slice(1) : s; };
@@ -358,13 +378,27 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
     let end = id; for (let i = 0; i < 20; i++) { const n = readers(end, 0).map((r) => r.node).find((x) => /lora/i.test(g[x]!.class_type) && (info[g[x]!.class_type]?.output ?? [])[0] === 'MODEL'); if (!n) break; end = n; }
     add({ key: `${end}|loras`, type: 'loras', node: end, nodeTitle: titleOf(g, end, info), input: '', label: loader.length > 1 ? `LoRAs (${titleOf(g, id, info)})` : 'LoRAs', value: undefined, pick: true, after: { node: end, output: 0 } });
   }
+  const why = (c: Candidate): string | undefined => {
+    if (c.role === 'prompt') return pos.has(c.node) ? 'Its text steers what is made' : 'The text that looks most like a prompt';
+    if (c.role === 'negative_prompt') return neg.has(c.node) ? 'Its text steers what to avoid' : 'It is named negative';
+    if (c.role === 'seed') return 'It is named seed';
+    if (c.role === 'duration') return c.frames ? 'A frame count, shown in seconds' : 'A length in seconds';
+    if (c.role === 'first_frame') return 'It goes into the start frame';
+    if (c.role === 'last_frame') return 'It goes into the end frame';
+    if (c.type === 'size') return c.size!.picture ? 'The result takes its size from picture 1' : c.size!.node ? 'This node works out the size' : 'Width and height go here';
+    if (c.type === 'image_list') return c.grow!.main ? 'A list of pictures; the workflow measures the first' : 'A node that takes a list of pictures';
+    if (c.type === 'image' || c.type === 'video' || c.type === 'audio') return 'A file loader in the workflow';
+    if (c.type === 'loras') return 'Added after the model loader';
+    return undefined;
+  };
+  for (const c of out) if (c.pick) c.why = why(c);
   const rankOf = (c: Candidate) => ({ prompt: 0, negative_prompt: 1, first_frame: 2, last_frame: 3, reference: 4, reference_video: 5, reference_audio: 6, duration: 7, aspect: 8, seed: 10 } as Record<string, number>)[c.role ?? ''] ?? (c.type === 'loras' ? 9 : c.model ? 30 : c.advanced ? 20 : 15);
   out.sort((a, b) => Number(b.pick) - Number(a.pick) || rankOf(a) - rankOf(b));
   const noFiles: MissingFile[] = [];
   for (const id of ids) for (const [k, v] of Object.entries(g[id]!.inputs)) if (typeof v === 'string' && /[.](safetensors|ckpt|pt|pth|gguf|sft)$/i.test(v)) { const l = choices(specOf(info, g[id]!.class_type, k)?.spec); if (l?.length && !l.includes(v)) noFiles.push({ node: id, input: k, value: v, title: titleOf(g, id, info), options: l, lora: /lora/i.test(k) || /lora/i.test(g[id]!.class_type) }); }
   // a writer of its own takes instructions and what to say, and gives text; one that runs on a loaded text encoder needs no server
   const writers = info[PLAIN_PROMPT] ? ids.filter((id) => { const i = g[id]!.inputs; return 'system_prompt' in i && 'prompt' in i && !('clip' in i) && (info[g[id]!.class_type]?.output ?? [])[0] === 'STRING'; }).map((id) => ({ node: id, title: titleOf(g, id, info) })) : [];
-  return { candidates: out, outputs, kind, noFiles, writers, loop: ids.some((x) => /forloopstart|whileloopstart|videomanager/i.test(g[x]!.class_type)), missing: [...new Set(ids.map((i) => g[i]!.class_type).filter((c) => !info[c]))] };
+  return { candidates: out, outputs, kind, noFiles, writers, saves: outputs.length ? [] : saveOffers(g, info), loop: ids.some((x) => /forloopstart|whileloopstart|videomanager/i.test(g[x]!.class_type)), missing: [...new Set(ids.map((i) => g[i]!.class_type).filter((c) => !info[c]))] };
 }
 
 /* ------------------------------------------------------------------ the form -> a profile */

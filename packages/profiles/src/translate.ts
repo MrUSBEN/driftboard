@@ -74,6 +74,14 @@ export function swapFile(g: Graph, at: { node: string; input: string; options: s
   return out;
 }
 
+/** ComfyUI's own save node on an output nothing keeps, for a workflow that has no result. */
+export function addSave(g: Graph, at: { from: [string, number]; class_type: string; input: string; fixed: Record<string, unknown> }): { graph: Graph; node: string } {
+  const out = JSON.parse(JSON.stringify(g)) as Graph;
+  let node = 'm_save'; for (let n = 2; out[node]; n++) node = `m_save_${n}`;
+  out[node] = { class_type: at.class_type, inputs: { ...at.fixed, [at.input]: at.from }, _meta: { title: 'Result' } };
+  return { graph: out, node };
+}
+
 /** ComfyUI's own plain text box in place of a node that has an LLM server write the prompt: it keeps the id, so whatever read the text still does. */
 export const PLAIN_PROMPT = 'PrimitiveStringMultiline';
 export function plainPrompt(g: Graph, id: string): Graph {

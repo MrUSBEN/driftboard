@@ -6,7 +6,7 @@ import { confirmUser } from './Ask.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
 import { Button, IconButton, Notice, Seg, Spinner, Toggle, InfoTip } from './ui/ui.tsx';
 import type { Candidate, FormField, MissingFile } from '@driftboard/profiles/src/import.ts';
-import { plainPrompt, swapFile } from '@driftboard/profiles/src/translate.ts';
+import { addSave, plainPrompt, swapFile } from '@driftboard/profiles/src/translate.ts';
 import type { WorkflowRead } from '../main/workflows.ts';
 import './workflowImport.css';
 
@@ -45,10 +45,11 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
   const [fields, setFields] = useState<FormField[]>([]);
   const [q, setQ] = useState(''), [open, setOpen] = useState<string | null>(null), [drag, setDrag] = useState<number | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [step, setStep] = useState<'setup' | 'check'>('setup'), [all, setAll] = useState(false);
   const editing = done ?? (req.profileId && !req.copy ? req.profileId : undefined);
 
   const take = (r: Read, f?: FormField[]) => {
-    setRead(r); setErr(''); setTitle(r.name); setKind(r.detected.kind); setOutput(r.detected.outputs[0]?.node ?? '');
+    setRead(r); setErr(''); setStep('setup'); setTitle(r.name); setKind(r.detected.kind); setOutput(r.detected.outputs[0]?.node ?? '');
     const used = new Set<string>();
     setFields(f ?? r.detected.candidates.filter((c) => c.pick).map((c) => { const id = idFor(c, used); used.add(id); return { ...c, id, required: isMedia(c) ? !c.canSkip : undefined }; }));
   };
@@ -76,7 +77,14 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
     setBusy('Reading the workflow…'); setErr('');
     const r = await api.workflowText(JSON.stringify(plainPrompt(read.graph, node))).catch((e: Error) => ({ ok: false as const, error: e.message }));
     setBusy(''); if (!r.ok) return setErr(r.error);
-    take({ ...r, name }); setBeforeSwap(was);
+    take({ ...r, name, notes: was.read.notes }); setBeforeSwap(was);
+  };
+  const useSave = async (i: number) => {
+    if (!read) return; const at = read.detected.saves[i]!, name = title, notes = read.notes;
+    setBusy('Reading the workflow…'); setErr('');
+    const r = await api.workflowText(JSON.stringify(addSave(read.graph, at).graph)).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setBusy(''); if (!r.ok) return setErr(r.error);
+    take({ ...r, name, notes, warnings: read.warnings });
   };
   const undoBox = () => { if (!beforeSwap) return; setRead(beforeSwap.read); setFields(beforeSwap.fields); setBeforeSwap(null); };
   const noResult = !!read && !read.detected.outputs.length;
@@ -107,7 +115,8 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
     const ot = read.detected.outputs.find((o) => o.node === output)?.type ?? kind;
     const ids = fields.map((f) => f.id), dup = ids.find((x, i) => ids.indexOf(x) !== i); if (dup) return setErr(`Two fields share the id "${dup}": rename one.`);
     if (!output) return setErr('Choose which node gives the result.');
-    if (!fields.some((f) => f.role === 'prompt') && !(await confirmUser('No prompt field?', 'None of the ticked fields is marked as the prompt, so the form will have no prompt box.', 'Save anyway'))) return;
+    const open = checks.filter((c) => c.state !== 'ok').map((c) => c.text);
+    if (open.length && !(await confirmUser('Save before every check passes?', open.join(' · '), 'Save anyway'))) return;
     setBusy('Saving…'); const r = await api.workflowSave({ id: editing, title, kind, output, outputType: ot, fields, graph: read.graph, guide: guide || undefined }, req.profileId); setBusy('');
     if (!r.ok) return setErr(r.error);
     window.dispatchEvent(new Event('driftboard-profiles')); setDone(r.id); setShowDone(true); notify(`“${title}” is saved: it is in every model list now.`);
@@ -120,6 +129,21 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
   }, [q, read]);
   const noFile = read?.detected.noFiles ?? [];
   const ready = !!done && profiles.some((p) => p.id === done);
+  /* what stands between this and a form that works, each with what to do about it */
+  const ids = fields.map((f) => f.id), twice = ids.find((x, i) => ids.indexOf(x) !== i);
+  const checks: { state: 'ok' | 'warn' | 'bad' | 'todo'; text: string; next?: string; lines?: string[] }[] = !read ? [] : [
+    read.detected.missing.length ? { state: 'bad', text: 'Nodes are missing from your ComfyUI', next: `Install them, then open this again: ${read.detected.missing.join(', ')}` } : { state: 'ok', text: 'ComfyUI has every node' },
+    noFile.length ? { state: 'bad', text: 'Files are missing from your ComfyUI', next: 'Go back and choose what to use instead.', lines: noFile.map((f) => f.value) } : { state: 'ok', text: 'Every model file is there' },
+    output ? { state: 'ok', text: 'A result node is chosen' } : { state: 'bad', text: 'No result node', next: 'Go back and choose one, or add a save node.' },
+    ...(read.detected.loop ? [{ state: 'warn' as const, text: 'The workflow runs in a loop', next: 'Import one that makes a single result.' }] : []),
+    !fields.length ? { state: 'bad', text: 'The form is empty', next: 'Go back and tick at least one setting.' } : twice ? { state: 'bad', text: `Two fields share the id "${twice}"`, next: 'Go back and leave one out.' }
+      : fields.some((f) => f.role === 'prompt') ? { state: 'ok', text: 'The form has a prompt box' } : { state: 'warn', text: 'No prompt box', next: 'If it should have one, go back and set a text field to “The prompt”.' },
+    !tested ? { state: 'todo', text: 'Not tested yet', next: 'Test run does one generation in ComfyUI with a test picture.' }
+      : tested.ok ? { state: 'ok', text: tested.text } : { state: 'bad', text: 'The test run failed', next: 'Go back to change the field it names, then test again.', lines: tested.text.replace(/^ComfyUI rejected the workflow: */, '').split('; ').filter(Boolean) },
+  ];
+  const noteLines = useMemo(() => (read?.notes ?? []).join('\n').split('\n').map((l) => l.trim()).filter(Boolean), [read]);
+  /** the line of the author's notes that names this setting */
+  const hint = (c: Candidate) => (c.input.length > 3 && !/^(image|text|value|model)$/.test(c.input) ? noteLines.find((l) => l.toLowerCase().includes(c.input.toLowerCase())) : undefined);
   const valueOf = (c: Candidate) => (c.type === 'size' ? (c.size!.picture ? 'from the picture' : c.size!.node || !c.size!.w ? 'size node' : `${c.size!.w}×${c.size!.h}`) : c.type === 'loras' ? 'add LoRAs here' : c.type === 'image_list' ? `up to ${c.grow!.max}` : String(c.value ?? ''));
 
   const settingsOf = (f: FormField) => (
@@ -143,11 +167,15 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
 
   return (
     <div className="wfScreen" role="dialog" aria-label="Add a ComfyUI workflow" onDragOver={(e) => { if (!read) e.preventDefault(); }} onDrop={(e) => { if (read) return; e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void get('Reading the file…', () => api.workflowFile(api.pathFor(f))); }}>
-      <header className="wfHead"><Icon name="chip" /><h2>{editing ? 'Change a workflow' : req.copy ? 'Your copy of a workflow' : 'Add a ComfyUI workflow'}</h2>{read && <span className="dim small">{Object.keys(read.graph).length} nodes</span>}<span className="sp" />
-        {read && !req.profileId && !showDone && <Button size="sm" kind="quiet" icon="back" onClick={() => { setRead(null); setErr(''); setDone(null); setBeforeSwap(null); }}>Choose another</Button>}
-        {read && !showDone && <Button icon="create" disabled={!!busy || !output || noResult} title="Run it once in ComfyUI with a test picture" onClick={() => void test()}>Test run</Button>}{read && !showDone && <Button kind="primary" icon="check" disabled={!!busy || noResult} onClick={() => void save()}>Save workflow</Button>}<Button kind="quiet" onClick={onClose}>Close</Button></header>
+      <header className="wfHead"><Icon name="chip" /><h2>{editing ? 'Change a workflow' : req.copy ? 'Your copy of a workflow' : 'Add a ComfyUI workflow'}</h2>
+        {!showDone && <ol className="wfSteps" aria-label="Steps">{['Pick', 'Set up', 'Test and save'].map((n, i) => <li key={n} className={i === (!read ? 0 : step === 'setup' ? 1 : 2) ? 'on' : ''} aria-current={i === (!read ? 0 : step === 'setup' ? 1 : 2) ? 'step' : undefined}>{i + 1} {n}</li>)}</ol>}<span className="sp" />
+        {read && !showDone && step === 'setup' && !req.profileId && <Button size="sm" kind="quiet" icon="back" onClick={() => { setRead(null); setErr(''); setDone(null); setBeforeSwap(null); }}>Choose another</Button>}
+        {read && !showDone && step === 'setup' && <Button kind="primary" disabled={!!busy || noResult} onClick={() => setStep('check')}>Next</Button>}
+        {read && !showDone && step === 'check' && <><Button kind="quiet" icon="back" onClick={() => setStep('setup')}>Back</Button>
+          <Button icon="create" disabled={!!busy || !output || noResult} title="Run it once in ComfyUI with a test picture" onClick={() => void test()}>Test run</Button>
+          <Button kind="primary" icon="check" disabled={!!busy || noResult} onClick={() => void save()}>Save workflow</Button></>}
+        <Button kind="quiet" onClick={onClose}>Close</Button></header>
       {err && <div style={{ padding: '8px 14px 0' }}><Notice tone="bad">{err}</Notice></div>}
-      {tested && <div style={{ padding: '8px 14px 0' }}><Notice tone={tested.ok ? 'info' : 'bad'}>{tested.text}</Notice></div>}
       {busy && <div className="row" style={{ padding: '10px 16px' }}><Spinner /><span className="small">{busy}</span></div>}
       {showDone ? (
         <div className="wfDone"><Icon name="check" size={34} /><b>“{title}” is ready</b><span className="dim">It is in the model lists (Create, Story; picture models that take a picture also in Edit area and Prepare). Its defaults and LoRAs are in Settings › ComfyUI.</span>
@@ -160,6 +188,8 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
             {list === null ? <Spinner /> : list.length ? <><input className="inp" placeholder="Search" aria-label="Search ComfyUI workflows" value={lq} onChange={(e) => setLq(e.target.value)} /><div className="wfList">{list.filter((x) => x.path.toLowerCase().includes(lq.toLowerCase())).map((x) => <button key={x.path} type="button" className="mi" onClick={() => void get('Reading the workflow…', () => api.workflowComfy(x.path))}><span className="mt">{x.path.replace(/[.]json$/i, '')}</span><span className="xs faint">{x.modified ? new Date(x.modified).toLocaleDateString() : ''}</span></button>)}</div></> : <span className="xs faint">None found (is ComfyUI running?).</span>}</div>
           <div className="card"><h3>Paste</h3><textarea className="ta mono" rows={5} value={paste} placeholder="Workflow JSON" aria-label="Workflow JSON" onChange={(e) => setPaste(e.target.value)} /><Button disabled={!paste.trim()} onClick={() => void get('Reading…', () => api.workflowText(paste))}>Use this</Button></div>
         </div>
+      ) : step === 'check' ? (
+        <ul className="wfChecks">{checks.map((c) => <li key={c.text} className={c.state}><Icon name={c.state === 'ok' ? 'check' : c.state === 'bad' ? 'x' : 'info'} size={15} /><div><b>{c.text}</b>{c.next && <div className="dim small">{c.next}</div>}{c.lines?.map((l) => <div key={l} className="mono xs">{l}</div>)}</div></li>)}</ul>
       ) : (
         <div className="wfMain">
           <section className="wfCol">
@@ -169,7 +199,8 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
                 <span className="lbl">Result from</span><select className="selc" style={{ width: 'auto', maxWidth: 240 }} aria-label="Result from" value={output} onChange={(e) => { setOutput(e.target.value); const t = read.detected.outputs.find((o) => o.node === e.target.value)?.type; if (t) setKind(t); }}>{read.detected.outputs.map((o) => <option key={o.node} value={o.node}>{o.title} · {o.type} (node {o.node})</option>)}{!read.detected.outputs.length && <option value="">no output node found</option>}</select></div>
               <label className="row"><span className="lbl" title="How the LLM writes prompts for this model (Enhance)">Prompt guide</span><select className="selc" style={{ width: 'auto' }} value={guide} onChange={(e) => setGuide(e.target.value)}><option value="">none</option>{guides.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></label>
               {read.warnings.some((w) => w.startsWith('“')) && <Notice tone="warn">{read.warnings.filter((w) => w.startsWith('“')).map((w) => <span key={w}>{w}</span>)}</Notice>}
-              {noResult && <Notice tone="bad">This workflow makes no picture, clip or sound, so there is no form for it.</Notice>}
+              {noResult && !read.detected.saves.length && <Notice tone="bad">This workflow makes no picture, clip or sound, so there is no form for it.</Notice>}
+              {noResult && read.detected.saves.length > 0 && <Notice tone="warn">Nothing saves a result.{read.detected.saves.slice(0, 3).map((o, i) => <div key={o.from.join()}><Button size="sm" disabled={!!busy} onClick={() => void useSave(i)}>Save the {o.type} of “{o.title}”</Button></div>)}<InfoTip>Adds ComfyUI's own save node in the app's copy only. Test run checks it.</InfoTip></Notice>}
               {read.detected.writers.map((w) => <Notice key={w.node} tone="warn">“{w.title}” needs an LLM server to write the prompt. <Button size="sm" disabled={!!busy} onClick={() => void useBox(w.node)}>Use a plain prompt box</Button> <InfoTip>Puts ComfyUI's own text box in its place, in the app's copy only. What you type goes to the model as written; Enhance can still rewrite it.</InfoTip></Notice>)}
               {beforeSwap && <Notice>A plain prompt box is used instead of the LLM node. <Button size="sm" kind="quiet" onClick={undoBox}>Put it back</Button></Notice>}
               {read.detected.loop && <Notice tone="warn">This workflow runs in a loop. Import one that makes a single result; Batch repeats it for you.</Notice>}
@@ -178,19 +209,21 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
                 {noFile.map((f) => <label key={f.node + f.input} className="field"><span className="lbl">{f.title}: {f.value}</span><select className="selc" value="" onChange={(e) => useFile(f, e.target.value)}><option value="">choose a file…</option>{f.options.filter((o) => o !== 'None').map((o) => <option key={o} value={o}>{o}</option>)}</select></label>)}</Notice>}
               {read.detected.missing.length > 0 && <Notice tone="warn">Your ComfyUI does not have these nodes, so it cannot run yet: {read.detected.missing.join(', ')}. Install them, then open this again.</Notice>}
             </div>
-            <div className="row"><b className="small">Everything in the workflow</b><span className="xs faint">tick what the form should show</span><span className="sp" /><input className="inp" style={{ width: 170 }} placeholder="Search" aria-label="Search the workflow" value={q} onChange={(e) => setQ(e.target.value)} /></div>
+            {noteLines.length > 0 && <details className="wfNotes"><summary className="small">Notes in the workflow</summary><div className="small">{noteLines.map((l, i) => <div key={i}>{l}</div>)}</div></details>}
+            <div className="row"><Button size="sm" kind="quiet" icon={all ? 'chev' : 'plus'} aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Hide' : 'Advanced: all settings'}</Button></div>
+            {all && <><div className="row"><b className="small">Everything in the workflow</b><span className="xs faint">tick what the form should show</span><span className="sp" /><input className="inp" style={{ width: 170 }} placeholder="Search" aria-label="Search the workflow" value={q} onChange={(e) => setQ(e.target.value)} /></div>
             <div className="wfCands">
               {groups.map(([k, cs]) => <div key={k} className="wfNode"><div className="wfNodeH">{cs[0]!.nodeTitle}<span className="mono xs faint">{read.graph[cs[0]!.node]?.class_type}</span></div>
-                {cs.map((c) => <label key={c.key} className={'wfCand' + (byKey.has(c.key) ? ' on' : '')}><input type="checkbox" checked={byKey.has(c.key)} onChange={() => toggle(c)} /><Icon name={ICON[c.type]} size={13} /><span className="nm">{c.label}</span>{c.role && <span className="chip">{c.role.replace(/_/g, ' ')}</span>}<span className="v mono" title={String(c.value ?? '')}>{valueOf(c)}</span></label>)}</div>)}
+                {cs.map((c) => <label key={c.key} className={'wfCand' + (byKey.has(c.key) ? ' on' : '')}><input type="checkbox" checked={byKey.has(c.key)} onChange={() => toggle(c)} /><Icon name={ICON[c.type]} size={13} /><span className="nm">{c.label}</span>{c.role && <span className="chip">{c.role.replace(/_/g, ' ')}</span>}{hint(c) && <span className="chip" title={hint(c)}>in notes</span>}<span className="v mono" title={String(c.value ?? '')}>{valueOf(c)}</span></label>)}</div>)}
               {!groups.length && <span className="xs faint">Nothing matches.</span>}
-            </div>
+            </div></>}
           </section>
           <section className="wfCol form">
             <div className="row"><b className="small">The form</b><span className="xs faint">drag to order · click a field to set it up</span></div>
             <div className="wfForm">
               {fields.map((f, i) => (
                 <div key={f.key} className={'wfField' + (open === f.key ? ' open' : '')} draggable={open !== f.key} onDragStart={() => setDrag(i)} onDragOver={(e) => { if (drag !== null) e.preventDefault(); }} onDrop={(e) => { e.preventDefault(); e.stopPropagation(); if (drag === null || drag === i) return; setFields((l) => { const c = [...l]; const [x] = c.splice(drag, 1); c.splice(i, 0, x!); return c; }); setDrag(null); }}>
-                  <div className="wfFieldH"><Icon name="grip" size={13} /><Icon name={ICON[f.type]} size={13} /><button type="button" className="linkBtn nm" onClick={() => setOpen(open === f.key ? null : f.key)}>{f.label || f.id}</button><span className="xs faint">{TYPE[f.type]}{f.advanced ? ' · advanced' : ''}{f.role ? ` · ${f.role.replace(/_/g, ' ')}` : ''}</span><span className="sp" />
+                  <div className="wfFieldH"><Icon name="grip" size={13} /><Icon name={ICON[f.type]} size={13} /><button type="button" className="linkBtn nm" onClick={() => setOpen(open === f.key ? null : f.key)}>{f.label || f.id}</button><span className="xs faint">{TYPE[f.type]}{f.advanced ? ' · advanced' : ''}{f.role ? ` · ${f.role.replace(/_/g, ' ')}` : ''}</span>{f.why && <InfoTip>{f.why}</InfoTip>}<span className="sp" />
                     <IconButton size="sm" icon="up" label="Move up" disabled={i === 0} onClick={() => swap(i, i - 1)} /><IconButton size="sm" icon="chev" label="Move down" disabled={i === fields.length - 1} onClick={() => swap(i, i + 1)} /><IconButton size="sm" icon={open === f.key ? 'check' : 'pencil'} label={open === f.key ? 'Done' : 'Set up'} onClick={() => setOpen(open === f.key ? null : f.key)} /><IconButton size="sm" icon="x" label="Leave out of the form" onClick={() => setFields((l) => l.filter((x) => x.key !== f.key))} /></div>
                   {open === f.key ? settingsOf(f) : previewOf(f)}
                 </div>

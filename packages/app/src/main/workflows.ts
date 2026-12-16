@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { applySlots, swapFile, buildManifest, upgradeManifest, Manifest as ManifestSchema, detect, fieldsOf, loadProfile, readWorkflow, slug, type Detected, type FormField, type Graph, type Manifest, type ObjectInfo, type Profile } from '@driftboard/profiles';
 
 export interface WorkflowDraft { id?: string; title: string; kind: 'image' | 'video' | 'audio'; output: string; outputType: 'image' | 'video' | 'audio'; fields: FormField[]; graph: Graph; guide?: string }
-export type WorkflowRead = { ok: true; name: string; graph: Graph; warnings: string[]; detected: Detected } | { ok: false; error: string };
+export type WorkflowRead = { ok: true; name: string; graph: Graph; warnings: string[]; notes?: string[]; detected: Detected } | { ok: false; error: string };
 export type WorkflowOpened = { ok: true; name: string; graph: Graph; warnings: string[]; detected: Detected; fields: FormField[]; manifest: Manifest; source: 'bundled' | 'user' } | { ok: false; error: string };
 
 /** PNG text chunks (ComfyUI writes "prompt" and "workflow" there). */
@@ -55,7 +55,7 @@ export class Workflows {
       // a LoRA you do not have is simply left out, and said so; other missing files are yours to choose
       const gone = detected.noFiles.filter((f) => f.lora && (f.options.includes('None') || /^LoraLoader/.test(graph[f.node]!.class_type)));
       if (gone.length) { for (const f of gone) graph = swapFile(graph, f, ''); detected = detect(graph, info); }
-      return { ok: true, name, graph, warnings: [...read.warnings, ...gone.map((f) => `LoRA not in your ComfyUI, left out: ${f.value}`)], detected };
+      return { ok: true, name, graph, notes: read.notes, warnings: [...read.warnings, ...gone.map((f) => `LoRA not in your ComfyUI, left out: ${f.value}`)], detected };
     }
     catch (e) { return { ok: false, error: (e as Error).message }; }
   }
