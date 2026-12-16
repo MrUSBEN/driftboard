@@ -157,7 +157,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
           <MentionBox live rows={4} place="form" disabled={!!busy} value={prompt} cands={[{ id, asset: id, label: 'This picture', n: 1 }]} known={{ [id]: { asset: id, label: 'This picture' } }} placeholder="Describe the change. Type @ to point at the picture." onSave={setPrompt} />
           <SizeRow label="Result size" ratio={ratio} step={step} value={out} onChange={setOut} disabled={!!busy} />
           {outSize && <span className="xs faint mono">{'→'} {outSize.w}×{outSize.h} · {outSize.mp.toFixed(2)} MP</span>}
-          <div className="row">
+          <div className="row wrap">
             <Button size="sm" kind="primary" disabled={!!busy || !prompt.trim()} onClick={() => void enhance()}>Make the new picture</Button>
             <Button size="sm" kind="quiet" disabled={!!busy || prompt === ENHANCE_PROMPT} onClick={() => setPrompt(ENHANCE_PROMPT)}>Back to the default prompt</Button>
             {job && <Button size="sm" kind="quiet" onClick={() => void api.cancel(job)}>Cancel</Button>}

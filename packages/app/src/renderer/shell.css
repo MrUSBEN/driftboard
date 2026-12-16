@@ -216,6 +216,8 @@
 .tile .prep { position:absolute; right:3px; bottom:3px; }
 .refPic .prep { position:absolute; left:-4px; top:-4px; }
 .dock { scrollbar-width:none; } .dock::-webkit-scrollbar { display:none; }
+/* a narrow free area: the buttons go onto a second line instead of hiding off the end */
+.dock.compact { flex-wrap:wrap; justify-content:center; width:max-content; min-width:240px; }
 
 /* ---------- timeline ---------- */
 .tlbar { display:flex; align-items:center; gap:4px; padding:6px 10px; border-bottom:1px solid var(--line); flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; scrollbar-width:none; flex:none; }
@@ -476,12 +478,15 @@
 .nodeNote { border-color:var(--n-note); border-width:2px; }
 
 /* ---------- LoRAs ---------- */
-.loraCard { border:1px solid var(--line); border-radius:var(--r); padding:8px 10px; display:flex; flex-direction:column; gap:6px; background:var(--s1); }
+.loraCard { border:1px solid var(--line); border-radius:var(--r); padding:8px 10px; display:flex; flex-direction:column; gap:6px; background:var(--s1); container-type:inline-size; }
+.loraCard > .row { flex-wrap:wrap; row-gap:4px; }
 .loraRow { display:flex; align-items:center; gap:7px; min-width:0; }
 .loraRow.off { opacity:.55; }
 .loraRow .loraName { flex:1; min-width:0; justify-content:flex-start; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:block; text-align:left; }
 .loraRow .loraName.bad { color:var(--bad); border-color:var(--bad); }
 .loraRow input[type=range] { width:90px; flex:none; } .loraRow .inp { width:62px; flex:none; }
+/* in a narrow panel the file name gets a line to itself, the strength goes under it */
+@container (max-width:380px) { .loraRow { flex-wrap:wrap; row-gap:4px; } .loraRow .loraName { flex-basis:calc(100% - 90px); } .loraRow .btn.icon { order:1; } .loraRow input[type=range] { order:2; flex:1; } .loraRow .inp { order:3; } }
 .loraList { max-height:46vh; overflow:auto; display:flex; flex-direction:column; } .loraList .mi { width:100%; text-align:left; }
 
 .contWrap { display:flex; flex-direction:column; gap:10px; min-height:0; height:min(78vh, 900px); } .contTop { display:flex; align-items:center; gap:8px; flex-wrap:wrap; } .contTop .sp, .contDetail .row > .sp { flex:1; }
