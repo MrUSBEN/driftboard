@@ -20,11 +20,11 @@ function chainTo(g: Graph, from: string): string[] {
  * A growing list of pictures whose first one is read by other nodes too (its size, a pixel-restore step):
  * that first picture is "the one being worked on". It goes into the workflow's own loader, so every reader follows it.
  */
-export function mainPicture(g: Graph, target: string, prefix: string): { node: string; input: string } | undefined {
+export function mainPicture(g: Graph, target: string, prefix: string, also: string[] = []): { node: string; input: string } | undefined {
   const first = Object.entries(g[target]?.inputs ?? {}).filter(([k, v]) => k.startsWith(prefix) && /^\d+$/.test(k.slice(prefix.length)) && isLink(v)).sort((a, b) => Number(a[0].slice(prefix.length)) - Number(b[0].slice(prefix.length)))[0];
   if (!first) return undefined;
   const chain = chainTo(g, (first[1] as [string, number])[0]); if (!chain.length) return undefined;
-  const shared = chain.some((id, i) => readers(g, id).some((r) => r !== (chain[i + 1] ?? target)));
+  const shared = chain.some((id, i) => readers(g, id).some((r) => (chain[i + 1] ? r !== chain[i + 1] : r !== target && !also.includes(r))));
   return shared ? { node: chain[0]!, input: 'image' } : undefined;
 }
 
@@ -51,7 +51,7 @@ export function pictureSize(g: Graph, loader: string): { multiple: number } | un
 export function upgradeManifest(m: Manifest, g: Graph): Manifest {
   const slots = m.slots.map((s) => {
     if (s.type !== 'image_list' || s.autogrow.main) return s;
-    const main = mainPicture(g, s.autogrow.node, s.autogrow.inputPrefix);
+    const main = mainPicture(g, s.autogrow.node, s.autogrow.inputPrefix, s.autogrow.also?.map((a) => a.node));
     return main ? { ...s, min: Math.max(1, s.min), note: s.note ?? MAIN_NOTE, autogrow: { ...s.autogrow, main } } : s;
   });
   const list = slots.find((s) => s.type === 'image_list' && s.autogrow.main);
@@ -62,3 +62,14 @@ export function upgradeManifest(m: Manifest, g: Graph): Manifest {
   return { ...m, slots };
 }
 export const MAIN_NOTE = 'Picture 1 is the one being worked on; the others are references.';
+
+/** Put another file where one is missing. '' leaves a LoRA out: its loader is cut from the chain, or a stack's entry set to "None". */
+export function swapFile(g: Graph, at: { node: string; input: string; options: string[] }, value: string): Graph {
+  const out = JSON.parse(JSON.stringify(g)) as Graph, n = out[at.node]; if (!n) return out;
+  if (value) { n.inputs[at.input] = value; return out; }
+  if (at.options.includes('None')) { n.inputs[at.input] = 'None'; return out; }
+  if (!/^LoraLoader/.test(n.class_type)) return out;
+  for (const x of Object.values(out)) for (const [k, v] of Object.entries(x.inputs)) if (isLink(v) && v[0] === at.node) x.inputs[k] = n.inputs[v[1] === 0 ? 'model' : 'clip'];
+  delete out[at.node];
+  return out;
+}

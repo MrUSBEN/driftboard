@@ -143,7 +143,22 @@ export function uiToApi(ui: { nodes: UiNode[]; links: unknown[]; definitions?: {
     (n.inputs ?? []).forEach((inp, i) => { const w = into.get(`${f.id}|${i}`); if (!w) return; const s = source(w.from, w.fromSlot); if (!s) return; if ('link' in s) inputs[inp.name] = s.link; else if (s.value !== undefined) inputs[inp.name] = s.value; });
     graph[f.id] = { class_type: n.type, inputs, ...(n.title ? { _meta: { title: n.title } } : {}) };
   }
-  return { graph: prune(graph, info), warnings };
+  return { graph: prune(unfed(graph, info), info), warnings };
+}
+/** A part that is switched off leaves nodes without what they need (a second pass after a bypassed decode). ComfyUI runs the rest; so do we. */
+function unfed(g: Graph, info: ObjectInfo): Graph {
+  const out: Graph = JSON.parse(JSON.stringify(g));
+  for (let again = true; again;) {
+    again = false;
+    for (const [id, n] of Object.entries(out)) {
+      const lacks = Object.entries(info[n.class_type]?.input?.required ?? {}).some(([k, s]) => { const t = typeOf(s); return !WIDGET.has(t) && !t.startsWith('COMFY_') && t !== '*' && !(k in n.inputs); });
+      if (!lacks) continue;
+      delete out[id]; again = true;
+      for (const x of Object.values(out)) for (const [k, v] of Object.entries(x.inputs)) if (isLink(v) && v[0] === id) delete x.inputs[k];
+    }
+  }
+  // nothing left to show for it: keep the workflow as it was, and let ComfyUI say what is wrong
+  return Object.values(out).some((n) => isOutput(n.class_type, info)) ? out : g;
 }
 /** Only what leads to an output (and inputs that point at nothing are dropped). */
 export function prune(g: Graph, info: ObjectInfo): Graph {
@@ -183,12 +198,13 @@ export interface Candidate {
   /** a guess that the form should have it, and that it belongs under Advanced */ pick: boolean; advanced?: boolean;
   /** more inputs that take the same value */ also?: { node: string; input: string }[];
   /** size: where width and height go, or the node whose two outputs they are */ size?: { /** key of the picture list whose first picture gives the size */ picture?: string; node?: string; width?: { node: string; input: string }[]; height?: { node: string; input: string }[]; multiple: number; w: number; h: number };
-  /** pictures: may it be left out (everything that reads it can do without) */ canSkip?: { node: string; input: string }[];
-  /** a growing list of pictures: the node that takes them */ grow?: { main?: { node: string; input: string }; node: string; inputPrefix: string; max: number; loader: string; loaderInput: string; then?: { class_type: string; input: string; fixed: Record<string, unknown> } };
+  /** pictures: may it be left out (everything that reads it can do without) */ canSkip?: { node: string; input: string }[]; /** steps that only work on that picture (a resize), removed with it */ skipRemove?: string[];
+  /** a growing list of pictures: the node that takes them */ grow?: { /** the node wants at least this many */ min?: number; /** more nodes that take the same pictures */ also?: { node: string; inputPrefix: string }[]; main?: { node: string; input: string }; node: string; inputPrefix: string; max: number; loader: string; loaderInput: string; then?: { class_type: string; input: string; fixed: Record<string, unknown> } };
   /** LoRAs: the model output they go after */ after?: { node: string; output: number };
   /** a length in frames: fps and the grid (frames = step * n + offset) it can be given in seconds with */ frames?: { fps: number; step: number; offset: number };
 }
-export interface Detected { candidates: Candidate[]; outputs: { node: string; title: string; type: 'image' | 'video' | 'audio' }[]; kind: 'image' | 'video' | 'audio'; missing: string[]; /** model files ComfyUI does not have */ noFiles: string[] }
+export interface Detected { candidates: Candidate[]; outputs: { node: string; title: string; type: 'image' | 'video' | 'audio' }[]; kind: 'image' | 'video' | 'audio'; missing: string[]; /** model files ComfyUI does not have, with what it has instead */ noFiles: MissingFile[]; /** it repeats itself: a batch tool, not one generation */ loop: boolean }
+export interface MissingFile { node: string; input: string; value: string; title: string; options: string[]; lora: boolean }
 
 const pretty = (s: string) => { const t = s.replace(/^.*\./, '').replace(/_/g, ' ').trim(); return t ? t[0]!.toUpperCase() + t.slice(1) : s; };
 const titleOf = (g: Graph, id: string, info: ObjectInfo) => ((g[id]?._meta as { title?: string } | undefined)?.title ?? info[g[id]!.class_type]?.display_name ?? g[id]!.class_type);
@@ -239,6 +255,21 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
   }
   const sizeUsed = new Set(out.filter((c) => c.type === 'size').flatMap((c) => [...(c.size!.width ?? []), ...(c.size!.height ?? [])].map((b) => `${b.node}|${b.input}`)));
 
+  /* can a picture be left out? Steps that only pass it on go with it; whatever reads the end of that way must do without */
+  const skipOf = (start: string) => {
+    const unlink: { node: string; input: string }[] = [], remove: string[] = [];
+    const walk = (id: string, depth: number): boolean => {
+      const rd = readers(id); if (depth > 6 || !rd.length) return false;
+      return rd.every((r) => {
+        const sp = specOf(info, g[r.node]!.class_type, r.input), passes = (info[g[r.node]!.class_type]?.output ?? [])[0] === 'IMAGE' && Object.entries(g[r.node]!.inputs).every(([k, v]) => k === r.input || !isLink(v) || ['INT', 'FLOAT'].includes((info[g[v[0]]?.class_type ?? '']?.output ?? [])[v[1]] ?? ''));
+        if (passes) { remove.push(r.node); return walk(r.node, depth + 1); }
+        if (!sp || sp.required) return false;
+        unlink.push(r); return true;
+      });
+    };
+    return walk(start, 0) ? { unlink, remove } : undefined;
+  };
+
   /* pictures, clips, sounds */
   const lists = new Map<string, { node: string; prefix: string; loaders: { id: string; via?: string; input: string }[] }>();
   for (const id of ids) for (const [k, v] of Object.entries(g[id]!.inputs)) {
@@ -249,21 +280,29 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
     const key = `${id}|${m[1]}`; (lists.get(key) ?? lists.set(key, { node: id, prefix: m[1]!, loaders: [] }).get(key)!).loaders.push({ id: l, via, input: k });
   }
   const inList = new Set<string>();
+  // nodes fed the very same pictures share one field
+  const same = new Map<string, { node: string; inputPrefix: string }[]>();
+  for (const [key, l] of lists) {
+    const sig = l.loaders.map((x) => x.id).sort().join(), first = [...lists.values()].find((o) => o !== l && o.loaders.map((x) => x.id).sort().join() === sig && same.has(sig));
+    if (first) { same.get(sig)!.push({ node: l.node, inputPrefix: l.prefix }); lists.delete(key); } else same.set(sig, []);
+  }
   for (const l of lists.values()) {
+    const also = same.get(l.loaders.map((x) => x.id).sort().join()) ?? [];
     const f = l.loaders[0]!, loader = g[f.id]!, viaN = f.via ? g[f.via]! : undefined, viaIn = viaN ? Object.entries(viaN.inputs).find(([, v]) => isLink(v) && v[0] === f.id)?.[0] : undefined;
     const head = l.prefix.split('.')[0]!, s = info[g[l.node]!.class_type]?.input, spec = opts(s?.required?.[head] ?? s?.optional?.[head]) as { template?: { max?: number; names?: string[] }; max?: number };
     const max = Number(spec.template?.max ?? spec.max ?? spec.template?.names?.length) || 10;
     l.loaders.forEach((x) => inList.add(x.id));
-    const main = mainPicture(g, l.node, l.prefix);
-    add({ key: `${l.node}|${l.prefix}`, type: 'image_list', node: l.node, nodeTitle: titleOf(g, l.node, info), input: l.prefix, label: 'Pictures', value: undefined, pick: true, role: 'reference', grow: { ...(main ? { main } : {}), node: l.node, inputPrefix: l.prefix, max: Math.min(30, max), loader: loader.class_type, loaderInput: PICTURE[loader.class_type]!, ...(viaN && viaIn ? { then: { class_type: viaN.class_type, input: viaIn, fixed: Object.fromEntries(Object.entries(viaN.inputs).filter(([k]) => k !== viaIn)) } } : {}) } });
+    const least = Math.max(0, ...[{ node: l.node, inputPrefix: l.prefix }, ...also].map((t) => { const h = t.inputPrefix.split('.')[0]!, i = info[g[t.node]!.class_type]?.input, sp = opts(i?.required?.[h] ?? i?.optional?.[h]) as { template?: { min?: number } }; return i?.required?.[h] ? Number(sp.template?.min) || 0 : 0; }));
+    const main = mainPicture(g, l.node, l.prefix, also.map((x) => x.node));
+    add({ key: `${l.node}|${l.prefix}`, type: 'image_list', node: l.node, nodeTitle: titleOf(g, l.node, info), input: l.prefix, label: 'Pictures', value: undefined, pick: true, role: 'reference', grow: { ...(least ? { min: least } : {}), ...(main ? { main } : {}), ...(also.length ? { also } : {}), node: l.node, inputPrefix: l.prefix, max: Math.min(30, max), loader: loader.class_type, loaderInput: PICTURE[loader.class_type]!, ...(viaN && viaIn ? { then: { class_type: viaN.class_type, input: viaIn, fixed: Object.fromEntries(Object.entries(viaN.inputs).filter(([k]) => k !== viaIn)) } } : {}) } });
   }
   for (const id of ids) {
     const cls = g[id]!.class_type;
     for (const [map, type] of [[PICTURE, 'image'], [CLIP_IN, 'video'], [SOUND_IN, 'audio']] as const) {
       const inp = map[cls]; if (!inp || inList.has(id) || isLink(g[id]!.inputs[inp]) || !(inp in g[id]!.inputs)) continue;
       const to = goesTo(id); const role = type !== 'image' ? (type === 'video' ? 'reference_video' : 'reference_audio') : kind === 'video' && to.some((x) => /^(start|first|init)[_ ]?(image|frame)|^image_start/i.test(x)) ? 'first_frame' : kind === 'video' && to.some((x) => /^(end|last)[_ ]?(image|frame)|^image_end/i.test(x)) ? 'last_frame' : 'reference';
-      const rd = readers(id); const skip = rd.length && rd.every((r) => { const sp = specOf(info, g[r.node]!.class_type, r.input); return sp && !sp.required; }) ? rd : undefined;
-      add({ key: `${id}|${inp}`, type, node: id, nodeTitle: titleOf(g, id, info), input: inp, label: role === 'first_frame' ? 'First frame' : role === 'last_frame' ? 'Last frame' : type === 'image' ? 'Picture' : type === 'video' ? 'Clip' : 'Sound', value: undefined, pick: true, role, canSkip: skip });
+      const skip = skipOf(id);
+      add({ key: `${id}|${inp}`, type, node: id, nodeTitle: titleOf(g, id, info), input: inp, label: role === 'first_frame' ? 'First frame' : role === 'last_frame' ? 'Last frame' : type === 'image' ? 'Picture' : type === 'video' ? 'Clip' : 'Sound', value: undefined, pick: true, role, canSkip: skip?.unlink, ...(skip?.remove.length ? { skipRemove: skip.remove } : {}) });
     }
   }
 
@@ -294,13 +333,15 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
         add(c); continue;
       }
       if (t === 'STRING' || typeof v === 'string') {
-        const file = /filename|prefix|path|format|codec/i.test(k);
+        const file = /filename|prefix|path|format|codec|url|model|expression|delimiter|separator|color|colour|bucket/i.test(k);
         const c: Candidate = { ...base, type: 'text', multiline: !!o.multiline, pick: false };
         add(c);
         if (file) continue;
         const inPos = pos.has(id), inNeg = neg.has(id), name = `${title} ${k}`.toLowerCase();
-        const s = (o.multiline ? 2 : 0) + (/prompt|text|positive/.test(name) ? 2 : 0) + (/^(text|prompt|value)$/.test(k) ? 1 : 0) + (inPos ? 3 : 0) - (/system|instruction|template|llm|negative|preview|show|expression|math|regex|separator|delimiter|color|colour|aspect/.test(name) ? 6 : 0) + Math.min(2, String(v).length / 200);
-        if (inPos || !neg.has(id)) { if (!/negative/.test(name) && (!bestPrompt || s > bestPrompt.s)) bestPrompt = { c, s }; }
+        // the writer's own instructions, a LoRA's trigger words and the like are never what the user types
+        const never = /system|instruction|template|trigger|math|regex|aspect/.test(name);
+        const s = (o.multiline ? 2 : 0) + (/prompt|text|positive/.test(name) ? 2 : 0) + (/^(text|prompt|value)$/.test(k) ? 1 : 0) + (k === 'prompt' ? 3 : 0) + (inPos ? 3 : 0) - (/preview|show/.test(name) ? 6 : 0) - (String(v) ? 0 : 1) + Math.min(2, String(v).length / 200);
+        if (!never && s > 0 && (inPos || !neg.has(id))) { if (!/negative/.test(name) && (!bestPrompt || s > bestPrompt.s)) bestPrompt = { c, s }; }
         if ((inNeg && !inPos) || /negative/.test(name)) { const z = (o.multiline ? 2 : 0) + (/negative/.test(name) ? 4 : 0) + (inNeg ? 2 : 0); if (!bestNeg || z > bestNeg.s) bestNeg = { c, s: z }; }
       }
     }
@@ -319,9 +360,9 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
   }
   const rankOf = (c: Candidate) => ({ prompt: 0, negative_prompt: 1, first_frame: 2, last_frame: 3, reference: 4, reference_video: 5, reference_audio: 6, duration: 7, aspect: 8, seed: 10 } as Record<string, number>)[c.role ?? ''] ?? (c.type === 'loras' ? 9 : c.model ? 30 : c.advanced ? 20 : 15);
   out.sort((a, b) => Number(b.pick) - Number(a.pick) || rankOf(a) - rankOf(b));
-  const noFiles = new Set<string>();
-  for (const id of ids) for (const [k, v] of Object.entries(g[id]!.inputs)) if (typeof v === 'string' && /[.](safetensors|ckpt|pt|pth|gguf|sft)$/i.test(v)) { const l = choices(specOf(info, g[id]!.class_type, k)?.spec); if (l?.length && !l.includes(v)) noFiles.add(v); }
-  return { candidates: out, outputs, kind, noFiles: [...noFiles], missing: [...new Set(ids.map((i) => g[i]!.class_type).filter((c) => !info[c]))] };
+  const noFiles: MissingFile[] = [];
+  for (const id of ids) for (const [k, v] of Object.entries(g[id]!.inputs)) if (typeof v === 'string' && /[.](safetensors|ckpt|pt|pth|gguf|sft)$/i.test(v)) { const l = choices(specOf(info, g[id]!.class_type, k)?.spec); if (l?.length && !l.includes(v)) noFiles.push({ node: id, input: k, value: v, title: titleOf(g, id, info), options: l, lora: /lora/i.test(k) || /lora/i.test(g[id]!.class_type) }); }
+  return { candidates: out, outputs, kind, noFiles, loop: ids.some((x) => /forloopstart|whileloopstart|videomanager/i.test(g[x]!.class_type)), missing: [...new Set(ids.map((i) => g[i]!.class_type).filter((c) => !info[c]))] };
 }
 
 /* ------------------------------------------------------------------ the form -> a profile */
@@ -336,9 +377,9 @@ export function slotOf(f: FormField): Slot {
     case 'number': return { ...base, type: 'number', bind, ...(f.integer && !f.frames ? { integer: true } : {}), ...(f.min !== undefined && !f.frames ? { min: f.min } : {}), ...(f.max !== undefined && !f.frames ? { max: f.max } : {}), ...(f.frames ? { frames: f.frames, min: 0.1 } : {}), ...(typeof f.default === 'number' ? { default: f.default } : {}) } as Slot;
     case 'enum': return { ...base, type: 'enum', bind, ...(f.model ? { model: f.model } : {}), ...(typeof f.default === 'string' && f.default ? { default: f.default } : {}) } as Slot;
     case 'boolean': return { ...base, type: 'boolean', default: (f.default ?? f.value) === true, bind } as Slot;
-    case 'image': return { ...base, type: 'image', bind, ...(f.required === false && f.canSkip ? { required: false, whenAbsent: { bypass: [], remove: [f.node], unlink: f.canSkip } } : { required: true }) } as Slot;
-    case 'video': case 'audio': return { ...base, type: 'video', bind, ...(f.type === 'audio' ? { media: 'audio' } : {}), ...(f.required === false && f.canSkip ? { required: false, whenAbsent: { bypass: [], remove: [f.node], unlink: f.canSkip } } : { required: true }) } as Slot;
-    case 'image_list': return { ...base, type: 'image_list', min: f.required || f.grow!.main ? 1 : 0, max: f.max ?? f.grow!.max, ...(f.grow!.main ? { note: MAIN_NOTE } : {}), autogrow: { ...(f.grow!.main ? { main: f.grow!.main } : {}), node: f.grow!.node, inputPrefix: f.grow!.inputPrefix, loaderTemplate: { class_type: f.grow!.loader, input: f.grow!.loaderInput, ...(f.grow!.then ? { then: [f.grow!.then], output: 0 } : {}) } } } as Slot;
+    case 'image': return { ...base, type: 'image', bind, ...(f.required === false && f.canSkip ? { required: false, whenAbsent: { bypass: [], remove: [f.node, ...(f.skipRemove ?? [])], unlink: f.canSkip } } : { required: true }) } as Slot;
+    case 'video': case 'audio': return { ...base, type: 'video', bind, ...(f.type === 'audio' ? { media: 'audio' } : {}), ...(f.required === false && f.canSkip ? { required: false, whenAbsent: { bypass: [], remove: [f.node, ...(f.skipRemove ?? [])], unlink: f.canSkip } } : { required: true }) } as Slot;
+    case 'image_list': return { ...base, type: 'image_list', min: Math.max(f.required || f.grow!.main ? 1 : 0, f.grow!.min ?? 0), max: f.max ?? f.grow!.max, ...(f.grow!.main ? { note: MAIN_NOTE } : {}), autogrow: { ...(f.grow!.main ? { main: f.grow!.main } : {}), ...(f.grow!.also ? { also: f.grow!.also } : {}), node: f.grow!.node, inputPrefix: f.grow!.inputPrefix, loaderTemplate: { class_type: f.grow!.loader, input: f.grow!.loaderInput, ...(f.grow!.then ? { then: [f.grow!.then], output: 0 } : {}) } } } as Slot;
     case 'size': return { ...base, role: 'aspect', type: 'enum', bind: f.size!.picture ? [] : [{ node: f.node, input: f.input }], customSize: f.size!.picture ? { picture: f.size!.picture, multiple: f.size!.multiple } : f.size!.node ? { node: f.size!.node, multiple: f.size!.multiple } : { width: f.size!.width, height: f.size!.height, multiple: f.size!.multiple } } as Slot;
     case 'loras': return { ...base, type: 'lora_list', max: 8, after: f.after! } as Slot;
   }

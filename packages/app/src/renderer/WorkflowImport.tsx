@@ -5,7 +5,8 @@ import { SlotField } from './SlotField.tsx';
 import { confirmUser } from './Ask.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
 import { Button, IconButton, Notice, Seg, Spinner, Toggle, InfoTip } from './ui/ui.tsx';
-import type { Candidate, FormField } from '@driftboard/profiles/src/import.ts';
+import type { Candidate, FormField, MissingFile } from '@driftboard/profiles/src/import.ts';
+import { swapFile } from '@driftboard/profiles/src/translate.ts';
 import type { WorkflowRead } from '../main/workflows.ts';
 import './workflowImport.css';
 
@@ -64,6 +65,11 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
   const get = async (label: string, f: () => Promise<WorkflowRead | { ok: false; error: string; cancelled?: boolean }>) => { setBusy(label); setErr(''); try { const r = await f(); if (r.ok) take(r); else if (r.error) setErr(r.error); } catch (e) { setErr((e as Error).message); } setBusy(''); };
 
   const byKey = useMemo(() => new Map(fields.map((f) => [f.key, f])), [fields]);
+  const useFile = (f: MissingFile, value: string) => {
+    if (!read) return;
+    setRead({ ...read, graph: swapFile(read.graph, f, value), detected: { ...read.detected, noFiles: read.detected.noFiles.filter((x) => x !== f) } });
+  };
+  const noResult = !!read && !read.detected.outputs.length;
   const toggle = (c: Candidate) => setFields((l) => { if (l.some((f) => f.key === c.key)) return l.filter((f) => f.key !== c.key); return [...l, { ...c, id: idFor(c, new Set(l.map((f) => f.id))), required: isMedia(c) ? !c.canSkip : undefined }]; });
   const patch = (key: string, p: Partial<FormField>) => setFields((l) => l.map((f) => (f.key === key ? { ...f, ...p } : f)));
   const swap = (i: number, j: number) => setFields((l) => { const c = [...l]; [c[i], c[j]] = [c[j]!, c[i]!]; return c; });
@@ -129,7 +135,7 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
     <div className="wfScreen" role="dialog" aria-label="Add a ComfyUI workflow" onDragOver={(e) => { if (!read) e.preventDefault(); }} onDrop={(e) => { if (read) return; e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void get('Reading the file…', () => api.workflowFile(api.pathFor(f))); }}>
       <header className="wfHead"><Icon name="chip" /><h2>{editing ? 'Change a workflow' : req.copy ? 'Your copy of a workflow' : 'Add a ComfyUI workflow'}</h2>{read && <span className="dim small">{Object.keys(read.graph).length} nodes</span>}<span className="sp" />
         {read && !req.profileId && !showDone && <Button size="sm" kind="quiet" icon="back" onClick={() => { setRead(null); setErr(''); setDone(null); }}>Choose another</Button>}
-        {read && !showDone && <Button icon="create" disabled={!!busy || !output} title="Run it once in ComfyUI with a test picture" onClick={() => void test()}>Test run</Button>}{read && !showDone && <Button kind="primary" icon="check" disabled={!!busy} onClick={() => void save()}>Save workflow</Button>}<Button kind="quiet" onClick={onClose}>Close</Button></header>
+        {read && !showDone && <Button icon="create" disabled={!!busy || !output || noResult} title="Run it once in ComfyUI with a test picture" onClick={() => void test()}>Test run</Button>}{read && !showDone && <Button kind="primary" icon="check" disabled={!!busy || noResult} onClick={() => void save()}>Save workflow</Button>}<Button kind="quiet" onClick={onClose}>Close</Button></header>
       {err && <div style={{ padding: '8px 14px 0' }}><Notice tone="bad">{err}</Notice></div>}
       {tested && <div style={{ padding: '8px 14px 0' }}><Notice tone={tested.ok ? 'info' : 'bad'}>{tested.text}</Notice></div>}
       {busy && <div className="row" style={{ padding: '10px 16px' }}><Spinner /><span className="small">{busy}</span></div>}
@@ -153,7 +159,11 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
                 <span className="lbl">Result from</span><select className="selc" style={{ width: 'auto', maxWidth: 240 }} aria-label="Result from" value={output} onChange={(e) => { setOutput(e.target.value); const t = read.detected.outputs.find((o) => o.node === e.target.value)?.type; if (t) setKind(t); }}>{read.detected.outputs.map((o) => <option key={o.node} value={o.node}>{o.title} · {o.type} (node {o.node})</option>)}{!read.detected.outputs.length && <option value="">no output node found</option>}</select></div>
               <label className="row"><span className="lbl" title="How the LLM writes prompts for this model (Enhance)">Prompt guide</span><select className="selc" style={{ width: 'auto' }} value={guide} onChange={(e) => setGuide(e.target.value)}><option value="">none</option>{guides.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></label>
               {read.warnings.some((w) => w.startsWith('“')) && <Notice tone="warn">{read.warnings.filter((w) => w.startsWith('“')).map((w) => <span key={w}>{w}</span>)}</Notice>}
-              {noFile.length > 0 && <Notice tone="warn">These files are not in your ComfyUI: {noFile.join(', ')}. Choose others in Settings › ComfyUI after saving, or put them there.</Notice>}
+              {noResult && <Notice tone="bad">This workflow makes no picture, clip or sound, so there is no form for it.</Notice>}
+              {read.detected.loop && <Notice tone="warn">This workflow runs in a loop. Import one that makes a single result; Batch repeats it for you.</Notice>}
+              {read.warnings.some((w) => w.startsWith('LoRA not')) && <Notice>{read.warnings.filter((w) => w.startsWith('LoRA not')).map((w) => <div key={w}>{w}</div>)}</Notice>}
+              {noFile.length > 0 && <Notice tone="warn">Not in your ComfyUI. Choose what to use instead:
+                {noFile.map((f) => <label key={f.node + f.input} className="field"><span className="lbl">{f.title}: {f.value}</span><select className="selc" value="" onChange={(e) => useFile(f, e.target.value)}><option value="">choose a file…</option>{f.options.filter((o) => o !== 'None').map((o) => <option key={o} value={o}>{o}</option>)}</select></label>)}</Notice>}
               {read.detected.missing.length > 0 && <Notice tone="warn">Your ComfyUI does not have these nodes, so it cannot run yet: {read.detected.missing.join(', ')}. Install them, then open this again.</Notice>}
             </div>
             <div className="row"><b className="small">Everything in the workflow</b><span className="xs faint">tick what the form should show</span><span className="sp" /><input className="inp" style={{ width: 170 }} placeholder="Search" aria-label="Search the workflow" value={q} onChange={(e) => setQ(e.target.value)} /></div>

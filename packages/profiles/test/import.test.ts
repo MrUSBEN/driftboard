@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySlots, buildManifest, detect, fieldsOf, readWorkflow, slug, upgradeManifest, Manifest, type FormField, type ObjectInfo, type Profile } from '../src/index.ts';
+import { applySlots, buildManifest, detect, fieldsOf, readWorkflow, slug, swapFile, upgradeManifest, Manifest, type FormField, type ObjectInfo, type Profile } from '../src/index.ts';
 
 const info: ObjectInfo = {
   UNETLoader: { input: { required: { unet_name: [['m.safetensors']], weight_dtype: [['default']] } }, output: ['MODEL'] },
@@ -127,4 +127,41 @@ test('a picture with a job of its own stays on its loader, and its size can be c
   const up = upgradeManifest(old, g);
   assert.ok(up.slots.some((s) => s.type === 'image_list' && s.min === 1 && s.autogrow.main?.node === 'a'));
   assert.ok(up.slots.some((s) => s.type === 'enum' && s.customSize?.picture === 'pictures' && s.customSize.multiple === 32));
+});
+
+test('the prompt is what the user types; same pictures for two nodes are one field; a missing LoRA can be left out', () => {
+  const i: ObjectInfo = { ...info,
+    Refiner: { display_name: 'Local LLM Refiner', input: { required: { system_prompt: ['STRING', { multiline: true }], prompt: ['STRING', { multiline: true }] } }, output: ['STRING'] },
+    A: { input: { required: { text: ['STRING', {}], images: ['COMFY_AUTOGROW_V3', { template: { max: 4 } }] } }, output: ['IMAGE'] },
+    B: { input: { required: { inputs: ['COMFY_AUTOGROW_V3', { template: { max: 4 } }] } }, output: ['IMAGE'] },
+    LoraLoaderModelOnly: { input: { required: { model: ['MODEL'], lora_name: [['have.safetensors']] } }, output: ['MODEL'] } };
+  const g = { p: { class_type: 'Refiner', inputs: { system_prompt: 'x'.repeat(900), prompt: 'a fox' } }, l: { class_type: 'LoadImage', inputs: { image: 'a.png' } },
+    u: { class_type: 'UNETLoader', inputs: { unet_name: 'm.safetensors' } }, r: { class_type: 'LoraLoaderModelOnly', inputs: { model: ['u', 0], lora_name: 'gone.safetensors' } },
+    a: { class_type: 'A', inputs: { text: ['p', 0], 'images.image_1': ['l', 0], model: ['r', 0] } }, b: { class_type: 'B', inputs: { 'inputs.input0': ['l', 0] } },
+    o: { class_type: 'SaveImage', inputs: { images: ['a', 0], more: ['b', 0], filename_prefix: 'x' } } } as unknown as ReturnType<typeof readWorkflow>['graph'];
+  const d = detect(g, i);
+  assert.deepEqual(d.candidates.filter((c) => c.role === 'prompt').map((c) => c.input), ['prompt']);
+  const lists = d.candidates.filter((c) => c.type === 'image_list'); assert.equal(lists.length, 1); assert.equal(lists[0]!.grow!.main, undefined);
+  assert.deepEqual(d.noFiles.map((f) => [f.value, f.lora]), [['gone.safetensors', true]]);
+  const cut = swapFile(g, d.noFiles[0]!, ''); assert.equal(cut.r, undefined); assert.deepEqual(cut.a!.inputs.model, ['u', 0]);
+  const fields: FormField[] = [{ ...lists[0]!, id: 'pictures' }];
+  const m = Manifest.parse(buildManifest({ id: 'p', title: 'p', kind: 'image', output: 'o', outputType: 'image', fields, graph: cut }).manifest);
+  const x = applySlots({ manifest: m, workflow: cut, dir: '', guide: '' }, { pictures: ['1.png', '2.png'] }).graph;
+  const at = (n: string) => Object.keys(x[n]!.inputs).filter((k) => k.includes('.')).sort();
+  assert.deepEqual([at('a'), at('b')].sort(), [['images.image_1', 'images.image_2'], ['inputs.input0', 'inputs.input1']]);
+});
+
+test('leaving a picture out takes its own resize step with it; a list the node cannot do without is required', () => {
+  const i: ObjectInfo = { ...info,
+    Grow: { input: { required: { image: ['IMAGE'] } }, output: ['IMAGE'] },
+    Gen: { input: { required: { n: ['INT', {}], model: ['MODEL'] }, optional: { first_frame: ['IMAGE'] } }, output: ['IMAGE'] },
+    List: { input: { required: { inputs: ['COMFY_AUTOGROW_V3', { template: { min: 1, max: 4 } }] } }, output: ['IMAGE'] } };
+  const g = { l: { class_type: 'LoadImage', inputs: { image: 'a.png' } }, r: { class_type: 'Grow', inputs: { image: ['l', 0] } }, u: { class_type: 'UNETLoader', inputs: { unet_name: 'm.safetensors' } }, v: { class_type: 'Gen', inputs: { n: 1, model: ['u', 0], first_frame: ['r', 0] } },
+    k: { class_type: 'LoadImage', inputs: { image: 'a.png' } }, m: { class_type: 'List', inputs: { 'inputs.input0': ['k', 0] } },
+    o: { class_type: 'SaveImage', inputs: { images: ['v', 0], more: ['m', 0], filename_prefix: 'x' } } } as unknown as ReturnType<typeof readWorkflow>['graph'];
+  const d = detect(g, i), pic = d.candidates.find((c) => c.type === 'image')!, list = d.candidates.find((c) => c.type === 'image_list')!;
+  assert.deepEqual([pic.skipRemove, pic.canSkip!.map((x) => x.node), list.grow!.min], [['r'], ['v'], 1]);
+  const m = Manifest.parse(buildManifest({ id: 'p', title: 'p', kind: 'image', output: 'o', outputType: 'image', fields: [{ ...pic, id: 'first', required: false }, { ...list, id: 'pictures' }], graph: g }).manifest);
+  const x = applySlots({ manifest: m, workflow: g, dir: '', guide: '' }, { pictures: ['1.png'] }).graph;
+  assert.equal(x.r, undefined); assert.equal(x.l, undefined); assert.equal(x.v!.inputs.first_frame, undefined);
 });

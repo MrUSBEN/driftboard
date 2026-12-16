@@ -18,6 +18,7 @@ export function checkManifest(m: Manifest, g: Graph): string[] {
       if (!s.bind && !s.addNode) bad.push(`slot ${s.id}: image slot needs bind or addNode`);
     }
     if (s.type === 'image_list' || s.type === 'video_list' || s.type === 'audio_list') node(s.autogrow.node, `slot ${s.id}`);
+    if (s.type === 'image_list') for (const a of s.autogrow.also ?? []) node(a.node, `slot ${s.id}`);
     if (s.type === 'image_list' && s.autogrow.main) { const n = node(s.autogrow.main.node, `slot ${s.id}`); if (n && !(s.autogrow.main.input in n.inputs)) bad.push(`slot ${s.id}: node ${s.autogrow.main.node} has no input "${s.autogrow.main.input}"`); }
     if (s.type === 'enum' && !s.bind.length && !s.customSize?.picture) bad.push(`slot ${s.id}: nothing to set`);
     if (s.type === 'video') {

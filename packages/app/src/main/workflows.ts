@@ -6,7 +6,7 @@ import { execFile } from 'node:child_process';
 import { ffmpegPath } from '@driftboard/media';
 import { ComfyClient } from '@driftboard/adapter-comfy';
 import { randomUUID } from 'node:crypto';
-import { applySlots, buildManifest, upgradeManifest, Manifest as ManifestSchema, detect, fieldsOf, loadProfile, readWorkflow, slug, type Detected, type FormField, type Graph, type Manifest, type ObjectInfo, type Profile } from '@driftboard/profiles';
+import { applySlots, swapFile, buildManifest, upgradeManifest, Manifest as ManifestSchema, detect, fieldsOf, loadProfile, readWorkflow, slug, type Detected, type FormField, type Graph, type Manifest, type ObjectInfo, type Profile } from '@driftboard/profiles';
 
 export interface WorkflowDraft { id?: string; title: string; kind: 'image' | 'video' | 'audio'; output: string; outputType: 'image' | 'video' | 'audio'; fields: FormField[]; graph: Graph; guide?: string }
 export type WorkflowRead = { ok: true; name: string; graph: Graph; warnings: string[]; detected: Detected } | { ok: false; error: string };
@@ -50,7 +50,13 @@ export class Workflows {
     this.info = { at: Date.now(), v: await r.json() as ObjectInfo }; return this.info.v;
   }
   private async read(raw: unknown, name: string): Promise<WorkflowRead> {
-    try { const info = await this.objectInfo(); const { graph, warnings } = readWorkflow(raw, info); return { ok: true, name, graph, warnings, detected: detect(graph, info) }; }
+    try {
+      const info = await this.objectInfo(); const read = readWorkflow(raw, info); let graph = read.graph, detected = detect(graph, info);
+      // a LoRA you do not have is simply left out, and said so; other missing files are yours to choose
+      const gone = detected.noFiles.filter((f) => f.lora && (f.options.includes('None') || /^LoraLoader/.test(graph[f.node]!.class_type)));
+      if (gone.length) { for (const f of gone) graph = swapFile(graph, f, ''); detected = detect(graph, info); }
+      return { ok: true, name, graph, warnings: [...read.warnings, ...gone.map((f) => `LoRA not in your ComfyUI, left out: ${f.value}`)], detected };
+    }
     catch (e) { return { ok: false, error: (e as Error).message }; }
   }
   async fromFile(file: string): Promise<WorkflowRead> {

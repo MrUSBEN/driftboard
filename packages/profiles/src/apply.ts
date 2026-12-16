@@ -220,12 +220,18 @@ function autogrow(g: Graph, s: Extract<Slot, { type: 'image_list' | 'video_list'
   // the workflow's own first picture stays wired as it is; only its file changes
   if (main) { if (!names.length) throw new SlotError(`${s.id} needs the picture to work on`); g[main.node]!.inputs[main.input] = names[0]; }
   const old: string[] = [];
-  for (const k of Object.keys(target.inputs)) {
-    if (!k.startsWith(inputPrefix) || (main && k === `${inputPrefix}0`)) continue;
-    const link = target.inputs[k];
-    if (isLink(link)) old.push(link[0]);
-    delete target.inputs[k];
-  }
+  // every node that takes these pictures, each counting from where it did (some start at 0, some at 1)
+  const takers = [{ node: s.autogrow.node, inputPrefix }, ...('also' in s.autogrow ? s.autogrow.also ?? [] : [])].filter((x) => g[x.node]).map((x) => {
+    const n = g[x.node]!, keys = Object.keys(n.inputs).filter((k) => k.startsWith(x.inputPrefix) && /^\d+$/.test(k.slice(x.inputPrefix.length)));
+    const from = keys.length ? Math.min(...keys.map((k) => Number(k.slice(x.inputPrefix.length)))) : 0;
+    for (const k of keys) {
+      if (main && k === `${x.inputPrefix}${from}`) continue;
+      const link = n.inputs[k];
+      if (isLink(link)) old.push(link[0]);
+      delete n.inputs[k];
+    }
+    return { n, prefix: x.inputPrefix, from };
+  });
   // The workflow's own loader is the best template: it already carries every required input (resize, keep_proportion, ...).
   const base = old.map((id) => g[id]).find((n) => n && n.class_type === lt.class_type);
   const baseInputs = base ? clone(base.inputs) : {};
@@ -239,9 +245,9 @@ function autogrow(g: Graph, s: Extract<Slot, { type: 'image_list' | 'video_list'
       g[tid] = { class_type: t.class_type, inputs: { ...(t.fixed ?? {}), [t.input]: [last, 0] }, _meta: { title: `Driftboard ${s.id} ${i + 1} (${t.class_type})` } };
       last = tid;
     }
-    target.inputs[`${inputPrefix}${i}`] = [last, lt.output ?? 0];
+    for (const t of takers) t.n.inputs[`${t.prefix}${t.from + i}`] = [last, lt.output ?? 0];
     const ap = 'audioPrefix' in s.autogrow ? s.autogrow.audioPrefix : undefined;
-    if (ap) target.inputs[`${ap}${i}`] = [last, ('audioOutput' in s.autogrow ? s.autogrow.audioOutput : undefined) ?? 2];
+    if (ap) target.inputs[`${ap}${takers[0]!.from + i}`] = [last, ('audioOutput' in s.autogrow ? s.autogrow.audioOutput : undefined) ?? 2];
   });
   // The workflow's own example loaders are now unused: delete them and whatever fed only them (a resize step, a split), after the new ones are linked so shared helpers survive.
   const prune = (id: string) => {

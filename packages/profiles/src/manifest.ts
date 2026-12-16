@@ -53,7 +53,8 @@ export const Slot = z.discriminatedUnion('type', [
     ...Base, type: z.literal('image_list'), min: z.number().int().default(0), max: z.number().int(),
     autogrow: z.object({ node: z.string(), inputPrefix: z.string(), loaderTemplate: Loader,
       /** The workflow's own loader of the first picture: picture 1 is set on it, so everything that reads it follows. */
-      main: Bind.optional() }),
+      main: Bind.optional(),
+      /** more nodes that take the same pictures, in the same order */ also: z.array(z.object({ node: z.string(), inputPrefix: z.string() })).optional() }),
   }),
   z.object({
     ...Base, type: z.literal('video'), required: z.boolean().optional(), /** what it takes (a clip unless it says sound) */ media: z.enum(['video', 'audio']).optional(),
