@@ -178,7 +178,7 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
       {err && <div style={{ padding: '8px 14px 0' }}><Notice tone="bad">{err}</Notice></div>}
       {busy && <div className="row" style={{ padding: '10px 16px' }}><Spinner /><span className="small">{busy}</span></div>}
       {showDone ? (
-        <div className="wfDone"><Icon name="check" size={34} /><b>“{title}” is ready</b><span className="dim">It is in the model lists (Create, Story; picture models that take a picture also in Edit area and Prepare). Its defaults and LoRAs are in Settings › ComfyUI.</span>
+        <div className="wfDone"><Icon name="check" size={34} /><b>“{title}” is ready</b><span className="dim">It is in the model lists (Create, Batch; picture models that take a picture also in Edit area and Prepare). Its defaults and LoRAs are in Settings › ComfyUI.</span>
           <div className="row"><Button kind="primary" icon="create" disabled={!ready} onClick={() => { window.dispatchEvent(new CustomEvent('driftboard-open-profile', { detail: done })); onClose(); }}>Try it in Create</Button><Button onClick={() => setShowDone(false)}>Change it more</Button></div></div>
       ) : !read ? (
         !req.profileId && <div className="wfPick">

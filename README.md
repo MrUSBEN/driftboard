@@ -195,7 +195,7 @@ Unsloth needs permission before Driftboard can load and unload its models. Pick 
 
 ## Using your own models
 
-- **Add your own ComfyUI workflow** in **Settings → ComfyUI**. You choose which controls appear, and **Test run** checks that it works.
+- **Add your own ComfyUI workflow** in **Settings → ComfyUI**. Three steps: pick it, choose which controls appear, then **Test run** it and save.
 - **Change model files and defaults** on the same page.
 - **Change how the assistant writes** in **Settings → Guides**. You can reset to the original at any time.
 - **Other writing assistants** that work like OpenAI's service can chat, but you have to unload their models yourself.
@@ -218,6 +218,24 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
+<summary><b>0.4.5</b> (16 Dec 2026): adding a workflow in three steps</summary>
+
+**A simpler screen**
+- **Pick, Set up, Test and save.** You see the form the app made; every setting in the workflow is behind **Advanced: all settings**.
+- An (i) on each field says why the app chose it.
+- The notes written in a workflow are shown, and settings they mention are marked "in notes".
+
+**Before you save**
+- A list of checks shows what is missing and what to do about it, including ComfyUI's own errors from **Test run**. Save asks first if something is still open.
+- A workflow that saves no result can be given ComfyUI's own save node, when you click.
+
+**Fixes**
+- The settings list no longer disappears in a small window, and long names no longer push the screen sideways.
+- Removed leftover mentions of the old Story screen.
+
+</details>
+
+<details>
 <summary><b>0.4.3</b> (16 Dec 2026): your ComfyUI workflows import properly</summary>
 
 **Edit models work like the built-in ones**

@@ -91,7 +91,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
         ))}
       </div>
 
-      <h2 style={{ marginTop: 12 }}>Freeing the GPU <InfoTip>Tip: write all prompts first ("Write prompts" / Run all in the Story tab), then generate. The model is loaded once, used for everything, and unloaded before the first video starts.</InfoTip></h2>
+      <h2 style={{ marginTop: 12 }}>Freeing the GPU <InfoTip>Tip: write all your prompts first, then generate. The model is loaded once, used for everything, and unloaded before the first video starts.</InfoTip></h2>
       <div className="card">
         {check('unloadAfterBatch', 'Unload when a batch of LLM work ends', 'After a batch of prompts, free the GPU straight away')}
         {check('freeComfyBeforeLlm', 'Free ComfyUI memory before LLM work', 'ComfyUI keeps its models in VRAM after a job; this empties them so the LLM loads fast and runs at full speed')}
