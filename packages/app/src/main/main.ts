@@ -242,6 +242,8 @@ function register() {
           if (s.type === 'text' && s.required && v[s.id] === undefined) v[s.id] = 'x';
           if ((s.type === 'image' || s.type === 'video') && s.required) v[s.id] = s.type === 'image' ? 'x.png' : 'x.mp4';
           if ((s.type === 'image' || s.type === 'video' || s.type === 'image_list' || s.type === 'video_list' || s.type === 'audio_list') && !('required' in s && s.required)) delete v[s.id];
+          // a list that must not be empty (the picture to edit) gets stand-ins, or the check itself would fail
+          if ((s.type === 'image_list' || s.type === 'video_list' || s.type === 'audio_list') && s.min > 0) v[s.id] = Array(s.min).fill('x.png');
         }
         const r = await client.preflight(p.manifest, applySlots(p, keepKnown(p.manifest.id, v)).graph);
         out.push({ id: p.manifest.id, ...r });
