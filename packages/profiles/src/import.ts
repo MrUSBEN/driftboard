@@ -2,7 +2,7 @@
    gives the API graph, everything in it that could be a field of the form (with a guess which of it matters), and what it outputs. */
 import type { Graph, Manifest, Slot } from './manifest.ts';
 import { checkManifest } from './load.ts';
-import { MAIN_NOTE, mainPicture, pictureSize } from './translate.ts';
+import { MAIN_NOTE, mainPicture, pictureSize, PLAIN_PROMPT } from './translate.ts';
 
 type Spec = [unknown, Record<string, unknown>?];
 export interface NodeInfo { input?: { required?: Record<string, Spec>; optional?: Record<string, Spec> }; input_order?: { required?: string[]; optional?: string[] }; output?: string[]; output_node?: boolean; display_name?: string }
@@ -203,7 +203,7 @@ export interface Candidate {
   /** LoRAs: the model output they go after */ after?: { node: string; output: number };
   /** a length in frames: fps and the grid (frames = step * n + offset) it can be given in seconds with */ frames?: { fps: number; step: number; offset: number };
 }
-export interface Detected { candidates: Candidate[]; outputs: { node: string; title: string; type: 'image' | 'video' | 'audio' }[]; kind: 'image' | 'video' | 'audio'; missing: string[]; /** model files ComfyUI does not have, with what it has instead */ noFiles: MissingFile[]; /** it repeats itself: a batch tool, not one generation */ loop: boolean }
+export interface Detected { candidates: Candidate[]; outputs: { node: string; title: string; type: 'image' | 'video' | 'audio' }[]; kind: 'image' | 'video' | 'audio'; missing: string[]; /** model files ComfyUI does not have, with what it has instead */ noFiles: MissingFile[]; /** it repeats itself: a batch tool, not one generation */ loop: boolean; /** nodes that have an LLM write the prompt, where a plain text box could stand instead */ writers: { node: string; title: string }[] }
 export interface MissingFile { node: string; input: string; value: string; title: string; options: string[]; lora: boolean }
 
 const pretty = (s: string) => { const t = s.replace(/^.*\./, '').replace(/_/g, ' ').trim(); return t ? t[0]!.toUpperCase() + t.slice(1) : s; };
@@ -362,7 +362,9 @@ export function detect(g: Graph, info: ObjectInfo): Detected {
   out.sort((a, b) => Number(b.pick) - Number(a.pick) || rankOf(a) - rankOf(b));
   const noFiles: MissingFile[] = [];
   for (const id of ids) for (const [k, v] of Object.entries(g[id]!.inputs)) if (typeof v === 'string' && /[.](safetensors|ckpt|pt|pth|gguf|sft)$/i.test(v)) { const l = choices(specOf(info, g[id]!.class_type, k)?.spec); if (l?.length && !l.includes(v)) noFiles.push({ node: id, input: k, value: v, title: titleOf(g, id, info), options: l, lora: /lora/i.test(k) || /lora/i.test(g[id]!.class_type) }); }
-  return { candidates: out, outputs, kind, noFiles, loop: ids.some((x) => /forloopstart|whileloopstart|videomanager/i.test(g[x]!.class_type)), missing: [...new Set(ids.map((i) => g[i]!.class_type).filter((c) => !info[c]))] };
+  // a writer of its own takes instructions and what to say, and gives text; one that runs on a loaded text encoder needs no server
+  const writers = info[PLAIN_PROMPT] ? ids.filter((id) => { const i = g[id]!.inputs; return 'system_prompt' in i && 'prompt' in i && !('clip' in i) && (info[g[id]!.class_type]?.output ?? [])[0] === 'STRING'; }).map((id) => ({ node: id, title: titleOf(g, id, info) })) : [];
+  return { candidates: out, outputs, kind, noFiles, writers, loop: ids.some((x) => /forloopstart|whileloopstart|videomanager/i.test(g[x]!.class_type)), missing: [...new Set(ids.map((i) => g[i]!.class_type).filter((c) => !info[c]))] };
 }
 
 /* ------------------------------------------------------------------ the form -> a profile */

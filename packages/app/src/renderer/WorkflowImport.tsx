@@ -6,7 +6,7 @@ import { confirmUser } from './Ask.tsx';
 import { Icon, type IconName } from './ui/Icon.tsx';
 import { Button, IconButton, Notice, Seg, Spinner, Toggle, InfoTip } from './ui/ui.tsx';
 import type { Candidate, FormField, MissingFile } from '@driftboard/profiles/src/import.ts';
-import { swapFile } from '@driftboard/profiles/src/translate.ts';
+import { plainPrompt, swapFile } from '@driftboard/profiles/src/translate.ts';
 import type { WorkflowRead } from '../main/workflows.ts';
 import './workflowImport.css';
 
@@ -69,6 +69,16 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
     if (!read) return;
     setRead({ ...read, graph: swapFile(read.graph, f, value), detected: { ...read.detected, noFiles: read.detected.noFiles.filter((x) => x !== f) } });
   };
+  /* the swap is read again from the start, so the form fits the changed workflow; it can be taken back */
+  const [beforeSwap, setBeforeSwap] = useState<{ read: Read; fields: FormField[] } | null>(null);
+  const useBox = async (node: string) => {
+    if (!read) return; const was = { read, fields }, name = title;
+    setBusy('Reading the workflow…'); setErr('');
+    const r = await api.workflowText(JSON.stringify(plainPrompt(read.graph, node))).catch((e: Error) => ({ ok: false as const, error: e.message }));
+    setBusy(''); if (!r.ok) return setErr(r.error);
+    take({ ...r, name }); setBeforeSwap(was);
+  };
+  const undoBox = () => { if (!beforeSwap) return; setRead(beforeSwap.read); setFields(beforeSwap.fields); setBeforeSwap(null); };
   const noResult = !!read && !read.detected.outputs.length;
   const toggle = (c: Candidate) => setFields((l) => { if (l.some((f) => f.key === c.key)) return l.filter((f) => f.key !== c.key); return [...l, { ...c, id: idFor(c, new Set(l.map((f) => f.id))), required: isMedia(c) ? !c.canSkip : undefined }]; });
   const patch = (key: string, p: Partial<FormField>) => setFields((l) => l.map((f) => (f.key === key ? { ...f, ...p } : f)));
@@ -134,7 +144,7 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
   return (
     <div className="wfScreen" role="dialog" aria-label="Add a ComfyUI workflow" onDragOver={(e) => { if (!read) e.preventDefault(); }} onDrop={(e) => { if (read) return; e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) void get('Reading the file…', () => api.workflowFile(api.pathFor(f))); }}>
       <header className="wfHead"><Icon name="chip" /><h2>{editing ? 'Change a workflow' : req.copy ? 'Your copy of a workflow' : 'Add a ComfyUI workflow'}</h2>{read && <span className="dim small">{Object.keys(read.graph).length} nodes</span>}<span className="sp" />
-        {read && !req.profileId && !showDone && <Button size="sm" kind="quiet" icon="back" onClick={() => { setRead(null); setErr(''); setDone(null); }}>Choose another</Button>}
+        {read && !req.profileId && !showDone && <Button size="sm" kind="quiet" icon="back" onClick={() => { setRead(null); setErr(''); setDone(null); setBeforeSwap(null); }}>Choose another</Button>}
         {read && !showDone && <Button icon="create" disabled={!!busy || !output || noResult} title="Run it once in ComfyUI with a test picture" onClick={() => void test()}>Test run</Button>}{read && !showDone && <Button kind="primary" icon="check" disabled={!!busy || noResult} onClick={() => void save()}>Save workflow</Button>}<Button kind="quiet" onClick={onClose}>Close</Button></header>
       {err && <div style={{ padding: '8px 14px 0' }}><Notice tone="bad">{err}</Notice></div>}
       {tested && <div style={{ padding: '8px 14px 0' }}><Notice tone={tested.ok ? 'info' : 'bad'}>{tested.text}</Notice></div>}
@@ -160,6 +170,8 @@ function WorkflowImport({ req, notify, onClose }: { req: WorkflowImportReq; noti
               <label className="row"><span className="lbl" title="How the LLM writes prompts for this model (Enhance)">Prompt guide</span><select className="selc" style={{ width: 'auto' }} value={guide} onChange={(e) => setGuide(e.target.value)}><option value="">none</option>{guides.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}</select></label>
               {read.warnings.some((w) => w.startsWith('“')) && <Notice tone="warn">{read.warnings.filter((w) => w.startsWith('“')).map((w) => <span key={w}>{w}</span>)}</Notice>}
               {noResult && <Notice tone="bad">This workflow makes no picture, clip or sound, so there is no form for it.</Notice>}
+              {read.detected.writers.map((w) => <Notice key={w.node} tone="warn">“{w.title}” needs an LLM server to write the prompt. <Button size="sm" disabled={!!busy} onClick={() => void useBox(w.node)}>Use a plain prompt box</Button> <InfoTip>Puts ComfyUI's own text box in its place, in the app's copy only. What you type goes to the model as written; Enhance can still rewrite it.</InfoTip></Notice>)}
+              {beforeSwap && <Notice>A plain prompt box is used instead of the LLM node. <Button size="sm" kind="quiet" onClick={undoBox}>Put it back</Button></Notice>}
               {read.detected.loop && <Notice tone="warn">This workflow runs in a loop. Import one that makes a single result; Batch repeats it for you.</Notice>}
               {read.warnings.some((w) => w.startsWith('LoRA not')) && <Notice>{read.warnings.filter((w) => w.startsWith('LoRA not')).map((w) => <div key={w}>{w}</div>)}</Notice>}
               {noFile.length > 0 && <Notice tone="warn">Not in your ComfyUI. Choose what to use instead:

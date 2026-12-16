@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applySlots, buildManifest, detect, fieldsOf, readWorkflow, slug, swapFile, upgradeManifest, Manifest, type FormField, type ObjectInfo, type Profile } from '../src/index.ts';
+import { applySlots, buildManifest, detect, fieldsOf, readWorkflow, slug, plainPrompt, swapFile, upgradeManifest, Manifest, type FormField, type ObjectInfo, type Profile } from '../src/index.ts';
 
 const info: ObjectInfo = {
   UNETLoader: { input: { required: { unet_name: [['m.safetensors']], weight_dtype: [['default']] } }, output: ['MODEL'] },
@@ -164,4 +164,16 @@ test('leaving a picture out takes its own resize step with it; a list the node c
   const m = Manifest.parse(buildManifest({ id: 'p', title: 'p', kind: 'image', output: 'o', outputType: 'image', fields: [{ ...pic, id: 'first', required: false }, { ...list, id: 'pictures' }], graph: g }).manifest);
   const x = applySlots({ manifest: m, workflow: g, dir: '', guide: '' }, { pictures: ['1.png'] }).graph;
   assert.equal(x.r, undefined); assert.equal(x.l, undefined); assert.equal(x.v!.inputs.first_frame, undefined);
+});
+
+test('a node that needs an LLM server can give way to a plain text box', () => {
+  const i: ObjectInfo = { ...info, PrimitiveStringMultiline: { input: { required: { value: ['STRING', { multiline: true }] } }, output: ['STRING'] },
+    Writer: { input: { required: { system_prompt: ['STRING', {}], prompt: ['STRING', {}] } }, output: ['STRING', 'STRING'] } };
+  const g = { w: { class_type: 'Writer', inputs: { system_prompt: 's', prompt: 'a fox' } }, b: { class_type: 'CLIPLoader', inputs: { clip_name: 'c.safetensors' } }, t: { class_type: 'CLIPTextEncode', inputs: { text: ['w', 0], clip: ['b', 0] } },
+    o: { class_type: 'SaveImage', inputs: { images: ['t', 0], filename_prefix: ['w', 1] } } } as unknown as ReturnType<typeof readWorkflow>['graph'];
+  assert.deepEqual(detect(g, i).writers.map((w) => w.node), ['w']);
+  const x = plainPrompt(g, 'w');
+  assert.deepEqual(x.w, { class_type: 'PrimitiveStringMultiline', inputs: { value: 'a fox' }, _meta: { title: 'Prompt' } });
+  assert.deepEqual(x.t!.inputs.text, ['w', 0]); assert.equal(x.o!.inputs.filename_prefix, undefined);
+  const d = detect(x, i); assert.deepEqual(d.writers, []); assert.equal(d.candidates.find((c) => c.role === 'prompt')!.node, 'w');
 });

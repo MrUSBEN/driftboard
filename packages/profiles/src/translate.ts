@@ -73,3 +73,14 @@ export function swapFile(g: Graph, at: { node: string; input: string; options: s
   delete out[at.node];
   return out;
 }
+
+/** ComfyUI's own plain text box in place of a node that has an LLM server write the prompt: it keeps the id, so whatever read the text still does. */
+export const PLAIN_PROMPT = 'PrimitiveStringMultiline';
+export function plainPrompt(g: Graph, id: string): Graph {
+  const out = JSON.parse(JSON.stringify(g)) as Graph, old = out[id]; if (!old) return out;
+  const typed = old.inputs.prompt;
+  out[id] = { class_type: PLAIN_PROMPT, inputs: { value: typeof typed === 'string' || isLink(typed) ? typed : '' }, _meta: { title: 'Prompt' } };
+  // it had more outputs than the text: whatever read those does without
+  for (const n of Object.values(out)) for (const [k, v] of Object.entries(n.inputs)) if (isLink(v) && v[0] === id && v[1] !== 0) delete n.inputs[k];
+  return out;
+}
