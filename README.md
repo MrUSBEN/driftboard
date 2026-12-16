@@ -229,8 +229,12 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 - A list of checks shows what is missing and what to do about it, including ComfyUI's own errors from **Test run**. Save asks first if something is still open.
 - A workflow that saves no result can be given ComfyUI's own save node, when you click.
 
+**Choose the edit model**
+- **Prepare** and **Batch upscale** let you pick which edit model to use.
+
 **Fixes**
 - The settings list no longer disappears in a small window, and long names no longer push the screen sideways.
+- The Prepare popup and the LoRA list no longer overflow, and the canvas toolbar wraps when narrow.
 - Removed leftover mentions of the old Story screen.
 
 **Removed**
