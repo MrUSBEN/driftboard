@@ -233,6 +233,9 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 - The settings list no longer disappears in a small window, and long names no longer push the screen sideways.
 - Removed leftover mentions of the old Story screen.
 
+**Removed**
+- **Film blocks** and the **Assemble** button, left over from the old Story screens. Continue and Bridge still hand the previous clip's prompt to **Enhance**.
+
 </details>
 
 <details>
@@ -441,7 +444,7 @@ Tests: `npm test` inside any package.
 | `packages/adapter-llm` | LLM client and guides |
 | `packages/media` | ffmpeg operations and continuity analysis |
 | `packages/editor` | timeline editor (adapted from LTX-Desktop) |
-| `packages/director` | prompt writing: Enhance, film blocks |
+| `packages/director` | prompt writing: Enhance |
 | `packages/app` | the Electron app |
 | `profiles/`, `guides/` | the bundled profiles and LLM guides |
 

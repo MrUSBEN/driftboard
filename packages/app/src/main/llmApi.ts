@@ -66,7 +66,7 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   const guideOf = (pr: Profile) => hub.guide(pr.manifest.guide ?? '');
 
   /* ------------------------------------------------------------ Enhance */
-  h('llmEnhance', async (req: { profileId: string; idea: string; seconds?: number; inputs?: RefInfo[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; /** film blocks this shot uses, resolved */ blocks?: PromptBlock[]; /** prompt of the clip this one continues */ previousPrompt?: string; see?: string[]; /** to cancel just this one */ key?: string; /** when it was asked for, if that was before now */ at?: number }) => {
+  h('llmEnhance', async (req: { profileId: string; idea: string; seconds?: number; inputs?: RefInfo[]; kind?: 'continue' | 'bridge' | 'continue-held' | 'bridge-held'; /** prompt of the clip this one continues */ previousPrompt?: string; see?: string[]; /** to cancel just this one */ key?: string; /** when it was asked for, if that was before now */ at?: number }) => {
     try {
       const pr = profiles().find((x) => x.manifest.id === req.profileId);
       if (!pr) throw new Error('Unknown profile');
@@ -76,7 +76,7 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
       const images = (await Promise.all((req.see ?? []).map((id) => imageData(id).catch(() => null)))).filter((x): x is string => !!x);
       const ask = (look: string[]) => enhancePrompt(hub.client, {
         idea: req.idea, guide: { body: g?.body ?? pr.guide, durationLine: g?.durationLine }, seconds: req.seconds, inputs: req.inputs, addon, thinking: hub.s.thinking.enhance,
-        blocks: req.blocks, previousPrompt: req.previousPrompt, images: look,
+        previousPrompt: req.previousPrompt, images: look,
       });
       // a model that cannot look at pictures writes from the words alone
       const r = await hub.use('enhance', () => (images.length ? ask(images).catch((e) => { if (/cancel/i.test((e as Error).message)) throw e; return ask([]); }) : ask([])), { label: 'Enhance prompt', key: req.key, at: req.at });
@@ -170,7 +170,6 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   const projectContext = () => {
     const p = P(), b = p.story.bible(), tree = p.story.tree();
     const lines: string[] = [];
-    for (const x of p.story.blocks().blocks) if (x.text.trim()) lines.push(`${x.name}: ${x.text.trim()}`);
     if (b) { lines.push(`Style: ${b.style}`); for (const c of b.characters) lines.push(`Character ${c.name}: ${c.look}`); for (const x of b.places) lines.push(`Place ${x.name}: ${x.look}`); }
     for (const { scene, shots } of tree.slice(0, 40)) lines.push(`Scene "${scene.name}": ${shots.length} shots${shots.length ? ' — ' + shots.slice(0, 8).map((s) => s.brief?.action ?? s.name).join(' | ').slice(0, 400) : ''}`);
     return lines.join('\n');

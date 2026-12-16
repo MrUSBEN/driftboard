@@ -647,10 +647,6 @@ function register() {
     const cards = stories.map((s) => { const t = all.filter((x) => x.scene.storyId === s.id); const shots = t.flatMap((x) => x.shots); return { id: s.id, name: s.name, created: s.created, scenes: t.length, shots: shots.length, takes: shots.reduce((n, x) => n + x.takes.length, 0), picked: shots.filter((x) => x.pick).length }; });
     return { tree: active ? st.tree(active) : [], all, stories: cards, activeId: active, meta: (() => { const m: Record<string, import('@driftboard/core').AssetMeta & { part?: boolean }> = Object.fromEntries(st.allMeta()); for (const id of partIds()) m[id] = { ...m[id], part: true }; return m; })(), tags: st.allTags(), folders: st.folders(), ms: project.manual.view(), bible: st.bible() };
   });
-  /* film blocks: per story, with the project's default for stories without their own */
-  h('storyBlocks', (storyId?: string) => (project ? project.story.blocks(storyId || undefined) : { blocks: [], source: 'starter' as const }));
-  h('storySetBlocks', (scope: string, blocks: import('@driftboard/core').PromptBlock[]) => { project?.story.setBlocks(scope, blocks); send('board'); });
-  h('storyClearBlocks', (storyId: string) => { project?.story.clearBlocks(storyId); send('board'); });
   h('storyActive', (id: string | null) => { project?.saveBlob('active_story', id ?? ''); send('board'); });
   const STORY_OPS = new Set(['addStory', 'renameStory', 'removeStory', 'addScene', 'updateScene', 'removeScene', 'moveScene', 'addShot', 'updateShot', 'removeShot', 'moveShot', 'addTake', 'removeTake', 'setTakeStatus', 'setTakeNote', 'setPick', 'setMeta', 'addTag', 'removeTag', 'renameMany', 'tagMany', 'moveMany', 'addFolder', 'renameFolder', 'removeFolder']);
   h('storyOp', (op: string, ...args: unknown[]) => {

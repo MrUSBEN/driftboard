@@ -184,16 +184,14 @@ export function App() {
     if (!shotId && d.origin) { const it = board.items.find((i) => i.id === d.origin); const tk = it?.ref ? takeOf.get(it.ref) : undefined; if (tk) shotId = tk.shot.id; }
     const next = { ...d, shotId };
     setDraft(next); setPanel('create');
-    // Continue / Bridge: carry the earlier clip's film blocks and prompt, so only the new action has to be written
-    if (d.kind && d.previous === undefined && d.blockUse === undefined) {
+    // Continue / Bridge: carry the earlier clip's prompt, so Enhance keeps to it
+    if (d.kind && d.previous === undefined) {
       const fromItem = d.origin ? board.items.find((i) => i.id === d.origin && i.kind === 'asset')?.ref : undefined;
       const source = fromItem ?? Object.values(d.inputs).flat()[0];
-      if (source) void api.storyBlocks(story.activeId ?? undefined).then((sb) => {
-        const carry = inheritFrom(source, jobs, sb.blocks);
-        if (carry.previous || carry.blockUse) setDraft((cur) => (cur === next ? { ...next, ...carry } : cur));
-      }).catch(() => {});
+      const carry = source ? inheritFrom(source, jobs) : {};
+      if (carry.previous) setDraft({ ...next, ...carry });
     }
-  }, [board.items, takeOf, jobs, story.activeId, setPanel]);
+  }, [board.items, takeOf, jobs, setPanel]);
   // a workflow was just added: show it in Create
   useEffect(() => { const f = (e: Event) => { const id = (e as CustomEvent<string>).detail; setSettings(null); setDraftStack([]); setDraft({ profileId: id, values: {}, inputs: {}, title: 'Create' }); setPanel('create'); }; window.addEventListener('driftboard-open-profile', f); return () => window.removeEventListener('driftboard-open-profile', f); }, [setPanel]);
   const focusAsset = useCallback((assetId: string) => setFocus((f) => ({ assetId, n: (f?.n ?? 0) + 1 })), []);

@@ -1,6 +1,6 @@
 import type { LlmClient, Thinking } from '@driftboard/adapter-llm';
 import type { DialogueLine, PromptResult, RefInfo, ShotBrief } from './types.ts';
-import { BLOCK_RULE, blocksSection, type PromptBlock } from './blocks.ts';
+import { BLOCK_RULE, PREVIOUS_RULE, blocksSection, type PromptBlock } from './blocks.ts';
 
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -72,7 +72,7 @@ export async function enhancePrompt(llm: LlmClient, o: EnhanceInput): Promise<Pr
     '- Never copy placeholders or "..." from the guide: fill in real content.',
     o.seconds ? `- The target duration is ${o.seconds} seconds. Use exactly that.` : '',
     o.dialogue?.length ? '- Include every dialogue line word for word, attributed to its speaker, in the format the guide uses.' : '',
-    o.blocks?.length || o.previousPrompt?.trim() ? BLOCK_RULE : '',
+    o.blocks?.length ? BLOCK_RULE : o.previousPrompt?.trim() ? PREVIOUS_RULE : '',
   ].filter(Boolean).join('\n\n');
   const user = [
     `IDEA:\n${o.idea.trim()}`,

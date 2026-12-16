@@ -8,7 +8,7 @@ const sub = (channel: string) => (cb: (...a: any[]) => void) => {
   return () => ipcRenderer.off(channel, h);
 };
 const api: AppApi = {
-  storyBlocks: call('storyBlocks'), storySetBlocks: call('storySetBlocks'), storyClearBlocks: call('storyClearBlocks'),
+  
   comfyStatus: call('comfyStatus'), setComfyUrl: call('setComfyUrl'),
   comfyPrefs: call('comfyPrefs'), comfySetDefault: call('comfySetDefault'), comfySetEnabled: call('comfySetEnabled'), comfyResetProfile: call('comfyResetProfile'), comfyHas: call('comfyHas'), comfyHealth: call('comfyHealth'), openProfilesFolder: call('openProfilesFolder'), reloadProfiles: call('reloadProfiles'),
   projectCurrent: call('projectCurrent'), projectNew: call('projectNew'), projectOpen: call('projectOpen'), projectList: call('projectList'), projectSwitch: call('projectSwitch'), projectForget: call('projectForget'), projectRelink: call('projectRelink'), projectDelete: call('projectDelete'), projectRename: call('projectRename'),

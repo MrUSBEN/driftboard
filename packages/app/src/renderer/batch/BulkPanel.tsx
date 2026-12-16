@@ -34,7 +34,7 @@ export function BulkPanel({ cards }: { cards: Card[] }) {
     return () => { live = false; };
   }, [only?.id]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const env: FormEnv = { assets, meta: {}, film, defs, saved: only ? saved : {}, blocks: [], nameOf: () => 'input' };
+  const env: FormEnv = { assets, meta: {}, film, defs, saved: only ? saved : {}, nameOf: () => 'input' };
   const models = cards.flatMap((c) => { const p = profileOf(c); return p ? [{ c, p, m: formModel(c.draft, p, env) }] : []; });
   const patch = (list: Card[], fn: (d: Draft) => Draft) => { for (const c of list) setDraft(c.id, fn); };
   const setValue = (list: Card[], key: string, v: unknown) => patch(list, (d) => { const values = { ...d.values }; if (v === undefined) delete values[key]; else values[key] = v; return { ...d, values }; });

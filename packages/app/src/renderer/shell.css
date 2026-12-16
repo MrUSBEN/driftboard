@@ -208,7 +208,6 @@
 .capRow { display:flex; gap:4px; flex-wrap:wrap; }
 .capRow .chip { height:19px; font-size:10.5px; padding:0 7px; }
 .modelList .mi { align-items:flex-start; }
-.blocks { display:flex; flex-direction:column; gap:6px; margin-top:2px; }
 .linkBtn { padding:0; margin:0; border:0; background:none; color:var(--select); text-decoration:underline; cursor:pointer; font:inherit; }
 .sizeBox { display:flex; flex-direction:column; gap:8px; margin:0; }
 .prepB { height:18px; padding:0 6px; margin:0; border-radius:9px; background:var(--media-chip); color:var(--on-media); border:0; display:inline-flex; align-items:center; gap:3px; font-size:10px; cursor:pointer; }

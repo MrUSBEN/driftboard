@@ -218,11 +218,7 @@ export interface AppApi {
   areaCrop(pngBase64: string, sourceId?: string): Promise<{ ok: true; assetId: string } | { ok: false; error: string }>;
   areaRecord(assetId: string): Promise<{ source: string; edit: string; mask: string; settings: import('../renderer/sketch/aiData.ts').AiSettings; prompt: string; keep: boolean; rect: import('../renderer/sketch/aiData.ts').Rect | null; refs: string[]; profileId: string; zoom: boolean; out?: import('../renderer/sketch/aiData.ts').OutSize; values?: Record<string, unknown> } | null>;
   onBoard(cb: () => void): () => void;
-  /** Film blocks of a story (or the project default / starter set when it has none of its own). */
-  storyBlocks(storyId?: string): Promise<{ blocks: PromptBlock[]; source: 'story' | 'project' | 'starter' }>;
   /** scope: a story id, or 'project' for the default */
-  storySetBlocks(scope: string, blocks: PromptBlock[]): Promise<void>;
-  storyClearBlocks(storyId: string): Promise<void>;
   comfyStatus(): Promise<{ ok: boolean; version?: string; error?: string; url: string }>;
   setComfyUrl(url: string): Promise<void>;
   /** Settings → ComfyUI: saved per-profile defaults and on/off, the user profiles folder, profiles that failed to load. */

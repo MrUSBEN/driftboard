@@ -35,7 +35,8 @@ export function blocksSection(blocks: PromptBlock[], previousPrompt?: string): s
   ].filter(Boolean).join('\n\n');
 }
 
-/** The rule added to the system prompt when blocks or a previous shot are given. */
+/** The rules added to the system prompt when blocks, or only a previous shot, are given. */
+export const PREVIOUS_RULE = '- Only the IDEA is new: it is the action of this shot. Keep the look, place, people and sound of the previous shot unless the idea says otherwise.';
 export const BLOCK_RULE = '- Only the IDEA is new: it is the action of this shot. The FILM BLOCKS are fixed decisions; keep all of them in the prompt, written into it naturally in the guide\'s format, without changing what they say. Do not invent a different look, place, sound or music.';
 
 /** Without the LLM: the action first, then each block as its own line. Plain and predictable. */

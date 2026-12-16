@@ -114,8 +114,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function envFor(profileId: string): Promise<FormEnv> {
   const c = ctx!;
-  const [prefs, sb] = await Promise.all([api.comfyPrefs().catch(() => null), api.storyBlocks()]);
-  return { assets: c.assets, meta: c.meta, film: c.film, defs: loadDefaults(), saved: prefs?.profiles[profileId]?.defaults ?? {}, blocks: sb.blocks, nameOf: (id) => { const a = ctx!.assets.get(id); return a ? assetName(a, ctx!.meta) : 'input'; } };
+  const prefs = await api.comfyPrefs().catch(() => null);
+  return { assets: c.assets, meta: c.meta, film: c.film, defs: loadDefaults(), saved: prefs?.profiles[profileId]?.defaults ?? {}, nameOf: (id) => { const a = ctx!.assets.get(id); return a ? assetName(a, ctx!.meta) : 'input'; } };
 }
 const fail = (id: string, error: string) => patchCard(id, (c) => ({ ...c, run: { state: 'failed', error } }));
 const clearRun = (id: string) => patchCard(id, (c) => { const { run: _run, ...rest } = c; return rest; });

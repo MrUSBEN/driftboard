@@ -11,12 +11,10 @@ import { Button, Chip, Empty, IconButton, Notice, Popover, Progress, Section, Sp
 import { SizeChooser, ratioText, type SizeChoice } from './size.tsx';
 import { useDefaults } from './defaults.ts';
 import { MentionBox, type Cand } from './MentionBox.tsx';
-import { C, api, thumbUrl, assignAssets, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, valuesOfDraft, type Draft, type Manifest, type PromptBlock, type Slot } from './shared.tsx';
+import { C, api, thumbUrl, assignAssets, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, valuesOfDraft, type Draft, type Manifest, type Slot } from './shared.tsx';
 import { useBatch, enhance as queueWrite } from './batch/store.ts';
 import { IO, enhanceRequest, formModel, poolIn, queueForm, runValues, switchModel, versionsOf, withEnhanced, withVersion, type FormEnv } from './formModel.ts';
 import { assetName } from './Canvas.tsx';
-import { BlocksPanel } from './BlocksPanel.tsx';
-import { assemblePrompt } from '@driftboard/director/src/blocks.ts';
 
 export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, batchId }: { draft: Draft | null; setDraft: React.Dispatch<React.SetStateAction<Draft | null>>; selectedAssets: string[]; stack: Draft[]; setStack: (s: Draft[]) => void; /** the form of one Batch card: its results belong to the card */ batchId?: string }) {
   const { jobs, profiles, story, assets, film } = useContext(C);
@@ -34,9 +32,6 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
   useEffect(() => { setEnh({ busy: false, warnings: [] }); }, [draft?.profileId, draft?.title]);
   const pid = draft?.profileId ?? profiles.find((p) => p.kind === 'video')?.id ?? profiles[0]?.id;
   useEffect(() => { if (!pid) return; let live = true; void api.profileOptions(pid).then((o) => { if (live) setOptions(o); }).catch(() => {}); return () => { live = false; }; }, [pid]);
-  /** The project's film blocks: every prompt carries them, the prompt box is only the action. */
-  const [sb, setSb] = useState<{ blocks: PromptBlock[]; source: 'story' | 'project' | 'starter' }>({ blocks: [], source: 'starter' });
-  useEffect(() => { let live = true; void api.storyBlocks().then((b) => { if (live) setSb(b); }).catch(() => {}); return () => { live = false; }; }, [story]);
   /** Your defaults from Settings → ComfyUI, and which optional nodes ComfyUI has: both decide what the form shows. */
   const [saved, setSaved] = useState<Record<string, unknown>>({});
   const [has, setHas] = useState<Record<string, boolean>>({});
@@ -60,7 +55,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
   const d: Draft = d0, profile: Manifest = profile0;
   const set = (patch: Partial<Draft>) => setDraft({ ...d, ...patch });
   const batch = d.takes ?? 1, setBatch = (n: number) => set({ takes: n });
-  const env: FormEnv = { assets, meta: story.meta, film, defs, saved, blocks: sb.blocks, nameOf };
+  const env: FormEnv = { assets, meta: story.meta, film, defs, saved, nameOf };
   const m = formModel(d, profile, env);
   /** Back to the form this one was opened from, with all its settings. */
   const popDraft = () => { const prev = stack[stack.length - 1]; if (!prev) return; setStack(stack.slice(0, -1)); setDraft(prev); };
@@ -81,7 +76,7 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
     const prompt = typeof x.values.prompt === 'string' ? x.values.prompt.split(`@[${from}]`).join(`@[${to}]`) : x.values.prompt;
     return { ...x, values: { ...x.values, prompt }, pool: (x.pool ?? []).map((i) => (i === from ? to : i)), inputs: map(x.inputs), kept: x.kept ? Object.fromEntries(Object.entries(x.kept).map(([k, v]) => [k, { ...v, inputs: map(v.inputs) }])) : undefined };
   });
-  const { openImg, openMed, held, stills, tags, used, src, frame, sizeUi, step, isSizeSlot, choice, size, durSlot, durDefault, secs, full, useBlocks, blocks, raw, prompt, action, promptSlot } = m;
+  const { openImg, openMed, held, stills, tags, used, src, frame, sizeUi, step, isSizeSlot, choice, size, durSlot, durDefault, secs, full, raw, prompt, promptSlot } = m;
   const listImg = openImg.find((s) => s.type === 'image_list');
   /** Add things of any kind: each goes to the next free place for its kind; what does not fit stays with the form, unused. */
   const addAny = (ids: string[]) => {
@@ -128,11 +123,6 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
     set({ values: { ...d.values, prompt: v.text, __action: v.action }, promptVersions: list, promptAt: k });
   };
   const versions = d.promptVersions ?? []; const at = d.promptAt ?? versions.length - 1;
-  const assemble = () => addVersion(assemblePrompt(action, blocks), 'Assembled', action);
-  const saveBlockToStory = async (id: string, text: string) => {
-    await api.storySetBlocks('project', sb.blocks.map((b) => (b.id === id ? { ...b, text } : b)));
-    setSb(await api.storyBlocks());
-  };
 
   const batchFile = useBatch().file;
   const cardRun = batchId ? batchFile.list.flatMap((b) => b.cards).find((c) => c.id === batchId)?.run : undefined;
@@ -267,17 +257,16 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
       <div className="pb">
         <ModelPicker profiles={profiles} current={profile} onPick={changeProfile} />
         {hasInputs || parked.length ? <>{strip}{moreInputs}</> : <Notice>{profile.title} takes no inputs: text only.</Notice>}
-        {promptSlot && <Section title={isVideo && useBlocks && blocks.length ? 'Action' : 'Prompt'} icon="pencil" actions={prompt.trim() ? <span className={'chip ' + (warns.length ? 'bad' : 'ok')} title="What the prompt is written for, from the inputs it mentions"><Icon name={warns.length ? 'warn' : 'check'} size={12} />Reads as: {KIND_LABEL[kind]}</span> : undefined}>
+        {promptSlot && <Section title="Prompt" icon="pencil" actions={prompt.trim() ? <span className={'chip ' + (warns.length ? 'bad' : 'ok')} title="What the prompt is written for, from the inputs it mentions"><Icon name={warns.length ? 'warn' : 'check'} size={12} />Reads as: {KIND_LABEL[kind]}</span> : undefined}>
           {d.previous && <div className="row"><Chip on icon="cont" title={d.previous} onRemove={() => set({ previous: undefined })} removeLabel="Do not use the previous clip's prompt">Previous clip's prompt</Chip><span className="xs faint">carried into Enhance</span></div>}
-          <MentionBox live place="form" rows={6} value={raw} cands={cands} known={known} onSave={(v) => setDraft((c) => ({ ...(c ?? d), values: { ...(c ?? d).values, [promptSlot.id]: v } }))} placeholder={(isVideo && blocks.length ? 'What happens in this clip. The film blocks below add the look, place, characters and sound.' : isVideo ? 'What happens in this clip.' : 'Describe the picture.') + (hasInputs ? ' Type @ to point at an input.' : '')} />
+          <MentionBox live place="form" rows={6} value={raw} cands={cands} known={known} onSave={(v) => setDraft((c) => ({ ...(c ?? d), values: { ...(c ?? d).values, [promptSlot.id]: v } }))} placeholder={(isVideo ? 'What happens in this clip.' : 'Describe the picture.') + (hasInputs ? ' Type @ to point at an input.' : '')} />
           {warns.length > 0 && <Notice tone="bad">{warns.map((w, i) => <span key={i}>{w}</span>)}<span>Change the prompt, the inputs or the model.</span></Notice>}
           {writing && <div className="working"><div className="row"><Spinner /><b className="small">{cardRun?.state === 'waiting' || (!batchId && jobs.some((j) => j.status === 'running')) ? 'Queued: written when ComfyUI is free' : 'Writing the prompt with the LLM…'}</b><InfoTip>Uses this model's guide. The GPU is freed afterwards if Settings › LLM says so.</InfoTip></div><Progress label="Writing the prompt" /></div>}
           {enh.warnings.length > 0 && <Notice tone="warn">{enh.warnings.map((w, i) => <span key={i}>{w}</span>)}</Notice>}
           {enh.error && <Notice tone="bad">{enh.error}<span>Check that the LLM server is running (top bar), then try again.</span></Notice>}
           <div className="row wrap">
-            <Button size="sm" icon="wand" disabled={writing || !prompt.trim()} title={blocks.length || d.previous ? 'Write the action up as a full prompt for this model: the film blocks and the previous clip are carried in (LLM)' : 'Write this idea up as a full prompt for the chosen model, using its guide (LLM)'} onClick={enhance}>{writing ? 'Writing…' : 'Enhance'}</Button>
+            <Button size="sm" icon="wand" disabled={writing || !prompt.trim()} title={d.previous ? 'Write the action up as a full prompt for this model: the previous clip is carried in (LLM)' : 'Write this idea up as a full prompt for the chosen model, using its guide (LLM)'} onClick={enhance}>{writing ? 'Writing…' : 'Enhance'}</Button>
             <Button size="sm" kind="quiet" icon="create" disabled={!prompt.trim()} title="Write the prompt with the LLM and queue it (waits its turn)" onClick={enhanceAndGo}>Enhance + Generate</Button>
-            {useBlocks && blocks.length > 0 && <Button size="sm" kind="quiet" disabled={!action.trim()} title="Put the action and the film blocks together without the LLM" onClick={assemble}>Assemble</Button>}
             <span className="sp" /><span className="xs faint">{words} word{words === 1 ? '' : 's'}</span>
           </div>
           {versions.length > 1 && <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }} title="Earlier versions of the prompt: what you wrote and each Enhance. Typing in between is kept as its own version.">
@@ -286,7 +275,6 @@ export function GenerateTab({ draft, setDraft, selectedAssets, stack, setStack, 
               <IconButton size="sm" icon="redo" label="Next version of the prompt" disabled={at >= versions.length - 1} onClick={() => showVersion(at + 1)} />
               {at > 0 && <Button size="sm" kind="quiet" title="Back to what you wrote first" onClick={() => showVersion(0)}>Original</Button>}
             </div>}
-          {useBlocks && <BlocksPanel blocks={sb.blocks} source={sb.source} use={d.blockUse ?? {}} onUse={(u) => set({ blockUse: u })} onSaveToStory={(id, t) => void saveBlockToStory(id, t)} />}
         </Section>}
         {profile.slots.filter((s) => s.type === 'lora_list').map((s) => <LoraCard key={profile.id + s.id} profileId={profile.id} slot={s as Slot} value={d.values[s.id]} saved={saved[s.id]} files={options[s.id]} onChange={(v) => setVal(s.id, v)} onSaved={(v) => setSaved((x) => ({ ...x, [s.id]: v }))} />)}
         {sizeUi && <Section title="Size" icon="fit" actions={size ? <span className="mono xs dim">{size.w}×{size.h}</span> : undefined}><SizeChooser value={choice} onChange={setChoice} src={src} frame={frame} step={step} /></Section>}

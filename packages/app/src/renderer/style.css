@@ -265,8 +265,8 @@ button.ghost, .ghost { background:transparent; border-color:transparent; padding
 
 .side.folded :is(.vcard:not(.shot), .queueCard):not(.unfold) > :not(:first-child) { display:none; }
 .side.folded :is(.vcard:not(.shot), .queueCard):not(.unfold) > :first-child { cursor:pointer; }
-details.advanced, details.blocks { margin:8px 0; border:1px solid var(--line); border-radius:var(--r-sm); padding:4px 8px; background:var(--s1); }
-details.advanced > summary, details.blocks > summary, details.filmBlocks > summary { cursor:pointer; color:var(--dim); }
+details.advanced { margin:8px 0; border:1px solid var(--line); border-radius:var(--r-sm); padding:4px 8px; background:var(--s1); }
+details.advanced > summary, details.filmBlocks > summary { cursor:pointer; color:var(--dim); }
 .card.off { opacity:.55; }
 b.sub { display:block; margin-top:8px; }
 .blockRow { margin:6px 0; }

@@ -100,7 +100,7 @@ export function AssistantTab({ notify, openDraft, selectedAssets }: { notify: (m
   const KIND: Record<Proposal['kind'], { icon: 'video' | 'image' | 'wand'; label: string }> = { video: { icon: 'video', label: 'Video' }, image: { icon: 'image', label: 'Picture' }, edit: { icon: 'wand', label: 'Edit' } };
   return (
     <div className="chatP">
-      <div className="ph"><h2>Assistant <InfoTip>Knows your film blocks. Ask it to make a picture or a video and it offers the prompt with a Generate button. Attach pictures to talk about them or edit them.</InfoTip></h2><span className="sp" /><Button size="sm" kind="quiet" disabled={!msgs.length || busy} onClick={async () => { if (await confirmUser('Clear the conversation?', 'Every message here is removed. Pictures and notes made from it stay.', 'Clear', true)) { await api.chatClear(); setMsgs([]); } }}>Clear</Button></div>
+      <div className="ph"><h2>Assistant <InfoTip>Ask it to make a picture or a video and it offers the prompt with a Generate button. Attach pictures to talk about them or edit them.</InfoTip></h2><span className="sp" /><Button size="sm" kind="quiet" disabled={!msgs.length || busy} onClick={async () => { if (await confirmUser('Clear the conversation?', 'Every message here is removed. Pictures and notes made from it stay.', 'Clear', true)) { await api.chatClear(); setMsgs([]); } }}>Clear</Button></div>
       <div className="pb chatLog" data-area="assistant">
         {!msgs.length && <Empty icon="assistant" title="Ask for anything">Ideas, a shot list, a rewrite, a character look… or “make a picture of …”. Pick “Script from idea” to get a short script.</Empty>}
         {msgs.map((m, i) => (

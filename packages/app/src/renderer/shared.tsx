@@ -1,8 +1,6 @@
 import { createContext, useEffect, useState } from 'react';
 import { Icon } from './ui/Icon.tsx';
 import type { AppApi, Asset, JobView, Manifest, BoardView, StoryView, Shot } from '../main/api.ts';
-import { inheritUse, type BlockUse, type PromptBlock, type PromptRecipe } from '@driftboard/director/src/blocks.ts';
-export type { BlockUse, PromptBlock, PromptRecipe };
 
 declare global { interface Window { driftboard: AppApi } }
 export const api = window.driftboard;
@@ -44,8 +42,6 @@ export interface Draft {
   promptAt?: number;
   /** a gap on the timeline this clip is meant to fill: when the job is done it is placed there */
   place?: { start: number; gap: number; track: number; center?: boolean };
-  /** how this shot uses the story's film blocks (switched off, changed for this shot) */
-  blockUse?: BlockUse;
   /** the prompt of the clip this one continues or bridges from: the LLM keeps it consistent */
   previous?: string;
   /** everything put into this form, in order, also what the chosen model has no place for (nothing is dropped when the model changes) */
@@ -60,18 +56,18 @@ export interface Draft {
 
 /**
  * Continue / Bridge from a clip: what that clip was made with. Follows edits (colour match, trim, the held-frames
- * copy) back to the generation, then returns its prompt and, when it recorded them, the film blocks it used.
+ * copy) back to the generation, then returns its prompt.
  */
-export function inheritFrom(assetId: string, jobs: JobView[], storyBlocks: PromptBlock[]): { previous?: string; blockUse?: BlockUse } {
+export function inheritFrom(assetId: string, jobs: JobView[]): { previous?: string } {
   let id = assetId;
   for (let i = 0; i < 6; i++) {
     const j = jobs.find((x) => x.outputs.some((o) => o.assetId === id));
     if (!j) return {};
     if (j.kind === 'edit') { const src = j.inputs[0]?.assetId; if (!src) return {}; id = src; continue; }
-    let p: { prompt?: unknown; __prompt?: PromptRecipe } = {};
+    let p: { prompt?: unknown } = {};
     try { p = JSON.parse(j.params); } catch { return {}; }
     const previous = typeof p.prompt === 'string' && p.prompt.trim() ? p.prompt : undefined;
-    return { previous, blockUse: p.__prompt?.blocks ? inheritUse(storyBlocks, p.__prompt.blocks) : undefined };
+    return { previous };
   }
   return {};
 }

@@ -1,8 +1,7 @@
 /* What a Create form means, outside the component: which inputs and settings it has, the size and length it runs with,
    what is sent to ComfyUI and what is asked of the LLM. The Create panel and the Batch tab both use it, so a card
    queued in bulk runs exactly as the same form would by hand. */
-import { activeBlocks } from '@driftboard/director/src/blocks.ts';
-import { api, assignAssets, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, tagsOf, valuesOfDraft, type Asset, type Draft, type Manifest, type PromptBlock, type PromptRecipe, type Slot, type StoryView } from './shared.tsx';
+import { api, assignAssets, heldStartSeconds, imageSlots, mediaSlots, mediaSlotKind, tagsOf, valuesOfDraft, type Asset, type Draft, type Manifest, type Slot, type StoryView } from './shared.tsx';
 import { plainMentions, resolveMentions, chipify } from './MentionBox.tsx';
 import { resolveSize, withSize, type SizeChoice } from './sizeCalc.ts';
 import { defaultSize, type Defaults } from './defaults.ts';
@@ -15,8 +14,6 @@ export interface FormEnv {
   assets: Map<string, Asset>; meta: StoryView['meta']; film: Film; defs: Defaults;
   /** the model's defaults from Settings → ComfyUI */
   saved: Record<string, unknown>;
-  /** the project's film blocks */
-  blocks: PromptBlock[];
   nameOf: (id: string) => string;
 }
 
@@ -49,14 +46,12 @@ export function formModel(d: Draft, profile: Manifest, env: FormEnv) {
   const secs = durSlot ? (d.values[durSlot.id] as number | undefined) ?? durDefault : undefined;
   /** The draft as it runs: the length on screen is sent even when it was not touched. */
   const full: Draft = durSlot && d.values[durSlot.id] === undefined && durDefault !== undefined ? { ...d, values: { ...d.values, [durSlot.id]: durDefault } } : d;
-  const useBlocks = profile.slots.some((s) => s.role === 'prompt') && profile.kind === 'video';
-  const blocks = useBlocks ? activeBlocks(env.blocks, d.blockUse) : [];
   const raw = String(d.values.prompt ?? '');
   const prompt = resolveMentions(raw, (id) => tags.get(id), (id) => (id === 'seam' ? 'the last frame of the clip before' : assets.get(id) ? nameOf(id) : undefined));
   /** What the user wrote as the action (the prompt box holds the finished prompt after Enhance or Assemble). */
   const action = String(d.values.__action ?? raw);
   const promptSlot = profile.slots.find((s) => s.type === 'text' && s.role === 'prompt') as Slot | undefined;
-  return { openImg, openMed, held, stills, tags, used, src, frame, sizeUi, step, isSizeSlot, dflt, dfltMp, choice, size, durSlot, durDefault, secs, full, useBlocks, blocks, raw, prompt, action, promptSlot };
+  return { openImg, openMed, held, stills, tags, used, src, frame, sizeUi, step, isSizeSlot, dflt, dfltMp, choice, size, durSlot, durDefault, secs, full, raw, prompt, action, promptSlot };
 }
 export type FormModel = ReturnType<typeof formModel>;
 
@@ -64,8 +59,6 @@ export type FormModel = ReturnType<typeof formModel>;
 export function runValues(d: Draft, profile: Manifest, m: FormModel, env: FormEnv): Record<string, unknown> {
   let values = valuesOfDraft(profile, m.full); delete values.__match; delete values.__size; delete values.__action; delete values.__batch;
   if (m.promptSlot) values[m.promptSlot.id] = m.prompt;
-  // the job remembers how its prompt was made, so Continue / Bridge from its clip can carry the same blocks on
-  if (m.useBlocks) values.__prompt = { action: plainMentions(m.action, (id) => m.tags.get(id) ?? (env.assets.get(id) ? env.nameOf(id) : '')), blocks: m.blocks } satisfies PromptRecipe;
   if (m.sizeUi) values = withSize(values, resolveSize(m.choice, env.film, m.src, m.step));
   return values;
 }
@@ -99,7 +92,7 @@ export function enhanceRequest(d: Draft, profile: Manifest, m: FormModel, env: F
   // held frames are not a picture the prompt can point at: the LLM is told so (a Continue from the last frame alone is)
   const filled = (role: string) => m.held.some((s) => s.role === role && (d.inputs[s.id] ?? []).length > 0);
   const kind = filled('guide_end') ? 'bridge-held' as const : filled('guide_start') ? 'continue-held' as const : d.kind;
-  return { profileId: profile.id, idea: o.idea ?? m.prompt, seconds: m.secs, inputs, kind, blocks: m.blocks, previousPrompt: d.previous, ...(o.see && pictures.length ? { see: pictures.slice(0, 6) } : {}) };
+  return { profileId: profile.id, idea: o.idea ?? m.prompt, seconds: m.secs, inputs, kind, previousPrompt: d.previous, ...(o.see && pictures.length ? { see: pictures.slice(0, 6) } : {}) };
 }
 
 /** The prompt versions, with the one on screen saved first when it was edited since (so going back never loses typing). */
