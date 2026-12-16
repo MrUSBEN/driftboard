@@ -3,6 +3,7 @@ import { C, api, autoAssign, imageSlots, thumbUrl, valuesOfDraft, type Draft, ty
 import { MPS, resolveSize, sizeInfo, withSize } from './size.tsx';
 import { PREP_MPS } from './sizeCalc.ts';
 import { openEdit } from './sketch/docs.ts';
+import { aiModels } from './sketch/ai.ts';
 import { MentionBox, resolveMentions } from './MentionBox.tsx';
 import { AddSource } from './AddSource.tsx';
 import { Icon } from './ui/Icon.tsx';
@@ -20,8 +21,18 @@ export const sizeText = (a?: { width: number | null; height: number | null }) =>
 export const ENHANCE_PROMPT = 'Make the image high resolution: restore sharp fine detail, clean lines and crisp textures. Keep the composition, the people, their clothes, the colours and the light exactly the same.';
 export const loadPrompt = () => { try { return localStorage.getItem('driftboard.enhancePrompt') || ENHANCE_PROMPT; } catch { return ENHANCE_PROMPT; } };
 
-/** The installed image-edit model: an image workflow that takes a picture and a prompt. */
-export const editModel = (profiles: Manifest[]) => profiles.find((p) => p.kind === 'image' && imageSlots(p).length > 0 && p.slots.some((s) => s.role === 'prompt'));
+/** The edit model Prepare and the Batch upscale use: your last pick, else the first installed. */
+export function useEditModel(profiles: Manifest[]) {
+  const [id, setId] = useState(() => { try { return localStorage.getItem('driftboard.editModel') ?? ''; } catch { return ''; } });
+  const models = aiModels(profiles);
+  return { models, editor: models.find((m) => m.id === id) ?? models[0], pick: (v: string) => { setId(v); try { localStorage.setItem('driftboard.editModel', v); } catch { /* ignore */ } } };
+}
+
+/** Shown only when there is a choice. */
+export function EditModelRow({ models, editor, pick, disabled }: ReturnType<typeof useEditModel> & { disabled?: boolean }) {
+  if (models.length < 2) return null;
+  return <label className="field"><span className="lbl">Model</span><select className="selc" disabled={disabled} value={editor?.id} onChange={(e) => pick(e.target.value)}>{models.map((m) => <option key={m.id} value={m.id}>{m.title}</option>)}</select></label>;
+}
 
 /** What to send the edit model to redo one picture at a size. */
 export function editValues(editor: Manifest, assetId: string, prompt: string, size: { w: number; h: number } | null) {
@@ -53,6 +64,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
   const [job, setJob] = useState<string | null>(null);
   const alive = useRef(true);
   const ghost = useRef<HTMLSpanElement>(null);
+  const edit = useEditModel(profiles);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [trim, setTrim] = useState(false);
   const [speed, setSpeed] = useState('1');
@@ -101,7 +113,7 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
   }
   const mp = a.width && a.height ? (a.width * a.height) / 1e6 : 0;
   const small = !!targetMp && mp > 0 && mp < targetMp * 0.9;
-  const editor = editModel(profiles);
+  const editor = edit.editor;
   const step = editor ? sizeInfo(editor).step : 8;
   const ratio = a.width && a.height ? a.width / a.height : 1;
   /** A new picture at about `toMp` megapixels (ratio kept) or at an exact size: plain resize (Lanczos). */
@@ -140,7 +152,8 @@ export function PrepInput({ id, onReplace, selected, targetMp }: { id: string; o
             {targetMp ? (small ? <span className="xs" style={{ color: 'var(--warn)' }}>smaller than the {targetMp} MP this runs at</span> : mp > targetMp * 1.5 ? <span className="xs faint">bigger than the {targetMp} MP this runs at <InfoTip>Scaled when it runs; scale it down here to keep a smaller copy.</InfoTip></span> : <span className="xs faint">fits the {targetMp} MP this runs at</span>) : null}</div></div>
         <Button size="sm" icon="wand" style={{ justifyContent: 'flex-start' }} disabled={!editor} on={form} title={editor ? 'Sharpen, add detail or change the picture with the edit model, using the prompt below. The result replaces it here' : 'No image-edit workflow is installed'} onClick={() => setForm((f) => !f)}>Enhance with the edit model…</Button>
         {form && editor && <div className="prepForm">
-          <span className="lbl">What to do with the picture ({editor.title})</span>
+          <EditModelRow {...edit} disabled={!!busy} />
+          <span className="lbl">What to do with the picture{edit.models.length < 2 ? ` (${editor.title})` : ''}</span>
           <MentionBox live rows={4} place="form" disabled={!!busy} value={prompt} cands={[{ id, asset: id, label: 'This picture', n: 1 }]} known={{ [id]: { asset: id, label: 'This picture' } }} placeholder="Describe the change. Type @ to point at the picture." onSave={setPrompt} />
           <SizeRow label="Result size" ratio={ratio} step={step} value={out} onChange={setOut} disabled={!!busy} />
           {outSize && <span className="xs faint mono">{'→'} {outSize.w}×{outSize.h} · {outSize.mp.toFixed(2)} MP</span>}

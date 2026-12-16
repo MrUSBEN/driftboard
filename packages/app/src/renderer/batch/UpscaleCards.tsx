@@ -3,7 +3,7 @@ import { useContext, useState } from 'react';
 import { C, api } from '../shared.tsx';
 import { MPS, resolveSize } from '../sizeCalc.ts';
 import { sizeInfo } from '../size.tsx';
-import { editModel, editValues, loadPrompt } from '../PrepInput.tsx';
+import { EditModelRow, editValues, loadPrompt, useEditModel } from '../PrepInput.tsx';
 import { scaleOf, upscaleTo, upscaleValues } from '../upscaleCalc.ts';
 import { UpscaleMethods, useUpscalers } from '../UpscaleDialog.tsx';
 import { Button, Dialog, Notice, Seg, InfoTip } from '../ui/ui.tsx';
@@ -12,7 +12,7 @@ import { patchCard } from './store.ts';
 
 export function UpscaleCards({ cards, results, input, notify, onClose }: { cards: Card[]; results: (c: Card) => string | undefined; input: (c: Card) => string | undefined; notify: (m: string) => void; onClose: () => void }) {
   const { assets, profiles } = useContext(C);
-  const editor = editModel(profiles);
+  const edit = useEditModel(profiles), editor = edit.editor;
   const [prompt, setPrompt] = useState(loadPrompt);
   const [source, setSource] = useState<'results' | 'inputs'>(() => (cards.some((c) => results(c)) ? 'results' : 'inputs'));
   const [mp, setMp] = useState(2);
@@ -59,6 +59,7 @@ export function UpscaleCards({ cards, results, input, notify, onClose }: { cards
         <span className="small dim">{clips} clip{clips === 1 ? '' : 's'} · {pics} picture{pics === 1 ? '' : 's'}{todo.length - fit.length > 0 ? ` · ${todo.length - fit.length} already that big` : ''}{capped ? ' · small clips stop at 4×' : ''}</span>
         <InfoTip>Each keeps its own shape and joins the queue. Clips use the upscaler chosen below; pictures are redone by the edit model with the prompt below.</InfoTip></div>
       {pics > 0 && (editor ? <label className="upPrompt"><span className="lbl">Pictures: what the edit model is asked</span><textarea className="ta" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} onKeyDown={(e) => { if (e.key !== 'Escape') e.stopPropagation(); }} /></label> : <Notice tone="warn"><span>No image-edit workflow is installed, so pictures cannot be upscaled.</span></Notice>)}
+      {pics > 0 && <EditModelRow {...edit} disabled={!!busy} />}
       {clips > 0 && <UpscaleMethods health={health} models={models} method={method} setMethod={setMethod} model={model} setModel={setModel} compact />}
       {!todo.length && <Notice tone="warn"><span>{source === 'results' ? 'The selected cards have no results yet.' : 'The selected cards have no pictures or clips.'}</span></Notice>}
     </Dialog>
