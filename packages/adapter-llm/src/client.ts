@@ -15,12 +15,12 @@ export class LlmError extends Error {
 
 /**
  * Which kind of local server answers. LM Studio, Unsloth and Ollama can list, load (with a context size) and unload models,
- * so the app can free the GPU before ComfyUI runs. Any other OpenAI-compatible server (llama.cpp server, KoboldCpp,
+ * so the app can free the GPU before ComfyUI runs. Basalt can too, but its context size is fixed when the server starts. Any other OpenAI-compatible server (llama.cpp server, KoboldCpp,
  * text-generation-webui, Jan, vLLM, LocalAI...) can chat, usually list, but not load or unload.
  */
-export type Backend = 'lmstudio' | 'ollama' | 'unsloth' | 'openai';
+export type Backend = 'lmstudio' | 'ollama' | 'unsloth' | 'basalt' | 'openai';
 export interface BackendCaps { kind: Backend; listModels: boolean; loadUnload: boolean; setContext: boolean }
-export const capsOf = (kind: Backend): BackendCaps => ({ kind, listModels: true, loadUnload: kind !== 'openai', setContext: kind !== 'openai' });
+export const capsOf = (kind: Backend): BackendCaps => ({ kind, listModels: true, loadUnload: kind !== 'openai', setContext: kind !== 'openai' && kind !== 'basalt' });
 
 export interface LlmOptions {
   baseUrl?: string;          // OpenAI-compatible root, e.g. http://127.0.0.1:1234/v1
@@ -54,6 +54,8 @@ export class LlmClient {
   baseUrl: string; model: string; reasoningEffort: string | null;
   /** Context length asked for when this client loads a model (LM Studio). */
   contextLength = 16384;
+  /** Basalt: how long an unload waits for a running request or load to end, and how often it asks */
+  busyWaitMs = 60_000; busyPollMs = 1000;
   /** the most the client may grow the context to when a prompt does not fit (reloads the model) */
   maxContextLength = 81920;
   /** reasoning settings the loaded model accepts (LM Studio reports them; e.g. [off, on] for Gemma). Undefined = unknown, send as asked. */
@@ -78,7 +80,7 @@ export class LlmClient {
     this.backend = o.backend ?? 'auto';
   }
 
-  /** What kind of server this is: the setting, or found out by asking (LM Studio's /api/v1/models, Ollama's /api/version, Unsloth's /api/health). */
+  /** What kind of server this is: the setting, or found out by asking (LM Studio's /api/v1/models, Ollama's /api/version, Unsloth's and Basalt's /api/health). */
   async kind(): Promise<Backend> {
     if (this.backend !== 'auto') return this.backend;
     const hit = this.detected.get(this.baseUrl); if (hit) return hit;
@@ -90,7 +92,9 @@ export class LlmClient {
       if (ol?.ok && typeof ((await ol.json().catch(() => ({}))) as { version?: unknown }).version === 'string') k = 'ollama';
       else {
         const us = await this.req(`${this.root()}/api/health`, { timeoutMs: 3000 }).catch(() => null);
-        if (us?.ok && /unsloth/i.test(((await us.json().catch(() => ({}))) as { service?: string }).service ?? '')) k = 'unsloth';
+        const service = us ? ((await us.json().catch(() => ({}))) as { service?: string }).service ?? '' : '';
+        if (us?.ok && /unsloth/i.test(service)) k = 'unsloth';
+        else if (service === 'basalt') k = 'basalt';   // also while it starts, when it answers 503
       }
     }
     // only remember an answer from a server that is up (else the next try may find it)
@@ -133,7 +137,19 @@ export class LlmClient {
     return { ok: !failed, error: failed ? `${r.status}: ${text.slice(0, 250)}` : '' };
   }
 
-  /** Models the server offers. For LM Studio, Ollama and Unsloth this also says which are loaded. */
+  /** Basalt's load and unload. It refuses an unload (409) while a request runs or a load is under way, so that is asked again for a while. */
+  private async basaltCall(what: 'load' | 'unload', model: string): Promise<{ ok: boolean; error: string }> {
+    const until = Date.now() + this.busyWaitMs;
+    for (;;) {
+      const r = await this.req(`${this.root()}/v1/${what}`, { method: 'POST', body: JSON.stringify({ model }), timeoutMs: what === 'load' ? 900_000 : 200_000, signal: what === 'load' ? this.signal : undefined });
+      if (r.ok) return { ok: true, error: '' };
+      const text = (await r.text().catch(() => '')).trim();
+      if (r.status !== 409 || Date.now() >= until || this.signal?.aborted) return { ok: false, error: `${r.status}: ${text.slice(0, 250)}` };
+      await new Promise((x) => setTimeout(x, this.busyPollMs));
+    }
+  }
+
+  /** Models the server offers. For LM Studio, Ollama, Unsloth and Basalt this also says which are loaded. */
   async models(): Promise<{ id: string; loaded: boolean; instances: string[]; embedding: boolean; context?: number; maxContext?: number; reasoning?: string[]; quant?: string }[]> {
     const kind = await this.kind();
     if (kind === 'ollama') {
@@ -157,6 +173,14 @@ export class LlmClient {
         id: m.id, loaded: !!m.loaded, instances: m.loaded ? [data.find((b) => b.loaded && m.id.startsWith(`${b.id}:`))?.id ?? m.id] : [], embedding: !!m.task || /embed/i.test(m.id),
         context: m.context_length, maxContext: m.max_context_length ?? m.native_context_length, quant: m.quant,
       }));
+    }
+    if (kind === 'basalt') {
+      const r = await this.req(`${this.baseUrl}/models`, { timeoutMs: 15_000 });
+      if (r.status === 401 || r.status === 403) throw new LlmError(this.apiKey ? 'Basalt refused the API key. Paste the right one in Settings, LLM.' : 'Basalt asks for an API key. Paste it in Settings, LLM.');
+      if (!r.ok) throw new LlmError(`The LLM server answered ${r.status} on /models`);
+      const data = ((await r.json().catch(() => ({}))) as { data?: { id: string; status?: { value?: string }; context_length?: number }[] }).data ?? [];
+      // a model that is still loading already takes graphics memory, so it counts as loaded
+      return data.map((m) => { const loaded = m.status?.value === 'loaded' || m.status?.value === 'loading'; return { id: m.id, loaded, instances: loaded ? [m.id] : [], embedding: false, context: m.context_length, maxContext: m.context_length }; });
     }
     const lms = kind === 'lmstudio' ? await this.req(`${this.root()}/api/v1/models`, { timeoutMs: 5000 }).catch(() => null) : null;
     if (lms?.ok) {
@@ -188,6 +212,10 @@ export class LlmClient {
         if ((await this.unslothCall('unload', { model_path: id }).catch(() => null))?.ok) n++;
         continue;
       }
+      if (kind === 'basalt') {
+        if ((await this.basaltCall('unload', id).catch(() => null))?.ok) n++;
+        continue;
+      }
       const r = kind === 'ollama'
         ? await this.req(`${this.root()}/api/generate`, { method: 'POST', body: JSON.stringify({ model: m.id, keep_alive: 0 }), timeoutMs: 30_000 }).catch(() => null)
         : await this.req(`${this.root()}/api/v1/models/unload`, { method: 'POST', body: JSON.stringify({ instance_id: id }), timeoutMs: 30_000 }).catch(() => null);
@@ -207,6 +235,13 @@ export class LlmClient {
     if (!m) return;
     if (await this.kind() === 'openai') return;   // loads on demand; nothing to ask for
     this.reasoningOptions = m.reasoning;
+    if (await this.kind() === 'basalt') {   // its context size is fixed at start, so a loaded model is always used as is
+      if (all.some((x) => x.id !== m.id && x.loaded)) await this.unloadAll(m.id);
+      if (m.loaded) return;
+      const b = await this.basaltCall('load', m.id);
+      if (!b.ok) throw new LlmError(`Could not load ${this.model}: ${b.error}`);
+      return;
+    }
     if (force && m.loaded && m.context !== undefined && m.context >= this.contextLength) return;
     if (force) { /* reload with the bigger context below */ } else
     // Already loaded (by us or by hand): use it as is when its context is big enough (a call needs only 2-4k).
@@ -254,7 +289,7 @@ export class LlmClient {
     catch (e) {
       // Prompt too long for the loaded context: reload with a bigger one (up to the maximum) and retry.
       const m0 = (e as Error).message;
-      if (e instanceof LlmError && /context|n_ctx|too long|exceed/i.test(m0) && !/bad allocation/i.test(m0) && this.contextLength < this.maxContextLength) {
+      if (e instanceof LlmError && /context|n_ctx|too long|exceed/i.test(m0) && !/bad allocation/i.test(m0) && this.contextLength < this.maxContextLength && (await this.caps()).setContext) {
         this.contextLength = Math.min(this.maxContextLength, this.contextLength * 2);
         await this.unloadAll().catch(() => 0);
         await this.ensureLoaded(true);

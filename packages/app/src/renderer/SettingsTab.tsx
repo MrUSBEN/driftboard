@@ -13,8 +13,8 @@ import type { GuideInfo, LlmSettings, LlmStatus } from '../main/api.ts';
 
 const LEVELS = ['off', 'low', 'medium', 'high'] as const;
 /** Usual local addresses; one click fills the address in. */
-const SERVERS = [{ name: 'LM Studio', url: 'http://127.0.0.1:1234/v1' }, { name: 'Unsloth', url: 'http://127.0.0.1:8888/v1' }, { name: 'Ollama', url: 'http://127.0.0.1:11434/v1' }, { name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1' }, { name: 'KoboldCpp', url: 'http://127.0.0.1:5001/v1' }];
-const KIND_NAME = { lmstudio: 'LM Studio', ollama: 'Ollama', unsloth: 'Unsloth', openai: 'an OpenAI-compatible server' } as const;
+const SERVERS = [{ name: 'LM Studio', url: 'http://127.0.0.1:1234/v1' }, { name: 'Unsloth', url: 'http://127.0.0.1:8888/v1' }, { name: 'Ollama', url: 'http://127.0.0.1:11434/v1' }, { name: 'Basalt', url: 'http://127.0.0.1:8089/v1' }, { name: 'llama.cpp', url: 'http://127.0.0.1:8080/v1' }, { name: 'KoboldCpp', url: 'http://127.0.0.1:5001/v1' }];
+const KIND_NAME = { lmstudio: 'LM Studio', ollama: 'Ollama', unsloth: 'Unsloth', basalt: 'Basalt', openai: 'an OpenAI-compatible server' } as const;
 const CTX = [8192, 16384, 32768, 65536];
 
 function LlmPane({ notify }: { notify: (m: string) => void }) {
@@ -43,7 +43,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
         <label>Server</label>
         <div className="row">
           <select value={s.backend} onChange={(e) => set({ backend: e.target.value as LlmSettings['backend'] }).then(refresh)} title="Auto asks the server what it is">
-            <option value="auto">Auto-detect</option><option value="lmstudio">LM Studio</option><option value="unsloth">Unsloth</option><option value="ollama">Ollama</option><option value="openai">Other OpenAI-compatible (llama.cpp, KoboldCpp, Jan…)</option>
+            <option value="auto">Auto-detect</option><option value="lmstudio">LM Studio</option><option value="unsloth">Unsloth</option><option value="ollama">Ollama</option><option value="basalt">Basalt</option><option value="openai">Other OpenAI-compatible (llama.cpp, KoboldCpp, Jan…)</option>
           </select>
           {SERVERS.map((x) => <button key={x.url} className="ghost" style={{ whiteSpace: 'nowrap' }} title={`Use ${x.url}`} onClick={() => set({ url: x.url }).then(refresh)}>{x.name}</button>)}
         </div>
@@ -56,7 +56,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
             onBlur={async (e) => { const v = e.target.value.trim(); if (!v) return; e.target.value = ''; await api.llmSetKey(v); await load(); }} />
           {s.hasKey && <Button size="sm" onClick={async () => { await api.llmSetKey(''); await load(); }}>Remove key</Button>}
         </div>
-        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}{st.caps.loadUnload && !st.keyProblem && <InfoTip>The app loads the model with the context below and frees the GPU before ComfyUI runs.</InfoTip>}</div>}
+        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}{st.caps.loadUnload && !st.keyProblem && <InfoTip>{st.caps.setContext ? 'The app loads the model with the context below and frees the GPU before ComfyUI runs.' : 'The app loads the model when it needs it and frees the GPU before ComfyUI runs. The context size is set where you start Basalt (CONTEXT in start-basalt.bat).'}</InfoTip>}</div>}
         {st?.ok && st.caps && !st.caps.loadUnload && <div className="warn">This server cannot load or unload models on request, so the app cannot free the GPU before a generation. Unload the model yourself (or give ComfyUI and the LLM enough memory together), and set its context size in the server itself.</div>}
         {st?.ok && st.keyProblem && <div className="warn">{st.keyProblem} Until then the app cannot free the GPU before a generation.</div>}
         <label>Model</label>
@@ -64,7 +64,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
           <option value="">(first available)</option>
           {st?.models.filter((m) => !m.embedding).map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? ` • loaded${m.context ? ` (${Math.round(m.context / 1024)}k)` : ''}` : ''}</option>)}
         </select>
-        <label>Context length <InfoTip>Default context: the app loads the model with this before LLM work (a model you loaded yourself is used as is if it has at least 8k). A project call uses about 2–4k tokens, so 16k leaves plenty of room.</InfoTip> {cur?.maxContext ? <span className="note">(this model allows up to {Math.round(cur.maxContext / 1024)}k)</span> : null}</label>
+        {!(st?.ok && st.caps?.kind === 'basalt') && <><label>Context length <InfoTip>Default context: the app loads the model with this before LLM work (a model you loaded yourself is used as is if it has at least 8k). A project call uses about 2–4k tokens, so 16k leaves plenty of room.</InfoTip> {cur?.maxContext ? <span className="note">(this model allows up to {Math.round(cur.maxContext / 1024)}k)</span> : null}</label>
         <div className="row">
           <select value={CTX.includes(s.contextLength) ? s.contextLength : 'custom'} onChange={(e) => e.target.value !== 'custom' && set({ contextLength: Number(e.target.value) })}>
             {CTX.map((n) => <option key={n} value={n}>{n / 1024}k tokens{n === 16384 ? ' (default)' : ''}</option>)}
@@ -76,7 +76,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
         <div className="row">
           <input type="number" style={{ width: 110 }} value={s.maxContext} min={s.contextLength} step={1024} onChange={(e) => set({ maxContext: Math.max(s.contextLength, Number(e.target.value) || 81920) })} />
           <span className="note">tokens · 80k = 81920</span>
-        </div>
+        </div></>}
       </div>
 
       <h2 style={{ marginTop: 12 }}>Thinking <InfoTip>More thinking gives better creative decisions but takes longer. Models that only have thinking on/off treat low, medium and high the same. The app allows extra tokens for thinking so answers are not cut off.</InfoTip></h2>

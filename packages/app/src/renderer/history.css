@@ -102,5 +102,7 @@
 
 @media (max-width: 1000px) { .hiMain { grid-template-columns:1fr 240px; } }
 .hiFilters select.selc { width:auto; flex:none; height:28px; }
+.hiFilters select.hiPlace { max-width:240px; text-overflow:ellipsis; }
+.hiCount { max-width:340px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .hiSide > * { flex-shrink:0; }
 .tlbar .filmName { max-width:140px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

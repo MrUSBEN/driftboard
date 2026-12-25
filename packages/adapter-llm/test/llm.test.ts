@@ -294,6 +294,49 @@ test('Unsloth is detected; loads with context and quant, chats, unloads once, al
   assert.deepEqual(u.calls.filter((x) => x.url === '/v1/unload').map((x) => x.body.model_path), ['org/m-GGUF']);
 });
 
+/** A small Basalt: one entry per model, a context fixed at start, 409 on unload while busy. */
+function fakeBasalt(o: { state?: string; busy?: number; tooLong?: boolean } = {}) {
+  const calls: { url: string; body: any }[] = []; let state = o.state ?? 'unloaded', busy = o.busy ?? 0;
+  const f: typeof fetch = async (u, init) => {
+    const url = String(u).replace('http://b', ''), i = init as RequestInit, body = i.body ? JSON.parse(String(i.body)) : {};
+    calls.push({ url, body });
+    const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
+    if (url === '/api/health') return json({ status: 'ok', service: 'basalt' });
+    if (url === '/v1/models') return json({ data: [{ id: 'qwen', status: { value: state }, context_length: 4096 }] });
+    if (url === '/v1/load') { state = 'loaded'; return json({ status: 'loaded' }); }
+    if (url === '/v1/unload') { if (busy-- > 0) return json({ error: { message: 'a request is running or queued' } }, 409); state = 'unloaded'; return json({ status: 'unloaded' }); }
+    if (url === '/v1/chat/completions') return o.tooLong ? json({ error: { message: 'the prompt exceeds the context' } }, 400) : json({ choices: [{ message: { content: 'ok' } }] });
+    return json({ error: { message: 'not found' } }, 404);
+  };
+  const c = new LlmClient({ baseUrl: 'http://b/v1', model: 'qwen', fetch: f }); c.busyPollMs = 1;
+  return { c, count: (url: string) => calls.filter((x) => x.url === url).length, calls };
+}
+
+test('Basalt is detected; loads on demand, is left alone when loaded, and unloads', async () => {
+  const { c, count, calls } = fakeBasalt();
+  assert.equal(await c.kind(), 'basalt');
+  assert.deepEqual(await c.caps(), { kind: 'basalt', listModels: true, loadUnload: true, setContext: false });
+  assert.equal(await c.unloadAll(), 0); assert.equal(count('/v1/unload'), 0);
+  await c.ensureLoaded(); await c.ensureLoaded();   // its small context is not a reason to load again
+  assert.equal(count('/v1/load'), 1);
+  assert.deepEqual(calls.find((x) => x.url === '/v1/load')!.body, { model: 'qwen' });
+  assert.equal(await c.unloadAll(), 1);
+  assert.equal((await c.models())[0]!.loaded, false);
+});
+
+test('Basalt: a busy or still loading model is unloaded once it is free, or given up on after a while', async () => {
+  const a = fakeBasalt({ state: 'loading', busy: 2 });
+  assert.equal(await a.c.unloadAll(), 1); assert.equal(a.count('/v1/unload'), 3);
+  const b = fakeBasalt({ state: 'loaded', busy: 1e9 }); b.c.busyWaitMs = 20;
+  assert.equal(await b.c.unloadAll(), 0);
+});
+
+test('Basalt: a prompt over its fixed context is reported, not answered with a pointless reload', async () => {
+  const { c, count } = fakeBasalt({ state: 'loaded', tooLong: true });
+  await assert.rejects(c.chat({ system: 's', user: 'u' }), /exceeds the context/);
+  assert.equal(count('/v1/load') + count('/v1/unload'), 0);
+});
+
 test('Unsloth: a picked quant is split off the name; late load failures and a missing key are reported', async () => {
   const u = fakeUnsloth();
   await new LlmClient({ baseUrl: 'http://u/v1', model: 'org/m-GGUF:Q4', apiKey: 'k', fetch: u.f }).ensureLoaded();

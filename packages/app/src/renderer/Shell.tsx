@@ -121,7 +121,7 @@ function LlmPill({ openSettings, notify }: { openSettings: (p?: SettingsPane) =>
   useEffect(() => api.onLlmProgress((p) => setProg(p.running ? p : null)), []);
   const busy = prog;
   const loaded = st?.models.find((m) => m.loaded && !m.embedding);
-  const kind = st?.caps?.kind === 'lmstudio' ? 'LM Studio' : st?.caps?.kind === 'ollama' ? 'Ollama' : st?.caps?.kind === 'unsloth' ? 'Unsloth' : st?.caps ? 'OpenAI-compatible server' : 'LLM server';
+  const kind = st?.caps?.kind === 'lmstudio' ? 'LM Studio' : st?.caps?.kind === 'ollama' ? 'Ollama' : st?.caps?.kind === 'unsloth' ? 'Unsloth' : st?.caps?.kind === 'basalt' ? 'Basalt' : st?.caps ? 'OpenAI-compatible server' : 'LLM server';
   return (
     <>
       <button type="button" className={'conn' + (anchor ? ' open' : '')} aria-haspopup="dialog" aria-expanded={!!anchor} title={st?.ok ? `${kind} at ${st.url}` : st?.error ?? 'LLM server not reachable'} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>

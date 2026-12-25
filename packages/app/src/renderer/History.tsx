@@ -71,7 +71,7 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
   const [mode, setMode] = useState<Mode>(mode0);
   const [layout, setLayout] = useState<'flow' | 'list'>('flow');
   const [focus, setFocus] = useState<string | null>(focus0 ?? null);
-  const [sel, setSel] = useState<Set<string>>(new Set());
+  const [ticked, setSel] = useState<Set<string>>(new Set());   // in the whole project; `sel` is the part in the picked folder
   const [filters, setFilters] = useState<Set<F>>(new Set());
   const [age, setAge] = useState<Age>('any');
   const [place, setPlace] = useState('');
@@ -95,6 +95,17 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
   const title = (n: HNode) => (n.profileId ? allProfiles.find((p) => p.id === n.profileId)?.title ?? n.title : n.title);
   const nodeById = useMemo(() => new Map((h?.nodes ?? []).map((n) => [n.id, n])), [h]);
 
+  /** inside the picked folder (with its subfolders) or canvas group; ticking and clearing never reach outside it */
+  const inPlace = useCallback((id: string) => {
+    if (!place) return true;
+    const p = h?.place[id];
+    if (place === 'none') return !p?.folder;
+    if (place.startsWith('group:')) return p?.group === place.slice(6);
+    const f = place.slice(7); return p?.folder === f || !!p?.folder?.startsWith(f + '/');
+  }, [h, place]);
+  const placeName = place === 'none' ? 'no folder' : place.replace(/^(folder|group):/, '');
+  const sel = useMemo(() => (place ? new Set([...ticked].filter(inPlace)) : ticked), [ticked, place, inPlace]);
+
   /* what is shown: filters inside a group are "any of", groups together are "all of" */
   const shows = useCallback((s: HAssetState) => {
     if (!h) return false;
@@ -107,20 +118,25 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
     if (filters.has('trash') && !story.meta[s.id]?.trashed) return false;
     if (filters.has('big') && s.bytes < 50e6) return false;
     if (age !== 'any' && Date.now() - s.created < AGE_MS[age]) return false;
-    if (place) { const p = h.place[s.id]; if (place.startsWith('folder:') ? p?.folder !== place.slice(7) : p?.group !== place.slice(6)) return false; }
-    return true;
-  }, [h, filters, age, place, story.meta]);
+    return inPlace(s.id);
+  }, [h, filters, age, inPlace, story.meta]);
   const all = useMemo(() => Object.values(h?.assets ?? {}), [h]);
   const shown = useMemo(() => all.filter(shows), [all, shows]);
   const shownSet = useMemo(() => new Set(shown.map((s) => s.id)), [shown]);
   const filtering = filters.size > 0 || age !== 'any' || !!place;
-  const places = useMemo(() => { const f = new Set<string>(), g = new Set<string>(); for (const p of Object.values(h?.place ?? {})) { if (p.folder) f.add(p.folder); if (p.group) g.add(p.group); } return { folders: [...f].sort(), groups: [...g].sort() }; }, [h]);
+  const places = useMemo(() => { const f = new Set<string>(place.startsWith('folder:') ? [place.slice(7)] : []), g = new Set<string>(place.startsWith('group:') ? [place.slice(6)] : []);   /* the picked one stays listed when it is emptied */ for (const p of Object.values(h?.place ?? {})) { if (p.folder) p.folder.split('/').forEach((_, i, a) => f.add(a.slice(0, i + 1).join('/'))); if (p.group) g.add(p.group); } return { folders: [...f].sort(), groups: [...g].sort() }; }, [h, place]);
 
   const rel = useMemo(() => (h && focus && h.assets[focus] ? relatives(h, focus) : null), [h, focus]);
   const selBytes = useMemo(() => [...sel].reduce((b, id) => b + (h?.assets[id]?.bytes ?? 0), 0), [sel, h]);
   const totals = useMemo(() => { const t = { bytes: 0, count: 0, clearable: 0, clearBytes: 0 }; for (const s of all) { t.bytes += s.bytes; t.count++; if (s.pre) { t.clearable++; t.clearBytes += s.bytes; } } return t; }, [all]);
 
-  const tick = (ids: string[], on: boolean) => setSel((s) => { const n = new Set(s); for (const id of ids) { const st = h?.assets[id]; if (!st || st.locked) continue; on ? n.add(id) : n.delete(id); } return n; });
+  const tick = (all: string[], on: boolean) => {
+    const ids = on ? all.filter(inPlace) : all;
+    if (all.length && !ids.length) { showToast(`Not in ${placeName}: only files there can be ticked now`); return; }
+    setSel((s) => { const n = new Set(s); for (const id of ids) { const st = h?.assets[id]; if (!st || st.locked) continue; on ? n.add(id) : n.delete(id); } return n; });
+  };
+  /** swap ticked and not ticked: tick what should stay, invert, and everything else is ticked */
+  const invert = (ids: string[]) => setSel((s) => { const n = new Set(s); for (const id of ids) { const st = h?.assets[id]; if (!st || st.locked) continue; n.has(id) ? n.delete(id) : n.add(id); } return n; });
   const keep = async (ids: string[], on: boolean) => { await api.historyKeep(ids, on); if (on) tick(ids, false); await load(); showToast(on ? `Keeping ${ids.length} ${ids.length === 1 ? 'file' : 'files'} and what ${ids.length === 1 ? 'it was' : 'they were'} made from` : 'No longer kept'); };
   const toggle = (f: F) => setFilters((s) => { const n = new Set(s); n.has(f) ? n.delete(f) : n.add(f); return n; });
 
@@ -129,7 +145,7 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
   const risk = useMemo(() => (h && ask ? clearRisk(h, ask.ids) : null), [h, ask]);
   const doClear = async (ids: string[]) => {
     setAsk(null); setBusy(true);
-    try { const r = await api.historyClear(ids, formHolds()); setDone(r); setSel(new Set()); setFocus(null); await load(); showToast(`Cleared ${r.cleared} ${r.cleared === 1 ? 'file' : 'files'} (${gb(r.bytes)})`); }
+    try { const r = await api.historyClear(ids, formHolds()); setDone(r); setSel((s) => new Set([...s].filter((id) => !sel.has(id)))); setFocus(null); await load(); showToast(`Cleared ${r.cleared} ${r.cleared === 1 ? 'file' : 'files'} (${gb(r.bytes)})`); }
     catch (e) { showToast(`Clean-up failed: ${(e as Error).message}`, { tone: 'bad' }); }
     finally { setBusy(false); }
   };
@@ -173,17 +189,18 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
         <IconButton icon="x" label="Close (Esc)" onClick={onClose} />
       </header>
       {mode === 'clean' && h && <div className="hiFilters" role="toolbar" aria-label="Smart filters">
+        {(places.folders.length > 0 || places.groups.length > 0) && <select className="selc sm hiPlace" aria-label="Folder to clean up" title="Work in one folder: only files in it are shown, ticked and cleared" value={place} onChange={(e) => setPlace(e.target.value)}><option value="">All folders</option>{places.folders.map((f) => <option key={'f' + f} value={'folder:' + f}>Folder: {f}</option>)}{places.folders.length > 0 && <option value="none">Not in a folder</option>}{places.groups.map((g) => <option key={'g' + g} value={'group:' + g}>Canvas group: {g}</option>)}</select>}
         {(['what', 'type', 'smart'] as const).map((g) => <div key={g} className="fg">{FILTERS.filter((f) => f.group === g).map((f) => {
           const n = all.filter((s) => f.id === 'protected' ? PROTECTED.has(s.label) : f.group === 'what' ? s.label === f.id : f.group === 'type' ? s.kind === f.id : true).length;
           return <button key={f.id} type="button" className={'chip' + (filters.has(f.id) ? ' on' : '')} aria-pressed={filters.has(f.id)} title={f.tip || undefined} onClick={() => toggle(f.id)}>{f.label}{f.group !== 'smart' && <span className="faint"> {n}</span>}</button>;
         })}</div>)}
         <select className="selc sm" aria-label="Age" value={age} onChange={(e) => setAge(e.target.value as Age)}><option value="any">Any age</option><option value="day">Older than a day</option><option value="week">Older than a week</option><option value="month">Older than a month</option></select>
-        {(places.folders.length > 0 || places.groups.length > 0) && <select className="selc sm" aria-label="Where" value={place} onChange={(e) => setPlace(e.target.value)}><option value="">Anywhere</option>{places.folders.map((f) => <option key={'f' + f} value={'folder:' + f}>Folder: {f}</option>)}{places.groups.map((g) => <option key={'g' + g} value={'group:' + g}>Canvas group: {g}</option>)}</select>}
         {filtering && <Button size="sm" kind="quiet" icon="x" onClick={() => { setFilters(new Set()); setAge('any'); setPlace(''); }}>Show all</Button>}
         <span className="sp" />
         <span className="small dim">{shown.length} shown</span>
         <Button size="sm" kind="quiet" icon="check" disabled={!shown.some((s) => !s.locked)} title="Tick every shown file that can be cleared" onClick={() => tick(shown.map((s) => s.id), true)}>Tick shown</Button>
         <Button size="sm" kind="quiet" icon="x" disabled={!shown.some((s) => sel.has(s.id))} onClick={() => tick(shown.map((s) => s.id), false)}>Untick shown</Button>
+          <Button size="sm" kind="quiet" icon="regen" disabled={!shown.some((s) => !s.locked && s.label !== 'kept')} title="Swap ticked and unticked among the shown files: tick what you want to keep, then invert. Files that stay or that you kept are left alone" onClick={() => invert(shown.filter((s) => s.label !== 'kept').map((s) => s.id))}>Invert shown</Button>
         <Button size="sm" kind="quiet" icon="pin" disabled={!shown.some((s) => !s.locked && s.label !== 'kept')} title="Keep every shown file (and what it was made from); kept files are never ticked" onClick={() => void keep(shown.filter((s) => !s.locked && s.label !== 'kept').map((s) => s.id), true)}>Keep shown</Button>
       </div>}
       <div className="hiMain">
@@ -199,12 +216,12 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
           <span className="dim"><Icon name="info" size="s" /> Tip: ComfyUI keeps its own copies of everything it made and every picture it was sent, in its <span className="mono">output</span> and <span className="mono">input</span> folders. When no job is running you can delete what is in those two folders to free that space as well.</span></span></Notice>
           : <span className="small dim">{LEGEND.map((l) => <span key={l} className={'hiKey l-' + l}><i />{LABELS[l].text}</span>)}</span>}
         <span className="sp" />
-        <span className="small"><b>{sel.size}</b> ticked · {gb(selBytes)}</span>
+        <span className="small hiCount" title={place ? `Only files in ${placeName} are cleared.${ticked.size > sel.size ? ` ${ticked.size - sel.size} ticked elsewhere are left alone.` : ''}` : undefined}><b>{sel.size}</b> ticked{place ? ` in ${placeName}` : ''} · {gb(selBytes)}</span>
         <Button kind="danger-solid" icon="trash" disabled={!sel.size || busy} onClick={startClear}>{busy ? 'Clearing…' : `Clear ${sel.size || ''} ${sel.size === 1 ? 'file' : 'files'}…`}</Button>
       </footer>}
       {mode === 'view' && <footer className="hiFoot"><span className="small dim">{LEGEND.map((l) => <span key={l} className={'hiKey l-' + l}><i />{LABELS[l].text}</span>)}</span><span className="sp" /><InfoTip label="How to move around">Drag to move · wheel to zoom · click a file for its trail · right-click for more</InfoTip><Button size="sm" icon="trash" onClick={() => setMode('clean')}>Clean up…</Button></footer>}
       {menu && <Menu x={menu.x} y={menu.y} items={menuItems(menu.id)} label="File" onClose={() => setMenu(null)} />}
-      {ask && risk && h && <ClearDialog h={h} ids={ask.ids} risk={risk} name={name} onCancel={() => setAsk(null)} onClear={(ids) => void doClear(ids)} />}
+      {ask && risk && h && <ClearDialog h={h} ids={ask.ids} risk={risk} where={place ? placeName : ''} name={name} onCancel={() => setAsk(null)} onClear={(ids) => void doClear(ids)} />}
     </div>
   </div>, document.body);
 }
@@ -347,7 +364,7 @@ function Side({ h, id, mode, sel, name, title, onFocus, onTick, onKeep, onClose,
 }
 
 /* ---------- the question before clearing ---------- */
-function ClearDialog({ h, ids, risk, name, onCancel, onClear }: { h: HistoryView; ids: string[]; risk: ReturnType<typeof clearRisk>; name: (id: string) => string; onCancel: () => void; onClear: (ids: string[]) => void }) {
+function ClearDialog({ h, ids, risk, where, name, onCancel, onClear }: { h: HistoryView; ids: string[]; risk: ReturnType<typeof clearRisk>; where: string; name: (id: string) => string; onCancel: () => void; onClear: (ids: string[]) => void }) {
   const [withRisky, setWithRisky] = useState(false);
   const blocked = new Set(risk.blocked.map((b) => b.id)), risky = new Set(risk.warn.map((w) => w.id));
   const go = ids.filter((id) => !blocked.has(id) && (withRisky || !risky.has(id)));
@@ -355,6 +372,7 @@ function ClearDialog({ h, ids, risk, name, onCancel, onClear }: { h: HistoryView
   const own = go.filter((id) => h.assets[id]?.label === 'own').length;
   return <Dialog title={`Clear ${go.length} ${go.length === 1 ? 'file' : 'files'} (${gb(bytes)})?`} icon="trash" onClose={onCancel} width="w3"
     footer={<><Button onClick={onCancel}>Cancel</Button><Button kind="danger-solid" icon="trash" disabled={!go.length} onClick={() => onClear(go)}>Clear {go.length} {go.length === 1 ? 'file' : 'files'}</Button></>}>
+    {where && <p className="small">Only from <b>{where}</b>.</p>}
     <p className="small">The files leave the disk and the canvas. Their recipe (model, prompt, settings, seed and inputs) and a small picture stay in <b>Library › Cleared</b>, where each can be made again. This cannot be undone.</p>
     {own > 0 && <Notice tone="warn">{own} of them {own === 1 ? 'is your own file' : 'are your own files'} (imported or drawn). {own === 1 ? 'It has' : 'They have'} no recipe and cannot be made again.</Notice>}
     {risk.blocked.length > 0 && <Notice><span>{risk.blocked.length} {risk.blocked.length === 1 ? 'file stays' : 'files stay'}: {risk.blocked.slice(0, 3).map((b) => `${name(b.id)} (${b.why})`).join(', ')}{risk.blocked.length > 3 ? '…' : ''}</span></Notice>}
