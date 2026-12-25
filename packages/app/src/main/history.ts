@@ -11,10 +11,9 @@ import { buildHistory, historyFacts, isPurged, HELPER_OPS, type BoardItem, type 
 /** Saved parts of a project that are not "a use": the canvas (cleaned up with the files), Library names, caches, logs. */
 const NOT_A_HOLD = new Set(['board_item', 'board_edge', 'board_view', 'asset_meta', 'library_folders', 'timeline_model', 'drift_measures', 'exports', 'history_keep', 'history_cleared', 'sketch_thumbs']);
 /** Friendly names for where a file is held. */
-const WHERE: [RegExp, string][] = [
-  [/^(ms_|manual|scene|shot|story|bible|film_blocks|characters)/, 'Old Story data'], [/^(director|storyboard|chains)/, 'Old Story data'],
-  [/^(sketch|edit|area)/, 'An Edit document'], [/^chat/, 'Assistant chat'],
-];
+const WHERE: [RegExp, string][] = [[/^(sketch|edit|area)/, 'An Edit document'], [/^chat/, 'Assistant chat'], [/^batches/, 'A Batch card']];
+/** Left from the old Story and Auto screens: no screen shows it any more, so it holds nothing. */
+const OLD_STORY = /^(ms_|manual|scene|shot|story|bible|film_blocks|characters|director|chains)/;
 const whereOf = (key: string) => WHERE.find(([re]) => re.test(key))?.[1] ?? `Project data (${key})`;
 const HEX = /[0-9a-f]{64}/g;
 
@@ -48,8 +47,8 @@ export function holdsOf(p: Project, extra: Hold[] = []): Hold[] {
   // anything else the project keeps that names a file
   const seen = new Set<string>();
   const scan = (key: string, json: string) => { for (const id of withoutTakes(json).match(HEX) ?? []) if (live.has(id) && !seen.has(key + id)) { seen.add(key + id); out.push({ assetId: id, why: whereOf(key) }); } };
-  for (const r of p.db.all<{ collection: string; json: string }>('SELECT collection, json FROM docs')) if (!NOT_A_HOLD.has(r.collection)) scan(r.collection, r.json);
-  for (const r of p.db.all<{ key: string; value: string }>('SELECT key, value FROM meta')) if (!NOT_A_HOLD.has(r.key) && !/^(schema|project)/.test(r.key)) scan(r.key, r.value);
+  for (const r of p.db.all<{ collection: string; json: string }>('SELECT collection, json FROM docs')) if (!NOT_A_HOLD.has(r.collection) && !OLD_STORY.test(r.collection)) scan(r.collection, r.json);
+  for (const r of p.db.all<{ key: string; value: string }>('SELECT key, value FROM meta')) if (!NOT_A_HOLD.has(r.key) && !OLD_STORY.test(r.key) && !/^(schema|project)/.test(r.key)) scan(r.key, r.value);
   return out;
 }
 
@@ -88,12 +87,12 @@ export function clearable(p: Project): { bytes: number; count: number } {
 export interface ClearDeps { poster: (id: string) => Promise<unknown>; changed: () => void; warn: (m: string) => void }
 /**
  * Clear files for good: the file leaves the disk, its recipe (the job) and a small picture stay, so it can be made again.
- * Locked files (films, running jobs, the last 24 hours) and held files are never cleared, whatever the window sent.
+ * Files in a film or needed by a waiting or running job are never cleared, whatever the window sent.
  * The canvas forgets them; a canvas group left with nothing in it goes too.
  */
 export async function clearFiles(p: Project, ids: string[], extra: Hold[], d: ClearDeps): Promise<{ cleared: number; bytes: number; skipped: number }> {
   const h = historyView(p, extra);
-  // needed and kept files may be cleared on purpose (the window warned); locked ones (films, jobs, held, recent) never
+  // everything else may be cleared on purpose: the window asked first
   const go = [...new Set(ids)].filter((id) => { const s = h.assets[id]; return !!s && !s.locked; });
   const gone: string[] = []; let bytes = 0;
   for (const id of go) {

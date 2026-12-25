@@ -47,6 +47,9 @@ export const FIXED_CONTROLS: ControlGroup[] = [
     { keys: 'Shift+wheel', what: 'Scroll sideways' },
     { keys: 'Click a file', what: 'Show its trail' },
     { keys: 'Right-click a file', what: 'Keep, clear, show on canvas…' },
+    { keys: 'Clean up: click, Ctrl+click, Shift+click', what: 'Select one, add or remove one, select a run' },
+    { keys: 'Clean up: drag', what: 'Select with a box (middle button moves the chart)' },
+    { keys: 'Clean up: Ctrl+A / Delete', what: 'Select all shown / clear the selected files' },
   ] },
   { group: 'Batch', items: [
     { keys: 'Click a card', what: 'Open its form' },

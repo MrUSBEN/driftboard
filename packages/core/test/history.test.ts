@@ -41,9 +41,9 @@ test('without a film: files something was made from and named ones are probably 
   assert.equal(h.assets.j2!.label, 'helper');
 });
 
-test('recent files are protected; keep decisions keep the whole trail', () => {
+test('recent files are not suggested; keep decisions keep the whole trail', () => {
   const h = buildHistory(assets, jobs, [], new Set(['cX']), 7 * 1000 + DAY - 1);
-  assert.equal(h.assets.c2!.label, 'recent'); assert.ok(h.assets.c2!.locked);
+  assert.equal(h.assets.c2!.label, 'recent'); assert.ok(!h.assets.c2!.locked && !h.assets.c2!.pre);   // never suggested, but the user may clear it
   const k = buildHistory(assets, jobs, [], new Set(['cX']), NOW);
   assert.equal(k.assets.cX!.label, 'kept'); assert.equal(k.assets.f2!.label, 'needed');
 });
@@ -69,6 +69,22 @@ test('clear risk: locked files blocked, kept files made from a cleared one are n
   assert.equal(r.warn.find((x) => x.id === 'f1'), undefined);
   const rel = relatives(h, 'c1');
   assert.ok(rel.up.has('f2') && rel.down.has('c2') && rel.down.has('j2') && !rel.down.has('cX'));
+});
+
+test('only films and jobs lock a file; a softer use and files picked to stay are warned about', () => {
+  const h = buildHistory(assets, jobs, [{ assetId: 'j2', why: 'Film "Main"', hard: true }, { assetId: 'cX', why: 'An Edit document' }], new Set(), NOW);
+  assert.equal(h.assets.cX!.label, 'busy'); assert.ok(!h.assets.cX!.locked && !h.assets.cX!.pre && h.assets.j2!.locked);
+  const g = buildHistory(assets, jobs, [], new Set(), NOW);   // cX is a leftover made from f2
+  const feeds = (stay?: Set<string>) => clearRisk(g, ['f2', 'c1', 'h1', 'c2', 'j2'], stay).warn.find((w) => w.id === 'f2')?.feeds ?? [];
+  assert.ok(!feeds().includes('cX')); assert.ok(feeds(new Set(['cX'])).includes('cX'));
+});
+
+test('archive: files on a timeline and the pictures that directly made them, looking through edits', () => {
+  const xs = [...assets, a('f0', 'image', 1)], js = [...jobs.filter((x) => x.id !== 'J2'), j('J2', ['f0'], ['f2'], 2, { prompt: 'from f0' })];
+  const film = (id: string) => buildHistory(xs, js, holds, new Set(), NOW).assets[id]!.film;
+  assert.equal(film('j2'), 'clip');      // a join copy on the timeline
+  assert.equal(film('f2'), 'source');    // the picture behind it
+  for (const id of ['f0', 'c2', 'h1', 'c1', 'f1', 'imp']) assert.equal(film(id), undefined, id);   // earlier steps and the rest are optional
 });
 
 test('facts come from the database in one go', async () => {

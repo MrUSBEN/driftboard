@@ -112,7 +112,7 @@ The **Batch** tab holds a card for every picture, clip or idea you want to work 
 - A library with folders, tags and a Trash.
 - **Films:** each video of a project has its own timeline. Start a new one from the Films menu on the timeline; the old one stays.
 - **Project history:** everything you made, as it happened, as one flow from left (oldest) to right (newest). Click a file to see what it was made from and what was made from it.
-- **Clean up:** the app finds the files nothing uses (tries you did not pick, working copies) and you clear them in one go. Files in a film, and everything they were made from, always stay. A cleared file keeps its recipe, so you can make it again from Library › Cleared. To keep only a few files, tick those and press **Invert shown**. Pick a folder first to clean up only that folder.
+- **Clean up:** clear what you no longer need, for example before you archive a project. **Pick for archive** selects the clips in your films and the pictures they were made from; add anything else you like, then press **Keep selected, clear the others**. Select in the graph with a click, Ctrl, Shift or by dragging a box. Files in a film are never cleared. A cleared file keeps its recipe, so you can make it again from Library › Cleared. Pick a folder first to clean up only that folder.
 - Undo, project backups and a search for everything (**Ctrl+K**).
 - Light and dark themes.
 
@@ -219,12 +219,20 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
-<summary><b>Next version</b>: Basalt support, and Clean up by folder</summary>
+<summary><b>Next version</b>: a new Clean up, and Basalt support</summary>
 
 - **Basalt** is detected and controlled like Unsloth: its models are listed, loaded when the app needs them, and unloaded to free the graphics card before ComfyUI generates. If Basalt is busy with another request, the app waits up to a minute for it. The context size stays the one you start Basalt with.
-- **Invert shown** in Clean up swaps ticked and unticked files. Tick the clips you want to keep, invert, and everything else is ticked. It works on the files the filters show, and never ticks files that are in use or that you kept.
-- **Clean up one folder.** Pick a folder (or canvas group) at the start of the filter bar and only its files, subfolders included, can be ticked and cleared. Ticks in other folders are left alone. There is also **Not in a folder**.
 - A prompt that is too long for a server with a fixed context now reports it straight away.
+
+**Clean up**
+- **Pick for archive** selects what an archive needs: every clip on a film's timeline and the pictures those clips were made from directly (it looks through trims, upscales and join copies to the original generation). Everything else fades and is optional: click what you like to add it. Then **Keep selected, clear the others**. In Grid, the files are sorted into In your films, Pictures that made them, Optional: worth a look, and Optional: other tries.
+- **Normal selection** in Flow, List and Grid: click for one file, Ctrl+click to add or remove, Shift+click for a run, drag a box for everything it touches, Ctrl+A for all, Delete to clear. A click on a generation's header selects all its results. In Flow the middle mouse button moves the chart, or switch dragging from Select to Move at the bottom left.
+- **Two buttons:** clear the selected files, or keep them and clear the others. Nothing starts selected; **Leftovers** selects what the app suggests, and **Invert** swaps the selection.
+- **On a timeline / Not on a timeline** filter, for all films of the project.
+- **Clean up one folder.** Pick a folder (or canvas group) at the start of the filter bar and only its files, subfolders included, are shown and cleared. There is also **Not in a folder**. Files hidden by a folder or a filter are never cleared.
+- **Fewer locked files.** Only files in a film, or needed by a waiting or running job, always stay. New files (last 24 hours) and files used by an Edit document, a Batch card, the open Create form or the chat can now be cleared. Data left from the old Story screen no longer holds files.
+- **The question before clearing** leaves out your own files, files used elsewhere and files that made something that stays, until you tick each group. When you clear for an archive, earlier steps are included from the start.
+- **Grid** is a new layout next to Flow and List, and a stack of results in Flow opens to show all its files.
 
 </details>
 

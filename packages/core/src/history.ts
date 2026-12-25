@@ -31,8 +31,10 @@ export interface HAssetState {
   children: number;
   /** default for the cleanup: true = ticked to clear */
   pre: boolean;
-  /** cannot be ticked at all */
+  /** cannot be cleared at all: on a film's timeline, or a waiting or running job needs it */
   locked: boolean;
+  /** what an archive needs: a file on a film's timeline, or a picture one of those was made from directly */
+  film?: 'clip' | 'source';
 }
 export interface HNode {
   id: string; kind: 'gen' | 'edit' | 'helper' | 'import' | 'sketch'; title: string; profileId?: string | null; prompt?: string;
@@ -132,8 +134,18 @@ export function buildHistory(assets: HAsset[], jobs: HJob[], holds: Hold[], keep
       if (score >= 2) { label = 'likely'; reasons.push('Probably used: ' + signs.join(', ')); }
       else { label = 'leftover'; reasons.push(signs.length ? 'Not used anywhere (' + signs.join(', ') + ')' : 'Not used anywhere'); }
     }
-    const locked = label === 'used' || label === 'busy' || label === 'recent';
+    const locked = hs.some((h) => h.hard);
     out[a.id] = { id: a.id, label, reasons, bytes: a.bytes, kind: a.kind, created: a.created, node: n.id, latest, children, pre: label === 'leftover' || label === 'helper', locked };
+  }
+
+  // archive: the pictures behind each file on a timeline. Edits (trim, upscale, join copies) are looked through to the
+  // generation they started from; the search stops at the first picture, and at held frames (their clip speaks for itself).
+  for (const s of Object.values(out)) if (s.label === 'used') s.film = 'clip';
+  const looked = new Set<string>(), st = Object.values(out).filter((s) => s.film).map((s) => s.id);
+  while (st.length) {
+    const cur = st.pop()!; if (looked.has(cur)) continue; looked.add(cur);
+    const j = madeBy.get(cur); if (!j || HELPER_KINDS.has(j.kind)) continue;
+    for (const i of j.inputs) { if (A.get(i)?.kind === 'image') { if (out[i]) out[i].film ??= 'source'; } else if (j.kind === 'edit') st.push(i); }
   }
 
   // flow chart. A generation burst (same recipe, minutes apart: a batch, or tries in a row) is one stack node.
@@ -207,8 +219,9 @@ const OP_TITLES: Record<string, string> = {
 /**
  * What clearing these files would touch: files that stay locked (cannot go), and kept files that were made from one of them
  * (allowed, but the user should know the recipe of that kept file then points at a cleared file).
+ * `stay`: files the user picked to keep, so they count even when nothing else uses them.
  */
-export function clearRisk(h: History, ids: string[]): { blocked: { id: string; why: string }[]; warn: { id: string; feeds: string[] }[] } {
+export function clearRisk(h: History, ids: string[], stay: Set<string> = new Set()): { blocked: { id: string; why: string }[]; warn: { id: string; feeds: string[] }[] } {
   const blocked: { id: string; why: string }[] = [], warn: { id: string; feeds: string[] }[] = [];
   const nodeById = new Map(h.nodes.map((n) => [n.id, n]));
   const consumers = new Map<string, string[]>();   // asset -> output assets of nodes that took it
@@ -220,7 +233,7 @@ export function clearRisk(h: History, ids: string[]): { blocked: { id: string; w
     if (s.label === 'helper') continue;   // a working copy: the app makes it again when a recipe needs it
     // kept files made from it, any depth, stopping at files that are cleared too
     const feeds = new Set<string>(); const st = [...(consumers.get(id) ?? [])];
-    while (st.length) { const c = st.pop()!; if (feeds.has(c)) continue; const cs = h.assets[c]; if (!cs) continue; if (!clearing.has(c)) { if (cs.label !== 'leftover' && cs.label !== 'helper') feeds.add(c); } st.push(...(consumers.get(c) ?? [])); }
+    while (st.length) { const c = st.pop()!; if (feeds.has(c)) continue; const cs = h.assets[c]; if (!cs) continue; if (!clearing.has(c)) { if (stay.has(c) || (cs.label !== 'leftover' && cs.label !== 'helper')) feeds.add(c); } st.push(...(consumers.get(c) ?? [])); }
     if (feeds.size) warn.push({ id, feeds: [...feeds] });
   }
   return { blocked, warn };
