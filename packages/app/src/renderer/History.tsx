@@ -232,8 +232,8 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
   /** right-click: a file outside the selection becomes the selection, as in Explorer */
   const openMenu = (x: number, y: number, id: string) => { if (mode === 'clean' && !arch && !sel.has(id) && shownSet.has(id)) { anchor.current = id; setSel(new Set([id])); } setMenu({ x, y, id }); };
   const selectAll = () => setSel((s) => new Set([...s, ...order]));
-  /** what never goes (in a film, kept) is not added, so an inverted selection is what can be cleared */
-  const invert = () => setSel((s) => new Set([...[...s].filter((id) => !shownSet.has(id)), ...rest]));
+  /** a plain swap of everything shown, film and kept files too: clearing leaves those out by itself. The swap of an archive pick is what goes, so picking ends */
+  const invert = () => { setArch(false); setSel((s) => new Set([...[...s].filter((id) => !shownSet.has(id)), ...shown.filter((x) => !s.has(x.id)).map((x) => x.id)])); };
   const keep = async (ids: string[], on: boolean) => { await api.historyKeep(ids, on); if (on) tick(ids, false); await load(); showToast(on ? `Keeping ${ids.length} ${ids.length === 1 ? 'file' : 'files'} and what ${ids.length === 1 ? 'it was' : 'they were'} made from` : 'No longer kept'); };
   const toggle = (f: F) => setFilters((s) => { const n = new Set(s); n.has(f) ? n.delete(f) : n.add(f); return n; });
 
@@ -318,7 +318,7 @@ function HistoryWindow({ mode0, focus0, onClose }: { mode0: Mode; focus0?: strin
           <span className="small dim">Select</span>
           <Button size="sm" kind="quiet" disabled={!shown.length} title="Every shown file (Ctrl+A)" onClick={selectAll}>All</Button>
           <Button size="sm" kind="quiet" disabled={!sel.size} onClick={() => setSel(new Set())}>None</Button>
-          <Button size="sm" kind="quiet" disabled={!shown.length} title="Swap selected and not selected. Files in a film and files you marked as kept are left out" onClick={invert}>Invert</Button>
+          <Button size="sm" kind="quiet" disabled={!shown.length} title="Swap selected and not selected, for every shown file. Files in a film can be selected but are never cleared" onClick={invert}>Invert</Button>
           <Button size="sm" kind="quiet" disabled={!shown.some((s) => s.pre)} title="Shown files that nothing uses, and working copies the app makes again" onClick={() => setSel(new Set(shown.filter((s) => s.pre).map((s) => s.id)))}>Leftovers</Button>
           <InfoTip label="How to select">Click a file to select it. Ctrl+click adds or removes one, Shift+click takes everything in between, dragging a box takes what it touches (in Flow, the middle mouse button moves the chart), Ctrl+A takes all that is shown. Then clear what you selected, or keep it and clear the others. Only shown files are ever cleared.</InfoTip>
         </span>
@@ -497,11 +497,11 @@ function Side({ h, id, mode, sel, name, title, onFocus, onTick, onKeep, onClose,
 /* ---------- the question before clearing ---------- */
 /** Files that deserve a second look are left out until their box is ticked. For an archive, earlier steps go by default. */
 function ClearDialog({ h, ids, risk, stay, archive, where, name, onCancel, onClear }: { h: HistoryView; ids: string[]; risk: ReturnType<typeof clearRisk>; stay: number; archive: boolean; where: string; name: (id: string) => string; onCancel: () => void; onClear: (ids: string[]) => void }) {
-  const [withRisky, setWithRisky] = useState(archive), [withOwn, setWithOwn] = useState(false), [withBusy, setWithBusy] = useState(false);
+  const [withRisky, setWithRisky] = useState(archive), [withOwn, setWithOwn] = useState(false), [withBusy, setWithBusy] = useState(false), [withKept, setWithKept] = useState(false);
   const kindOf = useMemo(() => new Map(h.nodes.map((n) => [n.id, n.kind])), [h]);
   const blocked = new Set(risk.blocked.map((b) => b.id)), risky = new Set(risk.warn.map((w) => w.id)), free = ids.filter((id) => !blocked.has(id));
-  const own = new Set(free.filter((id) => /^(import|sketch)$/.test(kindOf.get(h.assets[id]?.node ?? '') ?? ''))), inUse = new Set(free.filter((id) => h.assets[id]?.label === 'busy'));
-  const go = free.filter((id) => (withRisky || !risky.has(id)) && (withOwn || !own.has(id)) && (withBusy || !inUse.has(id)));
+  const own = new Set(free.filter((id) => /^(import|sketch)$/.test(kindOf.get(h.assets[id]?.node ?? '') ?? ''))), inUse = new Set(free.filter((id) => h.assets[id]?.label === 'busy')), kept = new Set(free.filter((id) => h.assets[id]?.label === 'kept'));
+  const go = free.filter((id) => (withRisky || !risky.has(id)) && (withOwn || !own.has(id)) && (withBusy || !inUse.has(id)) && (withKept || !kept.has(id)));
   const bytes = go.reduce((b, id) => b + (h.assets[id]?.bytes ?? 0), 0), were = (n: number) => (n === 1 ? 'was' : 'were');
   const where2 = [...new Set([...inUse].flatMap((id) => h.assets[id]!.reasons))].slice(0, 4).join(', ');
   return <Dialog title={`Clear ${files(go.length)} (${go.length ? gb(bytes) : '0 KB'})?`} icon="trash" onClose={onCancel} width="w3"
@@ -514,6 +514,10 @@ function ClearDialog({ h, ids, risk, stay, archive, where, name, onCancel, onCle
       <ul className="small riskList">{risk.warn.slice(0, 4).map((w) => <li key={w.id}>{name(w.id)} → {w.feeds.slice(0, 3).map(name).join(', ')}{w.feeds.length > 3 ? ` +${w.feeds.length - 3}` : ''}</li>)}{risk.warn.length > 4 && <li>+{risk.warn.length - 4} more</li>}</ul>
       <span className="small">The files that stay keep working. Only making them again from their recipe would need these first.</span>
       <label className="check"><input type="checkbox" checked={withRisky} onChange={(e) => setWithRisky(e.target.checked)} />Clear these too</label>
+    </div></Notice>}
+    {kept.size > 0 && <Notice tone="warn"><div>
+      <b>You marked {files(kept.size)} as Keep.</b>
+      <label className="check"><input type="checkbox" checked={withKept} onChange={(e) => setWithKept(e.target.checked)} />Clear these too</label>
     </div></Notice>}
     {own.size > 0 && <Notice tone="warn"><div>
       <b>{files(own.size)} {were(own.size)} imported or drawn by you</b> and cannot be made again.
