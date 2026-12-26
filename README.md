@@ -44,7 +44,7 @@ Driftboard is a free, open-source app for making short AI films, about one to fi
 It works with two free programs that run on your own computer:
 
 - **[ComfyUI](https://github.com/comfyanonymous/ComfyUI)** makes the pictures and clips.
-- **An AI writing assistant** ([LM Studio](https://lmstudio.ai), [Unsloth](https://unsloth.ai), [Ollama](https://ollama.com) or similar) helps you write prompts.
+- **An AI writing assistant** ([LM Studio](https://lmstudio.ai), [Unsloth](https://unsloth.ai), [Ollama](https://ollama.com), Basalt or similar) helps you write prompts.
 
 Driftboard does not include or download any AI models.
 
@@ -166,7 +166,7 @@ Start **ComfyUI** and your **writing assistant**. Their usual addresses are:
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Unsloth | `http://127.0.0.1:8888/v1` |
 | Ollama | `http://127.0.0.1:11434/v1` |
-| Basalt | `http://127.0.0.1:8089/v1` (or the port you start it with). Or choose `basalt.exe` in Settings › LLM and the app starts and closes it for you |
+| Basalt | `http://127.0.0.1:8089/v1` (or the port you start it with). |
 
 ### 3. Connect them
 
@@ -175,6 +175,17 @@ Start **ComfyUI** and your **writing assistant**. Their usual addresses are:
 3. Open **Settings → LLM** and choose your server and model.
 
 <p align="center"><img src=".github/readme/settings-comfyui.png" alt="Settings → ComfyUI: connection, optional models and the list of workflows" width="80%" /></p>
+
+<details>
+<summary><b>Basalt: let Driftboard run it</b></summary>
+
+You do not need to start Basalt yourself. In **Settings → LLM** click **Basalt**, then choose your `basalt.exe`. Driftboard looks for your models folder nearby; if it does not find it, choose the folder with your `.basalt` files.
+
+- Pick the model and context length on the same page. **More** has the port and any extra Basalt options.
+- The LLM button at the top says **On-Demand** until Basalt is needed. It starts with your first request and closes with Driftboard.
+- If you prefer to start Basalt yourself, leave the program empty. Driftboard then uses it with the settings you gave it.
+
+</details>
 
 <details>
 <summary><b>Extra step for Unsloth users</b></summary>
@@ -209,6 +220,7 @@ Unsloth needs permission before Driftboard can load and unload its models. Pick 
 | Edited pictures look like noise | Use a larger size, at least 0.5 megapixels. |
 | The assistant is slow or gives no answer | Turn thinking off in **Settings → LLM**. |
 | Unsloth asks for an API key | See *Extra step for Unsloth users* above. |
+| Basalt does not start | The message says why. Try a smaller context length or another chat memory format in **Settings → LLM**. |
 | The graphics card runs out of memory | Keep *Unload before each ComfyUI job* on in **Settings → LLM**. |
 | Something else | **Activity → Log** shows what happened. |
 
@@ -219,7 +231,7 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 ## Changelog
 
 <details open>
-<summary><b>Next version</b>: a new Clean up, and Basalt support</summary>
+<summary><b>0.4.7</b> (26 Dec 2026): a new Clean up, and Basalt run by the app</summary>
 
 - **Basalt** is detected and controlled like Unsloth: its models are listed, loaded when the app needs them, and unloaded to free the graphics card before ComfyUI generates. If Basalt is busy with another request, the app waits up to a minute for it. A Basalt you start yourself keeps the context size you gave it.
 - **The app can run Basalt for you.** Choose `basalt.exe` in Settings › LLM; the models folder is found when it is nearby, or you choose it. Model, context length, chat memory format, picture support, port and any extra options are then settings in the app, with no commands to remember. Until it is needed, the LLM capsule at the top says On-Demand. Basalt starts when the app first needs it, starts again when you change a setting, grows its context when a prompt does not fit (up to your maximum), and closes with the app. If one you started yourself is already on that port, the app uses it as it is and leaves it running.
