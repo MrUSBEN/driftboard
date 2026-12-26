@@ -166,7 +166,7 @@ Start **ComfyUI** and your **writing assistant**. Their usual addresses are:
 | LM Studio | `http://127.0.0.1:1234/v1` |
 | Unsloth | `http://127.0.0.1:8888/v1` |
 | Ollama | `http://127.0.0.1:11434/v1` |
-| Basalt | `http://127.0.0.1:8089/v1` (or the port you start it with) |
+| Basalt | `http://127.0.0.1:8089/v1` (or the port you start it with). Or choose `basalt.exe` in Settings › LLM and the app starts and closes it for you |
 
 ### 3. Connect them
 
@@ -221,7 +221,8 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 <details open>
 <summary><b>Next version</b>: a new Clean up, and Basalt support</summary>
 
-- **Basalt** is detected and controlled like Unsloth: its models are listed, loaded when the app needs them, and unloaded to free the graphics card before ComfyUI generates. If Basalt is busy with another request, the app waits up to a minute for it. The context size stays the one you start Basalt with.
+- **Basalt** is detected and controlled like Unsloth: its models are listed, loaded when the app needs them, and unloaded to free the graphics card before ComfyUI generates. If Basalt is busy with another request, the app waits up to a minute for it. A Basalt you start yourself keeps the context size you gave it.
+- **The app can run Basalt for you.** Choose `basalt.exe` in Settings › LLM; the models folder is found when it is nearby, or you choose it. Model, context length, chat memory format, picture support, port and any extra options are then settings in the app, with no commands to remember. Basalt starts when the app first needs it, starts again when you change a setting, grows its context when a prompt does not fit (up to your maximum), and closes with the app. If one you started yourself is already on that port, the app uses it as it is and leaves it running.
 - A prompt that is too long for a server with a fixed context now reports it straight away.
 
 **Clean up**

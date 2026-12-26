@@ -16,6 +16,7 @@ import { totalmem } from 'node:os';
 import { bgMask, bgModels, samMask, samModels } from './bgRemove.ts';
 import { Workflows, type WorkflowDraft } from './workflows.ts';
 import { registerLlm } from './llmApi.ts';
+import { findModels, modelFiles } from './basalt.ts';
 import { historyView, clearFiles, clearedList, clearable, loadKeep, saveKeep } from './history.ts';
 import { ScriptPlans, type ElCat, type ScriptPlanOpts } from './script.ts';
 import { DirectorService, lintPrompt, type TargetProfile, type Bible } from '@driftboard/director';
@@ -336,6 +337,19 @@ function register() {
     if (r.canceled || !r.filePaths[0]) return null;
     return attach(await Project.open(r.filePaths[0]));
   });
+  /** Settings › LLM: choose basalt.exe (the app then looks for the models near it) or the models folder. */
+  h('basaltPick', async (what: 'exe' | 'models'): Promise<{ ok: boolean; error?: string }> => {
+    const r = await dialog.showOpenDialog(win!, what === 'exe'
+      ? { title: 'Choose basalt.exe', properties: ['openFile'], defaultPath: hub.s.basalt.exe || undefined, filters: [{ name: 'Basalt', extensions: ['exe'] }] }
+      : { title: 'Folder with your .basalt model files', properties: ['openDirectory'], defaultPath: hub.s.basalt.models || undefined });
+    const p = r.filePaths[0]; if (r.canceled || !p) return { ok: false };
+    if (what === 'exe' && path.basename(p).toLowerCase() !== 'basalt.exe') return { ok: false, error: `That is ${path.basename(p)}. Choose basalt.exe (in Basalt's bin folder).` };
+    if (what === 'models' && !(await modelFiles(p)).length) return { ok: false, error: 'No .basalt files in that folder.' };
+    const models = what === 'models' ? p : (await modelFiles(hub.s.basalt.models)).length ? hub.s.basalt.models : await findModels(p), files = await modelFiles(models);
+    await hub.set({ basalt: { models, ...(what === 'exe' ? { exe: p } : {}) }, ...(what === 'exe' ? { url: `http://127.0.0.1:${hub.s.basalt.port}/v1`, backend: 'basalt' as const } : {}), ...(files.includes(hub.s.model) ? {} : { model: files[0] ?? '' }) });
+    return { ok: true };
+  });
+  h('basaltStop', () => hub.basalt.stop());
   const llmx = registerLlm({ h, hub, project: () => project, profiles: () => profiles, targets, send, imageData: async (id) => {
     // a picture (or a clip's poster) at most 768 px wide as a JPEG data URL, small enough for a vision model's context
     const p = project; const a = p?.assets.get(id); if (!p || !a) return null;
@@ -1361,6 +1375,7 @@ function register() {
 }
 
 app.whenReady().then(async () => {
+  hub.basalt.cleanUp();
   await hub.init();
   await reloadProfiles();
   protocol.handle('driftboard-asset', (req) => {
@@ -1429,4 +1444,5 @@ app.whenReady().then(async () => {
     app.quit();
   }
 });
+app.on('will-quit', () => hub.basalt.stopNow());
 app.on('window-all-closed', () => { project?.close(); app.quit(); });

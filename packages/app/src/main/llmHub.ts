@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import * as path from 'node:path';
 import { LlmClient, loadGuides, type Backend, type Guide, type Thinking } from '@driftboard/adapter-llm';
+import { BasaltServer, DEFAULT_BASALT, modelFiles, type BasaltSettings } from './basalt.ts';
 
 export type Task = 'director' | 'enhance' | 'chat';
 export interface LlmSettings {
@@ -23,6 +24,8 @@ export interface LlmSettings {
   idleMinutes: number;
   /** let LLM calls run while ComfyUI is generating (needs memory for both); off = they wait their turn */
   allowDuringJobs: boolean;
+  /** Basalt run by the app */
+  basalt: BasaltSettings;
 }
 /** One LLM call or batch, kept for the Queue tab (memory only, newest last). */
 export interface LlmTaskRec { id: string; kind: Task; label: string; /** queued = waiting for its turn on the graphics card */ status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; /** the caller's own name for it, to cancel just this one */ key?: string; /** when it was asked for: its place in the queue */ at: number; started: number; ended?: number; error?: string; model: string }
@@ -33,7 +36,7 @@ const originOf = (url: string) => { try { return new URL(url).origin; } catch { 
 export const DEFAULT_SETTINGS: LlmSettings = {
   url: 'http://127.0.0.1:1234/v1', model: '', backend: 'auto', contextLength: 16384, maxContext: 81920,
   thinking: { director: 'medium', enhance: 'medium', chat: 'low' },
-  unloadBeforeJob: true, freeComfyBeforeLlm: true, unloadAfterBatch: true, idleMinutes: 1, allowDuringJobs: false,
+  unloadBeforeJob: true, freeComfyBeforeLlm: true, unloadAfterBatch: true, idleMinutes: 1, allowDuringJobs: false, basalt: DEFAULT_BASALT,
 };
 
 const effortOf = (t: Thinking) => (t === 'off' ? 'none' : t);
@@ -76,11 +79,28 @@ export class LlmHub {
   private gated = 0;
   private busy = 0;
   private idle: NodeJS.Timeout | null = null;
+  readonly basalt: BasaltServer;
 
   /** the API key and the one server it belongs to (it is never sent anywhere else) */
   private key: { value: string; origin: string; stored: string | null } | null = null;
 
-  constructor(private f: { settings: string; bundled: string; user: string }, private secrets: Secrets = { encrypt: () => null, decrypt: () => null }) {}
+  constructor(private f: { settings: string; bundled: string; user: string }, private secrets: Secrets = { encrypt: () => null, decrypt: () => null }) {
+    this.basalt = new BasaltServer(path.join(path.dirname(f.settings), 'basalt-running.json'));
+    this.basalt.onLog = (l, m) => this.onLog(l, m);
+  }
+
+  /** The app runs Basalt itself: basalt.exe is chosen and the server address is its own. */
+  get managed() {
+    const b = this.s.basalt; if (!b.exe || !(this.s.backend === 'auto' || this.s.backend === 'basalt')) return false;
+    try { const u = new URL(this.s.url); return /^(127\.0\.0\.1|localhost)$/.test(u.hostname) && Number(u.port) === b.port; } catch { return false; }
+  }
+  /** Start Basalt, or start it again when its settings changed. False = the user runs one on this port, which keeps its own settings. */
+  private async startBasalt(context: number): Promise<boolean> {
+    await this.basalt.ensure(this.s.basalt, this.s.model, context, () => this.llmLoaded());
+    if (this.basalt.state !== 'external') return true;
+    const list = await this.client.models(); if (list.length && !list.some((m) => m.id === this.client.model)) this.client.model = list[0]!.id;   // it has its own name for its model
+    return false;
+  }
 
   /** whether a key is saved for the server address in use */
   get hasKey() { return !!this.key && this.key.origin === originOf(this.s.url); }
@@ -101,7 +121,7 @@ export class LlmHub {
       const { key, ...c } = JSON.parse(await fs.readFile(this.f.settings, 'utf8')) as Partial<LlmSettings> & { key?: { stored: string; origin: string } };
       const value = key ? this.secrets.decrypt(key.stored) : null;
       if (key && value) this.key = { value, origin: key.origin, stored: key.stored };
-      this.s = { ...DEFAULT_SETTINGS, ...c, thinking: { ...DEFAULT_SETTINGS.thinking, ...(c.thinking ?? {}) } };
+      this.s = { ...DEFAULT_SETTINGS, ...c, thinking: { ...DEFAULT_SETTINGS.thinking, ...(c.thinking ?? {}) }, basalt: { ...DEFAULT_BASALT, ...(c.basalt ?? {}) } };
     } catch { /* defaults */ }
     if (process.env.LLM_URL) this.s.url = process.env.LLM_URL;
     if (process.env.LLM_MODEL) this.s.model = process.env.LLM_MODEL;
@@ -111,14 +131,16 @@ export class LlmHub {
   private apply() {
     this.client.baseUrl = this.s.url.replace(/\/+$/, '');
     this.client.model = this.s.model;
-    this.client.backend = this.s.backend;
+    this.client.backend = this.managed ? 'basalt' : this.s.backend;
+    this.client.restart = this.managed ? (n) => this.startBasalt(n) : undefined;
     this.client.apiKey = this.hasKey ? this.key!.value : undefined;
     this.client.contextLength = this.s.contextLength;
     this.client.maxContextLength = Math.max(this.s.maxContext, this.s.contextLength);
   }
-  async set(patch: Partial<LlmSettings>) {
-    this.s = { ...this.s, ...patch, thinking: { ...this.s.thinking, ...(patch.thinking ?? {}) } };
+  async set(patch: Partial<Omit<LlmSettings, 'basalt'>> & { basalt?: Partial<BasaltSettings> }) {
+    this.s = { ...this.s, ...patch, thinking: { ...this.s.thinking, ...(patch.thinking ?? {}) }, basalt: { ...this.s.basalt, ...(patch.basalt ?? {}) } };
     this.apply();
+    if (!this.managed && this.busy === 0) await this.basalt.stop();   // another server is used now
     await this.save();
   }
 
@@ -158,11 +180,12 @@ export class LlmHub {
     this.onLog('info', `${task}${o.batch ? ' (batch)' : ''}: start, model ${this.s.model || '(first available)'}`);
     try {
       if (!this.s.model) {
-        const m = (await this.client.models()).find((x) => !x.embedding);
-        if (!m) throw new Error('The LLM server has no models. Download one in your LLM server.');
-        this.s.model = m.id; this.apply();
+        const id = this.managed ? (await modelFiles(this.s.basalt.models))[0] : (await this.client.models()).find((x) => !x.embedding)?.id;
+        if (!id) throw new Error(this.managed ? 'No .basalt model file in the models folder. Choose the folder in Settings, LLM.' : 'The LLM server has no models. Download one in your LLM server.');
+        this.s.model = id; this.apply();
       }
       this.client.contextLength = this.s.contextLength;   // back to the default after a fail-safe growth
+      if (this.managed) { this.client.model = this.s.model; await this.startBasalt(this.s.contextLength); }
       this.client.reasoningEffort = effortOf(this.s.thinking[task]);
       if (this.s.freeComfyBeforeLlm && !this.gpuBusy() && !(await this.llmLoaded())) await this.freeComfy();
       await this.client.ensureLoaded();

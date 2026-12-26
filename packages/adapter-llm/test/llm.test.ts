@@ -347,3 +347,11 @@ test('Unsloth: a picked quant is split off the name; late load failures and a mi
   assert.match((await none.keyProblem())!, /needs an API key/);
   await assert.rejects(none.ensureLoaded(), /needs an API key/);
 });
+
+test('Basalt run by the app: a prompt that does not fit starts it again with more context', async () => {
+  const { c } = fakeBasalt({ state: 'loaded', tooLong: true }), asked: number[] = [];
+  c.contextLength = 16384; c.maxContextLength = 60000; c.restart = async (n) => { asked.push(n); return true; };
+  await assert.rejects(c.chat({ system: 's', user: 'u' }), /exceeds the context/); assert.deepEqual(asked, [32768, 60000]);
+  c.contextLength = 16384; c.restart = async () => false;   // the user's own Basalt keeps its context
+  await assert.rejects(c.chat({ system: 's', user: 'u' }), /exceeds the context/);
+});

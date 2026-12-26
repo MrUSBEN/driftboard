@@ -17,6 +17,35 @@ const SERVERS = [{ name: 'LM Studio', url: 'http://127.0.0.1:1234/v1' }, { name:
 const KIND_NAME = { lmstudio: 'LM Studio', ollama: 'Ollama', unsloth: 'Unsloth', basalt: 'Basalt', openai: 'an OpenAI-compatible server' } as const;
 const CTX = [8192, 16384, 32768, 65536];
 
+/** Basalt run by the app: where it is, and what "basalt serve" is started with. The model and context are the usual fields below. */
+function BasaltBox({ s, st, set, notify, reload }: { s: LlmSettings; st: LlmStatus | null; set: (p: Parameters<typeof api.llmSet>[0]) => Promise<void>; notify: (m: string) => void; reload: () => Promise<void> }) {
+  const [more, setMore] = useState(false);
+  const b = s.basalt, pick = async (w: 'exe' | 'models') => { const r = await api.basaltPick(w); if (r.error) notify(r.error); if (r.ok) await reload(); };
+  const file = (label: string, value: string, w: 'exe' | 'models', tip: string) => <>
+    <label>{label} <InfoTip>{tip}</InfoTip></label>
+    <div className="row"><input type="text" readOnly style={{ flex: 1, minWidth: 0 }} value={value} title={value} placeholder="Not chosen" /><Button size="sm" icon="folder" onClick={() => void pick(w)}>Choose…</Button>
+      {w === 'exe' && value && <IconButton size="sm" icon="x" label="Stop running Basalt from the app" onClick={() => void set({ basalt: { exe: '' } }).then(reload)} />}</div></>;
+  const kvs = ['int8', 'fp16', 'nvfp4', 'fp8'];
+  return <div className="bsBox">
+    {file('Basalt program', b.exe, 'exe', 'Choose basalt.exe (in the bin folder of Basalt). The app then starts Basalt when it needs it, with the settings here, and closes it when you close the app. Leave it empty to start Basalt yourself.')}
+    {b.exe && <>
+      {file('Models folder', b.models, 'models', 'The folder with your .basalt files. The list under Model shows them.')}
+      <div className="row bsOpts">
+        <label className="row">Chat memory <InfoTip>How the context is stored (--kv). int8 takes half the graphics memory of fp16, nvfp4 the least. Not every model takes every kind.</InfoTip><select value={b.kv} onChange={(e) => void set({ basalt: { kv: e.target.value } })}><option value="">model default</option>{kvs.map((k) => <option key={k}>{k}</option>)}</select></label>
+        <label className="row"><input type="checkbox" checked={b.vision === 'dynamic'} onChange={(e) => void set({ basalt: { vision: e.target.checked ? 'dynamic' : 'off' } })} />Can see pictures</label>
+        <Button size="sm" kind="quiet" icon="chev" aria-expanded={more} onClick={() => setMore(!more)}>More</Button>
+      </div>
+      {more && <div className="row bsOpts">
+        <label className="row">Port <input type="number" key={b.port} style={{ width: 84 }} min={1024} max={65535} defaultValue={b.port} onBlur={(e) => { const p = Number(e.target.value); if (p !== b.port && p >= 1024 && p <= 65535) void set({ basalt: { port: p }, url: `http://127.0.0.1:${p}/v1` }).then(reload); }} /></label>
+        <label className="row" style={{ flex: 1 }}>Extra options <InfoTip>Added to "basalt serve" as typed, for example --top-k 20 --ple-io ram. Temperature and thinking are set by the app for each request.</InfoTip><input type="text" key={b.extra} style={{ flex: 1, minWidth: 0 }} defaultValue={b.extra} onBlur={(e) => e.target.value.trim() !== b.extra && void set({ basalt: { extra: e.target.value.trim() } })} /></label>
+      </div>}
+      <div className="row"><span className="note">{st?.basalt === 'external' ? 'You started this Basalt yourself: it keeps its own settings' : st?.basalt === 'running' ? 'Running, started by the app' : st?.basalt === 'starting' ? 'Starting…' : 'Starts when it is needed'}</span>
+        <InfoTip>Changed settings are used from the next LLM task on: Basalt is started again for them.</InfoTip><span className="sp" />
+        {st?.basalt === 'running' && <Button size="sm" onClick={() => void api.basaltStop().then(reload)}>Close Basalt</Button>}</div>
+    </>}
+  </div>;
+}
+
 function LlmPane({ notify }: { notify: (m: string) => void }) {
   const [s, setS] = useState<(LlmSettings & { hasKey: boolean }) | null>(null);
   const [st, setSt] = useState<LlmStatus | null>(null);
@@ -31,6 +60,8 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
     <label className="row" style={{ color: 'var(--text)', margin: '6px 0' }} title={hint}><input type="checkbox" checked={s[key]} onChange={(e) => set({ [key]: e.target.checked })} />{label}</label>
   );
   const cur = st?.models.find((m) => m.id === s.model) ?? st?.models.find((m) => m.loaded && !m.embedding);
+  const portOf = (u: string) => { try { return Number(new URL(u).port); } catch { return 0; } };
+  const isBasalt = s.backend === 'basalt' || (s.backend === 'auto' && (portOf(s.url) === s.basalt.port || st?.caps?.kind === 'basalt'));
   const onOffOnly = !!cur?.reasoning && cur.reasoning.includes('on') && !cur.reasoning.includes('low');   // e.g. Gemma: only on/off
 
   return (
@@ -45,10 +76,11 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
           <select value={s.backend} onChange={(e) => set({ backend: e.target.value as LlmSettings['backend'] }).then(refresh)} title="Auto asks the server what it is">
             <option value="auto">Auto-detect</option><option value="lmstudio">LM Studio</option><option value="unsloth">Unsloth</option><option value="ollama">Ollama</option><option value="basalt">Basalt</option><option value="openai">Other OpenAI-compatible (llama.cpp, KoboldCpp, Jan…)</option>
           </select>
-          {SERVERS.map((x) => <button key={x.url} className="ghost" style={{ whiteSpace: 'nowrap' }} title={`Use ${x.url}`} onClick={() => set({ url: x.url }).then(refresh)}>{x.name}</button>)}
+          {SERVERS.map((x) => <button key={x.url} className="ghost" style={{ whiteSpace: 'nowrap' }} title={`Use ${x.url}`} onClick={() => set({ url: x.name === 'Basalt' ? `http://127.0.0.1:${s.basalt.port}/v1` : x.url, ...(s.backend === 'auto' ? {} : { backend: 'auto' as const }) }).then(refresh)}>{x.name}</button>)}
         </div>
         <label>Server address (OpenAI-compatible, ends in /v1)</label>
         <input type="text" defaultValue={s.url} key={s.url} onBlur={(e) => e.target.value !== s.url && set({ url: e.target.value }).then(refresh)} />
+        {isBasalt && <BasaltBox s={s} st={st} set={set} notify={notify} reload={load} />}
         <label>API key <InfoTip>Only if the server asks for one.{s.hasKey ? ' A key is saved for this address.' : ''}</InfoTip></label>
         <div className="row">
           <input type="password" style={{ flex: 1 }} key={`${s.url}|${s.hasKey}`} placeholder={s.hasKey ? 'Saved. Paste a new key to replace it' : 'Paste the key'} autoComplete="off"
@@ -56,7 +88,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
             onBlur={async (e) => { const v = e.target.value.trim(); if (!v) return; e.target.value = ''; await api.llmSetKey(v); await load(); }} />
           {s.hasKey && <Button size="sm" onClick={async () => { await api.llmSetKey(''); await load(); }}>Remove key</Button>}
         </div>
-        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}{st.caps.loadUnload && !st.keyProblem && <InfoTip>{st.caps.setContext ? 'The app loads the model with the context below and frees the GPU before ComfyUI runs.' : 'The app loads the model when it needs it and frees the GPU before ComfyUI runs. The context size is set where you start Basalt (CONTEXT in start-basalt.bat).'}</InfoTip>}</div>}
+        {st?.ok && st.caps && <div className="note">Found: {KIND_NAME[st.caps.kind]}{st.caps.loadUnload && !st.keyProblem && <InfoTip>{st.caps.setContext ? 'The app loads the model with the context below and frees the GPU before ComfyUI runs.' : 'The app loads the model when it needs it and frees the GPU before ComfyUI runs. The context size is the one Basalt was started with. Choose basalt.exe above to let the app start it with the context you want.'}</InfoTip>}</div>}
         {st?.ok && st.caps && !st.caps.loadUnload && <div className="warn">This server cannot load or unload models on request, so the app cannot free the GPU before a generation. Unload the model yourself (or give ComfyUI and the LLM enough memory together), and set its context size in the server itself.</div>}
         {st?.ok && st.keyProblem && <div className="warn">{st.keyProblem} Until then the app cannot free the GPU before a generation.</div>}
         <label>Model</label>
@@ -64,7 +96,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
           <option value="">(first available)</option>
           {st?.models.filter((m) => !m.embedding).map((m) => <option key={m.id} value={m.id}>{m.id}{m.loaded ? ` • loaded${m.context ? ` (${Math.round(m.context / 1024)}k)` : ''}` : ''}</option>)}
         </select>
-        {!(st?.ok && st.caps?.kind === 'basalt') && <><label>Context length <InfoTip>Default context: the app loads the model with this before LLM work (a model you loaded yourself is used as is if it has at least 8k). A project call uses about 2–4k tokens, so 16k leaves plenty of room.</InfoTip> {cur?.maxContext ? <span className="note">(this model allows up to {Math.round(cur.maxContext / 1024)}k)</span> : null}</label>
+        {!(st?.ok && st.caps?.kind === 'basalt' && !st.caps.setContext) && <><label>Context length <InfoTip>Default context: the app loads the model with this before LLM work (a model you loaded yourself is used as is if it has at least 8k). A project call uses about 2–4k tokens, so 16k leaves plenty of room.</InfoTip> {cur?.maxContext ? <span className="note">(this model allows up to {Math.round(cur.maxContext / 1024)}k)</span> : null}</label>
         <div className="row">
           <select value={CTX.includes(s.contextLength) ? s.contextLength : 'custom'} onChange={(e) => e.target.value !== 'custom' && set({ contextLength: Number(e.target.value) })}>
             {CTX.map((n) => <option key={n} value={n}>{n / 1024}k tokens{n === 16384 ? ' (default)' : ''}</option>)}

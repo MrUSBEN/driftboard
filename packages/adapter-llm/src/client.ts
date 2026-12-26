@@ -62,6 +62,8 @@ export class LlmClient {
   reasoningOptions?: string[];
   /** Applied to every request that has no signal of its own (lets a caller cancel a whole pipeline run). */
   signal?: AbortSignal;
+  /** Set when the app runs the server itself: start it again with this context (for a server whose context is fixed at start). False = it cannot now. */
+  restart?: (context: number) => Promise<boolean>;
   apiKey?: string;
   private f: typeof fetch;
   private format = new Map<string, Format>();   // what each server/model accepted last time
@@ -289,8 +291,15 @@ export class LlmClient {
     catch (e) {
       // Prompt too long for the loaded context: reload with a bigger one (up to the maximum) and retry.
       const m0 = (e as Error).message;
-      if (e instanceof LlmError && /context|n_ctx|too long|exceed/i.test(m0) && !/bad allocation/i.test(m0) && this.contextLength < this.maxContextLength && (await this.caps()).setContext) {
+      if (e instanceof LlmError && /context|n_ctx|too long|exceed/i.test(m0) && !/bad allocation/i.test(m0) && this.contextLength < this.maxContextLength && ((await this.caps()).setContext || this.restart)) {
         this.contextLength = Math.min(this.maxContextLength, this.contextLength * 2);
+        if (this.restart) {
+          const need = Number(/prompt \((\d+) tokens\)/.exec(m0)?.[1] ?? 0) + (r.maxTokens ?? 2500);   // straight to a size that fits, when it says how long the prompt is
+          while (this.contextLength < need && this.contextLength < this.maxContextLength) this.contextLength = Math.min(this.maxContextLength, this.contextLength * 2);
+          if (!(await this.restart(this.contextLength))) throw e;
+          await this.ensureLoaded();
+          return await this.chat(r);
+        }
         await this.unloadAll().catch(() => 0);
         await this.ensureLoaded(true);
         return await this.chatOnce(r);
@@ -300,6 +309,7 @@ export class LlmClient {
       if (!(e instanceof LlmError) || (r.signal ?? this.signal)?.aborted || msg === 'Cancelled' || !/ 5\d\d:|bad allocation|fetch failed|Nothing answered/.test(msg)) throw e;
       await this.unloadAll().catch(() => 0);
       await new Promise((x) => setTimeout(x, 3000));
+      if (this.restart) await this.restart(this.contextLength);   // it may have ended
       await this.ensureLoaded();
       return await this.chatOnce(r);
     }

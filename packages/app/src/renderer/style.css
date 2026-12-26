@@ -279,3 +279,9 @@ b.sub { display:block; margin-top:8px; }
 .nodeGroup.folded { height:100%; overflow:hidden; }
 .nodeGroup.folded input.groupTitle { font-size:20px; top:10px; }
 .kbdChip { font-family:var(--font-mono); font-size:11.5px; padding:2px 8px; border-radius:6px; background:var(--s2); border:1px solid var(--line); color:var(--text); white-space:nowrap; }
+
+/* Settings › LLM: Basalt run by the app */
+.bsBox { border-left:2px solid var(--line); padding-left:12px; margin:10px 0; }
+.bsBox .bsOpts { flex-wrap:wrap; gap:6px 14px; margin:8px 0; }
+.bsBox .bsOpts label.row { margin:0; color:var(--text); gap:6px; min-width:0; }
+.bsBox .bsOpts select { width:auto; }

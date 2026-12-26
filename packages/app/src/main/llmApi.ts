@@ -2,6 +2,7 @@ import type { Project } from '@driftboard/core';
 import type { Profile } from '@driftboard/profiles';
 import { activeBlocks, enhancePrompt, makePrompt, type Bible, type PromptBlock, type RefInfo, type ShotBrief, type TargetProfile } from '@driftboard/director';
 import type { LlmHub } from './llmHub.ts';
+import { modelFiles } from './basalt.ts';
 
 /** For a Story shot that continues from held frames: the previous clip's last frames reach the video model as separate video context, so they are not an input picture. */
 const HELD_BRIDGE_ADDON = 'This shot connects two clips. The last frames of the clip before it and the first frames of the clip after it are fed to the video model separately as held frames, so it starts from one and arrives at the other by itself. You cannot refer to them as pictures, and the input pictures listed below are NOT those frames: they are only references for look and identity, tagged <Picture N>. Describe the motion and change that carries the one moment to the other in a way that makes sense, without a cut. Keep people, clothing and place consistent.';
@@ -51,8 +52,16 @@ export function registerLlm({ h, hub, project, profiles, targets, send, imageDat
   /* ------------------------------------------------------------ status, settings, guides */
   h('llmStatus', async () => {
     try {
+      if (hub.managed) {   // Basalt run by the app: its models are the files in the folder, also while it is not running
+        const state = await hub.basalt.look(hub.s.basalt.port), files = await modelFiles(hub.s.basalt.models);
+        if (state !== 'external') {
+          const live = state === 'running' ? await hub.client.models().catch(() => []) : [];
+          const error = !files.length ? 'No .basalt model file in the models folder' : undefined;
+          return { ok: !error, error, basalt: state, caps: { ...(await hub.client.caps()), setContext: true }, url: hub.client.baseUrl, model: hub.s.model, models: files.map((id) => { const m = live.find((x) => x.id === id); return { id, loaded: !!m?.loaded, embedding: false, context: m?.context }; }) };
+        }
+      }
       const models = await hub.client.models();
-      return { ok: true, keyProblem: (await hub.client.keyProblem()) ?? undefined, caps: await hub.client.caps(), url: hub.client.baseUrl, model: hub.s.model, models: models.map((m) => ({ id: m.id, loaded: m.loaded, embedding: m.embedding, context: m.context, maxContext: m.maxContext, reasoning: m.reasoning })) };
+      return { ok: true, basalt: hub.managed ? 'external' : undefined, keyProblem: (await hub.client.keyProblem()) ?? undefined, caps: await hub.client.caps(), url: hub.client.baseUrl, model: hub.s.model, models: models.map((m) => ({ id: m.id, loaded: m.loaded, embedding: m.embedding, context: m.context, maxContext: m.maxContext, reasoning: m.reasoning })) };
     } catch (e) { return { ok: false, url: hub.client.baseUrl, model: hub.s.model, models: [], error: (e as Error).message }; }
   });
   h('llmSettings', () => ({ ...hub.s, hasKey: hub.hasKey }));
