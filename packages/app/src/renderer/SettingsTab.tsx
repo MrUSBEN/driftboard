@@ -68,7 +68,7 @@ function LlmPane({ notify }: { notify: (m: string) => void }) {
     <>
       <h2>LLM</h2>
       <div className="card">
-        <div className="row"><span className={'dot' + (st?.ok ? ' ok' : '')} /><span className="note">{st?.ok ? 'Server connected' : (st?.error ?? 'Server not reachable')}</span><span className="sp" />
+        <div className="row"><span className={'dot' + (st?.ok && st.basalt !== 'stopped' ? ' ok' : '')} /><span className="note">{st?.ok && st.basalt === 'stopped' ? 'On-Demand' : st?.ok && st.basalt === 'starting' ? 'Starting…' : st?.ok ? 'Server connected' : (st?.error ?? 'Server not reachable')}</span><span className="sp" />
           <IconButton size="sm" kind="secondary" icon="regen" label="Check again" onClick={refresh} />
           <Button size="sm" icon="chip" title="Unload every loaded model to free GPU memory" onClick={async () => { const n = await api.llmUnload(); notify(!n && st?.keyProblem ? st.keyProblem : `Unloaded ${n} model${n === 1 ? '' : 's'}`); void refresh(); }}>Free GPU</Button></div>
         <label>Server</label>

@@ -120,15 +120,17 @@ function LlmPill({ openSettings, notify }: { openSettings: (p?: SettingsPane) =>
   useEffect(() => { if (anchor) void load(); }, [anchor, load]);
   useEffect(() => api.onLlmProgress((p) => setProg(p.running ? p : null)), []);
   const busy = prog;
+  const asleep = !!st?.ok && st.basalt === 'stopped';   // the app has its program and starts it when an LLM task needs it
+  useEffect(() => { void load(); }, [!!prog, load]);   // it starts with a task: show that at once
   const loaded = st?.models.find((m) => m.loaded && !m.embedding);
   const kind = st?.caps?.kind === 'lmstudio' ? 'LM Studio' : st?.caps?.kind === 'ollama' ? 'Ollama' : st?.caps?.kind === 'unsloth' ? 'Unsloth' : st?.caps?.kind === 'basalt' ? 'Basalt' : st?.caps ? 'OpenAI-compatible server' : 'LLM server';
   return (
     <>
-      <button type="button" className={'conn' + (anchor ? ' open' : '')} aria-haspopup="dialog" aria-expanded={!!anchor} title={st?.ok ? `${kind} at ${st.url}` : st?.error ?? 'LLM server not reachable'} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
-        <span className={'dot' + (busy ? ' busy' : st?.ok ? ' idle' : '')} />LLM{busy ? ' · writing' : st?.ok ? (loaded ? ' · loaded' : ' · idle') : ' offline'}
+      <button type="button" className={'conn' + (anchor ? ' open' : '')} aria-haspopup="dialog" aria-expanded={!!anchor} title={asleep ? `${kind} is not running: the app starts it when it is needed` : st?.ok ? `${kind} at ${st.url}` : st?.error ?? 'LLM server not reachable'} onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
+        <span className={'dot' + (busy ? ' busy' : st?.ok && !asleep ? ' idle' : '')} />LLM{busy ? ' · writing' : asleep ? ' · On-Demand' : st?.basalt === 'starting' ? ' · starting' : st?.ok ? (loaded ? ' · loaded' : ' · idle') : ' offline'}
       </button>
       {anchor && <Popover anchor={anchor} align="end" onClose={() => setAnchor(null)} width={360}>
-        <div className="row"><span className={'dot' + (busy ? ' busy' : st?.ok ? ' ok' : '')} /><h4 style={{ margin: 0 }}>LLM</h4><span className="sp" /><span className="xs dim">{st ? (st.ok ? `${kind} · connected` : 'Not reachable') : 'Checking…'}</span></div>
+        <div className="row"><span className={'dot' + (busy ? ' busy' : st?.ok && !asleep ? ' ok' : '')} /><h4 style={{ margin: 0 }}>LLM</h4><span className="sp" /><span className="xs dim">{st ? (asleep ? `${kind} · On-Demand` : st.basalt === 'starting' ? `${kind} · starting` : st.ok ? `${kind} · connected` : 'Not reachable') : 'Checking…'}</span></div>
         {st && !st.ok && <div className="notice bad"><Icon name="warn" /><div className="nb small">{st.error ? `${st.error}. ` : ''}Start your LLM server (LM Studio, Unsloth, Ollama…) or change its address in Settings › LLM.</div></div>}
         <dl className="facts">
           <dt>Model</dt><dd>{loaded ? `${loaded.id} · loaded${loaded.context ? ` (${Math.round(loaded.context / 1024)}k)` : ''}` : st?.model ? `${st.model} · not loaded` : 'first available · not loaded'}</dd>

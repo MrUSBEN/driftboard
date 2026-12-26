@@ -222,7 +222,7 @@ Driftboard only talks to the ComfyUI and assistant addresses you give it. No acc
 <summary><b>Next version</b>: a new Clean up, and Basalt support</summary>
 
 - **Basalt** is detected and controlled like Unsloth: its models are listed, loaded when the app needs them, and unloaded to free the graphics card before ComfyUI generates. If Basalt is busy with another request, the app waits up to a minute for it. A Basalt you start yourself keeps the context size you gave it.
-- **The app can run Basalt for you.** Choose `basalt.exe` in Settings › LLM; the models folder is found when it is nearby, or you choose it. Model, context length, chat memory format, picture support, port and any extra options are then settings in the app, with no commands to remember. Basalt starts when the app first needs it, starts again when you change a setting, grows its context when a prompt does not fit (up to your maximum), and closes with the app. If one you started yourself is already on that port, the app uses it as it is and leaves it running.
+- **The app can run Basalt for you.** Choose `basalt.exe` in Settings › LLM; the models folder is found when it is nearby, or you choose it. Model, context length, chat memory format, picture support, port and any extra options are then settings in the app, with no commands to remember. Until it is needed, the LLM capsule at the top says On-Demand. Basalt starts when the app first needs it, starts again when you change a setting, grows its context when a prompt does not fit (up to your maximum), and closes with the app. If one you started yourself is already on that port, the app uses it as it is and leaves it running.
 - A prompt that is too long for a server with a fixed context now reports it straight away.
 
 **Clean up**

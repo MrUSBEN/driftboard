@@ -30,7 +30,7 @@ function Welcome(props: Props) {
         <ProjectsBody {...props} first />
         <div className="row" style={{ marginTop: 6, flexWrap: 'wrap', gap: 14 }}>
           <span className="row"><span className={'dot' + (c?.ok ? ' ok' : '')} /><span className="small">{c ? (c.ok ? `ComfyUI found at ${c.url.replace(/^https?:\/\//, '')}` : `ComfyUI not found at ${c.url.replace(/^https?:\/\//, '')}: start it, or change the address in Settings later`) : 'Looking for ComfyUI…'}</span></span>
-          <span className="row"><span className={'dot' + (llm?.ok ? ' ok' : '')} /><span className="small">{llm ? (llm.ok ? `LLM server found at ${llm.url.replace(/^https?:\/\//, '')}` : 'No LLM server found yet (optional: for writing stories and prompts)') : 'Looking for an LLM server…'}</span></span>
+          <span className="row"><span className={'dot' + (llm?.ok && llm.basalt !== 'stopped' ? ' ok' : '')} /><span className="small">{llm ? (llm.ok && llm.basalt === 'stopped' ? 'LLM: On-Demand (the app starts it when needed)' : llm.ok ? `LLM server found at ${llm.url.replace(/^https?:\/\//, '')}` : 'No LLM server found yet (optional: for writing stories and prompts)') : 'Looking for an LLM server…'}</span></span>
         </div>
       </div>
     </div>
